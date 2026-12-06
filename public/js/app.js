@@ -1462,9 +1462,60 @@ function pageBackTarget() {
   } catch (e) { return '/index.html'; }
 }
 function goBack() {
+  // Inside the page first: a tab or view switched to is undone before leaving.
+  if (history.state && history.state.aotcTab && history.state.aotcTab.depth > 0) { history.back(); return; }
   const t = pageBackTarget();
   if (t === 'history') history.back(); else location.href = t;
 }
+function pageBackLabel() {
+  if (history.state && history.state.aotcTab && history.state.aotcTab.depth > 0) return '‹ Back';
+  return pageBackTarget() === 'history' ? '‹ Back' : '‹ Home';
+}
+function refreshPageBack() { const b = document.getElementById('pageBackBtn'); if (b) b.textContent = pageBackLabel(); }
+
+// Tabs and views are steps (Dec 2026, the user: "when I click on Announcements
+// I should be able to go back"). Any tab button in a page — [data-tab],
+// [data-utab], [data-view] — switched to by a tap is recorded in the browser's
+// history, so "‹ Back" and the phone's Back return to the tab you were on
+// before leaving the page. Pages need no changes: on Back the earlier tab's
+// own button is clicked again. Tabs inside a pop-up box are left alone.
+const TAB_ATTRS = ['data-tab', 'data-utab', 'data-view'];
+let _tabReplaying = false;
+function _tabInfo(btn) {
+  const attr = TAB_ATTRS.find(a => btn.hasAttribute(a));
+  const group = btn.parentElement;
+  if (!attr || !group || btn.closest('.modal-overlay, .sheet-overlay, .more-sheet')) return null;
+  const groups = [...document.querySelectorAll(`.shell .main [${attr}]`)].map(b => b.parentElement).filter((g, i, a) => a.indexOf(g) === i);
+  const idx = groups.indexOf(group);
+  if (idx < 0) return null;
+  const active = [...group.querySelectorAll(`[${attr}]`)].find(b => b.classList.contains('active') || b.classList.contains('on') || b.getAttribute('aria-selected') === 'true');
+  return { attr, idx, group, current: active ? active.getAttribute(attr) : null, next: btn.getAttribute(attr) };
+}
+document.addEventListener('click', e => {
+  if (_tabReplaying) return;
+  const btn = e.target.closest && e.target.closest(TAB_ATTRS.map(a => `[${a}]`).join(','));
+  if (!btn || btn.disabled) return;
+  const t = _tabInfo(btn);
+  if (!t || t.current === t.next || t.current == null) return;
+  const st = history.state && history.state.aotcTab;
+  const depth = st ? st.depth : 0;
+  // The entry we are on remembers the tab it showed, so Back can return to it.
+  try { if (!st) history.replaceState({ ...(history.state || {}), aotcTab: { attr: t.attr, idx: t.idx, val: t.current, depth: 0 } }, '', location.href); } catch (err) {}
+  // After the page has switched (and perhaps changed the address), record the new tab.
+  setTimeout(() => {
+    try { history.pushState({ aotcTab: { attr: t.attr, idx: t.idx, val: t.next, depth: depth + 1 } }, '', location.href); } catch (err) {}
+    refreshPageBack();
+  }, 0);
+}, true);
+window.addEventListener('popstate', e => {
+  const st = e.state && e.state.aotcTab;
+  if (st) {
+    const groups = [...document.querySelectorAll(`.shell .main [${st.attr}]`)].map(b => b.parentElement).filter((g, i, a) => a.indexOf(g) === i);
+    const btn = groups[st.idx] && [...groups[st.idx].querySelectorAll(`[${st.attr}]`)].find(b => b.getAttribute(st.attr) === st.val);
+    if (btn) { _tabReplaying = true; try { btn.click(); } finally { _tabReplaying = false; } }
+  }
+  refreshPageBack();
+});
 function addPageBack() {
   if (location.pathname === '/' || location.pathname === '/index.html') return;
   const main = document.querySelector('.shell .main');
@@ -1472,7 +1523,7 @@ function addPageBack() {
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'page-back'; b.id = 'pageBackBtn';
   b.setAttribute('aria-label', 'Back');
-  b.textContent = pageBackTarget() === 'history' ? '‹ Back' : '‹ Home';
+  b.textContent = pageBackLabel();
   b.addEventListener('click', goBack);
   main.insertBefore(b, main.firstChild);
 }

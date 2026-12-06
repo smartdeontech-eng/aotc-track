@@ -68,6 +68,10 @@ async function load(file, referrer) {
   dom.window.eval(appSrc); await dom.window.eval('requireAuthAndRenderShell()'); await sleep(20);
   ok(!!dom.window.document.querySelector('#tabbar #moreTabBtn'), 'a page whose HTML forgot the tab bar still gets one');
 
+  // Tabs are steps (0.4.47): app.js records a tapped tab; no page wipes that record.
+  ok(/const TAB_ATTRS = \['data-tab', 'data-utab', 'data-view'\]/.test(appSrc) && /aotcTab/.test(appSrc), 'app.js records tab switches for Back');
+  const wipers = fs.readdirSync(path.join(root, 'public/js')).filter(f => /^page-.*\.js$/.test(f) && /history\.replaceState\(null/.test(fs.readFileSync(path.join(root, 'public/js', f), 'utf8')));
+  ok(!wipers.length, 'no page throws away the history state when it changes its address: ' + wipers.join(', '));
   console.log(report.join('\n'));
   console.log(`\n${n - fail}/${n} passed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

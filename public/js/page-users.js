@@ -210,7 +210,8 @@
       document.querySelectorAll('.upane').forEach(p => { p.hidden = p.dataset.upane !== name; });
       document.getElementById('addBtn').style.display = name === 'accounts' ? '' : 'none';
       try { sessionStorage.setItem('usersTab', name); } catch (e) {}
-      if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+      // Deferred, and keeping history.state: app.js records the tab switch as a step first (Dec 2026).
+      if (location.hash !== '#' + name) setTimeout(() => { try { history.replaceState(history.state, '', '#' + name); } catch (e) {} }, 0);
     }
     document.querySelectorAll('.utab').forEach(b => b.addEventListener('click', () => showUserTab(b.dataset.utab)));
     (function () {

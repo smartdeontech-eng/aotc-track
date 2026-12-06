@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -227,6 +227,28 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 | Session minutes: tidy-up, decisions, matters, chairman signs | `claude/session-minutes-oct-2026.md` |
 | Proofreading loop and the lessons so far | `claude/proofreading-lessons.md` |
 | In-app document viewer (PDF close/download/share, PNG) | `claude/document-viewer.md` |
+
+### Built 6 Dec 2026 — 0.4.47: tabs are steps for Back
+
+- The user, testing live: on Messages & Announcements, after tapping Announcements the button said
+  "‹ Home" — it should go back to the Chats side.
+- `app.js` (after `goBack`): a capture-phase click listener on `[data-tab]`, `[data-utab]` and
+  `[data-view]` buttons inside `.shell .main` (not in pop-ups or sheets). When a tap changes the
+  active tab (`.active` / `.on` / `aria-selected`), the current entry is stamped
+  `history.state.aotcTab = {attr, idx (which tab group), val (the tab it showed), depth: 0}`, and
+  after the page has switched, a new entry with the new tab and depth + 1 is pushed. `popstate`
+  re-clicks the remembered tab's own button (`_tabReplaying` stops a re-push), so pages needed no
+  tab code. `goBack()` calls history.back() while depth > 0. `pageBackLabel()` /
+  `refreshPageBack()` keep the button saying "‹ Back" inside a page.
+- **Rule for pages:** never `history.replaceState(null, …)`. Keep `history.state`, and when a tab
+  click changes the address, defer it (`setTimeout`) so the step is pushed first. Fixed in
+  page-users (#hash), page-announcements (?tab=), page-messages (?c=), page-elections and
+  page-poll-desk. `test-way-back.js` now fails if any page script calls `replaceState(null`.
+- Checked in real Chromium with the real app.js and fake API (`/home/claude/vis/back.py`-style
+  harness, not in the repo), 15/15: Messages opened directly says ‹ Home → Announcements → ‹ Back
+  → Chats → ‹ Home; the phone Back does the same; User Accounts from Home → two tabs → Back, Back
+  → Accounts → Back → Home page; Reopen Requests Decided → Back → Waiting; no page errors.
+  `test-way-back` 73/73.
 
 ### Built 6 Dec 2026 — 0.4.46: Messages & Announcements; Notifications organised
 
@@ -1096,6 +1118,11 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 ---
 
 ## 9. Outstanding
+
+### 0.4.47 tabs are steps for Back — built, not deployed (6 Dec 2026)
+
+0.4.46 was committed by the user (8ef3c9e). Check on the phone: Messages & Announcements →
+Announcements → ‹ Back returns to Chats.
 
 ### 0.4.46 Messages & Announcements; Notifications organised — built, not deployed (6 Dec 2026)
 

@@ -68,7 +68,7 @@
 
   // ------------------------------------------------------------ detail
   async function openDetail(id, keepTab) {
-    history.replaceState(null, '', `/elections.html?id=${id}`);
+    history.replaceState(history.state, '', `/elections.html?id=${id}`);
     try { detail = await api(`/elections/${id}`); }
     catch (e) { toast(e.message, true); return loadList(); }
     if (!keepTab) tab = 'overview';
@@ -407,7 +407,7 @@
           await api(`/elections/${eid()}/display/reset`, { method: 'POST' }); return refresh();
         case 'delElection':
           if (!await confirmDialog('Delete this election and everything in it?', { title: 'Delete election', okText: 'Delete', danger: true })) return;
-          await api(`/elections/${eid()}`, { method: 'DELETE' }); toast('Deleted'); history.replaceState(null, '', '/elections.html'); return loadList();
+          await api(`/elections/${eid()}`, { method: 'DELETE' }); toast('Deleted'); history.replaceState(history.state, '', '/elections.html'); return loadList();
         // ballot
         case 'editPos': {
           const p = detail.positions.find(x => x.id === Number(d.pid));
@@ -524,7 +524,7 @@
     setTab(b.dataset.tab);
     if (b.dataset.tab === 'voters') loadVoters();
   });
-  $('elBack').onclick = () => { history.replaceState(null, '', '/elections.html'); loadList(); };
+  $('elBack').onclick = () => { history.replaceState(history.state, '', '/elections.html'); loadList(); };
   $('elNew').onclick = () => { $('elNewForm').innerHTML = formHtml(null, true); openModal('elNewOverlay'); };
   $('elAddPos').onclick = () => { posEdit = null; $('elPosTitle').textContent = 'Add position'; $('elPosName').value = ''; $('elPosSeats').value = 1; openModal('elPosOverlay'); };
   $('elAddBooth').onclick = e => act('addBooth', e.target);

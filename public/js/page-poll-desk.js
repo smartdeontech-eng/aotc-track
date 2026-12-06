@@ -108,7 +108,7 @@
   async function pick(id) {
     eid = id; voter = null; method = null;
     $('pdVoter').innerHTML = ''; $('pdDone').innerHTML = '';
-    history.replaceState(null, '', `/poll-desk.html?e=${id}`);
+    history.replaceState(history.state, '', `/poll-desk.html?e=${id}`);
     await loadStatus();
     clearInterval(timer); timer = setInterval(loadStatus, 4000);
   }

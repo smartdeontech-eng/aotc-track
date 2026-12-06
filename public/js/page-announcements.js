@@ -28,11 +28,15 @@
     $('anBtns').style.display = an ? 'flex' : 'none';
     $('maSub').textContent = an ? 'Notices sent to you — and, if you send them, everything that went out' : 'Chat with other AOTC Track users';
     $('maPrivacy').style.display = an ? 'none' : '';
-    try {
-      const u = new URL(location.href);
-      if (an) u.searchParams.set('tab', 'announcements'); else { u.searchParams.delete('tab'); u.searchParams.delete('a'); }
-      history.replaceState(null, '', u.pathname + u.search);
-    } catch (e) {}
+    // The address follows the tab. Deferred, and keeping history.state: app.js
+    // records a tapped tab as a step first, so Back returns to the other tab.
+    setTimeout(() => {
+      try {
+        const u = new URL(location.href);
+        if (an) u.searchParams.set('tab', 'announcements'); else { u.searchParams.delete('tab'); u.searchParams.delete('a'); }
+        history.replaceState(history.state, '', u.pathname + u.search);
+      } catch (e) {}
+    }, 0);
     if (an) loadBoard(flashId);
   }
   document.querySelector('.ma-tabs').addEventListener('click', e => {

@@ -1,5 +1,9 @@
 [
   [
+    "0.4.47",
+    "Back goes back through tabs too: on any page with tabs or views (Messages & Announcements, User Accounts, Attendance, Meetings, Reopen Requests, Settings, My Account, Elections, the Church Diary's Month/List), \"‹ Back\" — and the phone's Back — first returns to the tab you were on, then to the page you came from. For example, Messages → Announcements → ‹ Back brings you back to Chats."
+  ],
+  [
     "0.4.46",
     "Messages & Announcements: the Messages page now has two tabs — Chats, and Announcements, a noticeboard of the notices sent to you (newest first). The admin, Session Clerk, Assistant Session Clerk and Reporting Coordinator send announcements from there (\"New announcement\": everyone or the groups you tick, SMS in one text, email) and see who each one reached. Notifications is your own inbox again, organised: filters by area (Needs action, Attendance, Meetings & Session, Money, Plans & reports…) with unread counts, grouped by day, repeated reminders folded into one line (×3), and chat messages folded into one line that opens Messages — opening a chat clears them here too."
   ],

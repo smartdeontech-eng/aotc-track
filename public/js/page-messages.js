@@ -53,7 +53,7 @@ async function openConv(id, { push: pushState = true } = {}) {
     </div>`).join('') || '<p class="sub" style="padding:16px; text-align:center;">No messages yet — say hello.</p>';
   if (atBottom || pushState) box.scrollTop = box.scrollHeight;
   document.getElementById('chat').classList.add('thread-open');
-  if (pushState) { try { history.replaceState(null, '', `/messages.html?c=${id}`); } catch (e) {} }
+  if (pushState) { try { history.replaceState(history.state, '', `/messages.html?c=${id}`); } catch (e) {} }
   loadConvs(); // refresh unread/order
 }
 
