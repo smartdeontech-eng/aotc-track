@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -227,6 +227,26 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 | Session minutes: tidy-up, decisions, matters, chairman signs | `claude/session-minutes-oct-2026.md` |
 | Proofreading loop and the lessons so far | `claude/proofreading-lessons.md` |
 | In-app document viewer (PDF close/download/share, PNG) | `claude/document-viewer.md` |
+
+### Built 6 Dec 2026 — 0.4.48: the phone tab bar stays at the bottom
+
+- The user, on iPhone (iOS 26): on Notifications the tab bar floated in the middle of the screen
+  over the list. WebKit bug 297779: Safari can leave a bar fixed to the bottom floating while the
+  *document* scrolls. Same fix as Pulse 0.1.14.
+- `style.css` (end, phone query): `html:has(.shell)` and its body are 100% tall, overflow hidden;
+  `.shell > .main` is `position: fixed; inset: 0; overflow-y: auto` — the one scroller. The tab bar,
+  sheets and toasts sit outside it. Pages without `.shell` and the desktop are unchanged.
+  `html.dg-lock` also stops `.main` scrolling behind an open sheet.
+- Not the 19 July experiment (reverted, see the note in `style.css`): that made the flex `.shell`
+  the scroller. Here `.main` is pinned to exactly one screen.
+- `app.js`: `window.pageScroller()` and `window.pageScrollTop(y, smooth)` — use them instead of
+  `window.scrollY`/`scrollTo` (attendance `openDate`, marriage `openCase`, minutes' proofreading way
+  back now do). Back to a page restores where you were on it (`pagehide` saves `.main`'s place in
+  sessionStorage; `pageshow` on a back/forward load puts it back as the page fills, up to 2 s).
+- Checked in Chromium at 390×844, 844×390 and 1280×800: on a phone the document never scrolls,
+  `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
+  Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
+- `push.sh` marker `tab bar stays put` must print **1**.
 
 ### Built 6 Dec 2026 — 0.4.47: tabs are steps for Back
 
@@ -1118,6 +1138,12 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 ---
 
 ## 9. Outstanding
+
+### 0.4.48 phone tab bar stays at the bottom — built, not deployed (6 Dec 2026)
+
+Release with `push.sh` (carries 0.4.46–0.4.47 too). Check on the iPhone: Notifications, scroll
+up and down — the tab bar stays at the bottom; type in a Quarterly Entry field — the field stays in
+view above the keyboard; open a page, scroll, open another, Back — the first is where you left it.
 
 ### 0.4.47 tabs are steps for Back — built, not deployed (6 Dec 2026)
 

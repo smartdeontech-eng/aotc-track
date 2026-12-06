@@ -12,6 +12,50 @@ window.DEONTECH_GLASS = Object.assign({ phone: PHONE_MQ }, window.DEONTECH_GLASS
 // (inputs + Save button) ends up hidden behind the keyboard. We publish the
 // live visible height as --app-vvh so the mobile CSS can size the modal overlay
 // to it, and scroll whatever field just got focused into the visible area.
+// ---- What scrolls the page (0.4.48) ----
+// On a phone, inside the app shell, it is .main, not the document: iOS 26
+// Safari lets a bar fixed to the bottom drift up the screen while the
+// document scrolls (see style.css 0.4.48). Use these instead of
+// window.scrollY / window.scrollTo so a page works on both.
+window.pageScroller = function () {
+  const m = document.querySelector('.shell > .main');
+  return m && getComputedStyle(m).position === 'fixed' ? m : (document.scrollingElement || document.documentElement);
+};
+window.pageScrollTop = function (y, smooth) {
+  const sc = window.pageScroller();
+  if (y === undefined) return sc.scrollTop;
+  try { sc.scrollTo({ top: y, behavior: smooth ? 'smooth' : 'auto' }); } catch (_) { sc.scrollTop = y; }
+};
+// Coming Back to a page puts it where you left it, as the document used to.
+// Its parts fill in just after it opens, so the place is put back as it grows
+// (for up to 2 s), unless the person scrolls first.
+(function keepPlaceOnBack() {
+  const key = () => 'aotc.y:' + location.pathname + location.search + location.hash;
+  window.addEventListener('pagehide', () => {
+    const sc = window.pageScroller();
+    if (sc === document.scrollingElement || sc === document.documentElement) return;
+    try { sessionStorage.setItem(key(), String(Math.round(sc.scrollTop))); } catch (_) {}
+  });
+  window.addEventListener('pageshow', (e) => {
+    let back = e.persisted;
+    try { const nav = performance.getEntriesByType('navigation')[0]; back = back || (nav && nav.type === 'back_forward'); } catch (_) {}
+    let y = 0;
+    try { y = Number(sessionStorage.getItem(key())) || 0; } catch (_) {}
+    if (!back || !y || e.persisted) return; // a page kept whole by the browser is already in place
+    let stop = false;
+    for (const ev of ['touchstart', 'wheel', 'keydown']) window.addEventListener(ev, () => { stop = true; }, { once: true, passive: true });
+    const until = Date.now() + 2000;
+    (function again() {
+      if (stop || Date.now() > until) return;
+      const sc = window.pageScroller();
+      if (sc === document.scrollingElement || sc === document.documentElement) return;
+      sc.scrollTop = y;
+      if (sc.scrollTop >= y - 1) return;
+      requestAnimationFrame(again);
+    })();
+  });
+})();
+
 (function initKeyboardSafeViewport() {
   const vv = window.visualViewport;
   if (!vv) return;
@@ -24,7 +68,7 @@ window.DEONTECH_GLASS = Object.assign({ phone: PHONE_MQ }, window.DEONTECH_GLASS
   // When a field gains focus, wait for the keyboard to animate in, then
   // centre that field in the visible band so it's never occluded. Applies
   // to modal fields everywhere, and on phones to ordinary page fields too
-  // (Quarterly Entry, Reports…) since .shell is the scroller there.
+  // (Quarterly Entry, Reports…) since .main is the scroller there.
   document.addEventListener('focusin', (e) => {
     const el = e.target;
     if (!el || !el.closest) return;

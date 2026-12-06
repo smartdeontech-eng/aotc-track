@@ -116,6 +116,7 @@ ssh -t "$HOST" "
   echo -n '  role names + nav:  '; curl -s http://127.0.0.1:\$P/js/app.js            | grep -c ROLE_LABELS
   echo -n '  badge rename:      '; curl -s http://127.0.0.1:\$P/css/style.css        | grep -c badge-attention
   echo -n '  mobile scroll fix: '; curl -s http://127.0.0.1:\$P/css/style.css | grep -c 'body { overflow-x: hidden; }'
+  echo -n '  tab bar stays put: '; curl -s http://127.0.0.1:\$P/css/style.css | grep -c 'html:has(.shell)'
   echo -n '  attendance -> KPI: '; curl -s http://127.0.0.1:\$P/js/page-entry.js      | grep -c syncDerivedKpis
   echo -n '  combined Sundays:  '; curl -s http://127.0.0.1:\$P/js/page-attendance.js | grep -c toggleSvcDetail
   echo -n '  tithes field:      '; curl -s http://127.0.0.1:\$P/js/page-entry.js       | grep -c \"'tithes'\"

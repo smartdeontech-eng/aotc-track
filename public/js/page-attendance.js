@@ -493,11 +493,8 @@ async function loadMyRecent() {
 function openDate(d) {
   document.getElementById('sDate').value = d;
   loadDay();
-  // On phones .shell is the scroller (body is overflow:hidden); on desktop
-  // the window scrolls. Nudge both — the no-op one is harmless.
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  const shell = document.querySelector('.shell');
-  if (shell) shell.scrollTo({ top: 0, behavior: 'smooth' });
+  // On phones .main is the scroller; on desktop the window scrolls.
+  window.pageScrollTop(0, true);
 }
 async function delSvc(id) {
   if (!await confirmDialog('Delete this service entry?')) return;

@@ -2393,7 +2393,7 @@
           card.scrollIntoView({ block: 'center' });
           card.classList.add('pr-flash');
           setTimeout(() => card.classList.remove('pr-flash'), 2200);
-        } else window.scrollTo(0, ret.y || 0);
+        } else window.pageScrollTop(ret.y || 0);
       }, 60);
     }
     window.addEventListener('popstate', () => { if (prReturn) prReturnNow(); });
@@ -2403,7 +2403,7 @@
     // Open a tab, scroll to the first of `sels` that exists, flash it, and
     // leave the "Back to proofreading" way back.
     function prGoTarget(pane, sels, ref) {
-      const y = window.scrollY;
+      const y = window.pageScrollTop();
       const tab = document.querySelector(`.mtab[data-pane="${pane}"]`);
       if (tab) tab.click();
       prReturn = { ref, y };

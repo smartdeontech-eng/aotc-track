@@ -1,5 +1,9 @@
 [
   [
+    "0.4.48",
+    "On iPhone the tab bar at the bottom stays at the bottom while you scroll. iOS 26 could leave it floating in the middle of the screen, over the page (it was easy to see on Notifications). Going Back to a page still brings you to where you were on it."
+  ],
+  [
     "0.4.47",
     "Back goes back through tabs too: on any page with tabs or views (Messages & Announcements, User Accounts, Attendance, Meetings, Reopen Requests, Settings, My Account, Elections, the Church Diary's Month/List), \"‹ Back\" — and the phone's Back — first returns to the tab you were on, then to the page you came from. For example, Messages → Announcements → ‹ Back brings you back to Chats."
   ],

@@ -590,8 +590,7 @@ window.openCase = async function (id) {
   document.getElementById('listView').style.display = 'none';
   document.getElementById('editView').style.display = '';
   renderEditor();
-  window.scrollTo({ top: 0 });
-  const sh = document.querySelector('.shell'); if (sh) sh.scrollTo({ top: 0 });
+  window.pageScrollTop(0);
 };
 window.delCase = async function (id) {
   if (!await confirmDialog('Delete this marriage case AND its filed signed copy? This cannot be undone.')) return;
