@@ -8,6 +8,18 @@ const db = require('../utils/db');
 const { activeUsers } = require('../utils/accountStatus');
 const { requireAuth } = require('../middleware/auth');
 const push = require('../utils/push');
+const { sendSms } = require('../utils/sms');
+const SmsText = require('../public/js/sms-text');
+
+// Sending by SMS costs mNotify credits, so it is a right of its own (Dec 2026).
+function canSms(req) {
+  const u = db.findById('users', req.user.id) || {};
+  return ['admin', 'localadmin'].includes(u.role) || (u.permissions || []).includes('messages.sms');
+}
+// Roster officers without a login, added to a group as text-only (Dec 2026).
+function textOnlyMembers(conv) {
+  return (conv.textOnlyIds || []).map(id => db.findById('members', Number(id))).filter(Boolean);
+}
 
 function me(req) { return db.findById('users', req.user.id) || { id: req.user.id, name: 'Unknown' }; }
 function userLabel(u) {
@@ -44,6 +56,7 @@ function convView(conv, userId) {
   return {
     id: conv.id, type: conv.type, title,
     memberNames: (conv.memberIds || []).map(nameOf),
+    textOnly: textOnlyMembers(conv).map(m => ({ id: m.id, name: m.name, phone: !!m.phone })),
     lastText: conv.lastText || '', lastFrom: conv.lastFrom || '',
     lastMessageAt: conv.lastMessageAt || conv.createdAt,
     unread: unreadCount(conv, userId),
@@ -65,10 +78,13 @@ router.get('/users', requireAuth, (req, res) => {
 router.get('/audiences', requireAuth, (req, res) => {
   const { audienceList } = require('../utils/audiences');
   const all = audienceList({ excludeUserId: req.user.id });
+  const sms = canSms(req);
   res.json(all.map(a => ({
     key: a.key, label: a.label,
     ids: a.people.filter(p => p.account).map(p => p.id),
     rosterOnly: a.people.filter(p => !p.account).length,
+    // Only someone who may send by SMS can add them, as text-only members.
+    roster: sms ? a.people.filter(p => !p.account).map(p => ({ id: p.id, name: p.name, where: p.where, position: p.position, phone: p.phone })) : undefined,
   })));
 });
 
@@ -88,8 +104,16 @@ router.post('/conversations', requireAuth, (req, res) => {
     if (ids.length < 2) return res.status(400).json({ error: 'Pick at least one person for the group.' });
     const title = String(req.body.title || '').trim();
     if (!title) return res.status(400).json({ error: 'Give the group a name.' });
+    // Text-only people: roster officers without a login (Dec 2026). Only ids
+    // the audiences offer, and only for someone who may send by SMS.
+    let textOnlyIds = [];
+    if (Array.isArray(req.body.textOnlyIds) && req.body.textOnlyIds.length) {
+      if (!canSms(req)) return res.status(403).json({ error: 'Only someone who may send messages by SMS can add people without a login.' });
+      const offered = new Set(require('../utils/audiences').audiencePeople().filter(p => p.kind === 'member').map(p => p.id));
+      textOnlyIds = [...new Set(req.body.textOnlyIds.map(Number))].filter(id => offered.has(id));
+    }
     const rec = db.insert('conversations', {
-      type: 'group', title, memberIds: ids, createdBy: req.user.id,
+      type: 'group', title, memberIds: ids, textOnlyIds, createdBy: req.user.id,
       lastMessageAt: new Date().toISOString(), lastText: '', lastFrom: '',
     });
     return res.json(convView(rec, req.user.id));
@@ -119,9 +143,9 @@ router.get('/conversations/:id', requireAuth, (req, res) => {
   const msgs = db.findAll('messages', m => Number(m.conversationId) === conv.id)
     .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
     .slice(-200)
-    .map(m => ({ id: m.id, fromUserId: m.fromUserId, fromName: m.fromName, text: m.text, createdAt: m.createdAt, mine: Number(m.fromUserId) === Number(req.user.id) }));
+    .map(m => ({ id: m.id, fromUserId: m.fromUserId, fromName: m.fromName, text: m.text, createdAt: m.createdAt, mine: Number(m.fromUserId) === Number(req.user.id), sms: m.sms || null }));
   setRead(conv.id, req.user.id);
-  res.json({ conversation: convView(conv, req.user.id), messages: msgs });
+  res.json({ conversation: convView(conv, req.user.id), messages: msgs, canSms: canSms(req) });
 });
 
 // Send a message.
@@ -132,6 +156,18 @@ router.post('/conversations/:id/messages', requireAuth, async (req, res) => {
   if (!text) return res.status(400).json({ error: 'Message is empty.' });
   if (text.length > 4000) return res.status(400).json({ error: 'Message is too long.' });
   const fromName = me(req).name;
+  // Also by SMS (Dec 2026): one text message only — the sender's name and the
+  // message must fit in 160 characters (70 with an emoji or a letter outside
+  // the SMS alphabet), checked here with the same code as the page's counter.
+  let smsPlan = null;
+  if (req.body.sms) {
+    if (!canSms(req)) return res.status(403).json({ error: 'You cannot send messages by SMS.' });
+    const info = SmsText.smsInfo(SmsText.smsBody(fromName, text));
+    if (!info.fits) {
+      return res.status(400).json({ error: `Too long for one text message: ${info.chars} of ${info.limit} characters (your name is included)${info.unicode ? ` — ${info.odd.join(' ')} makes it a 70-character text` : ''}. Shorten it, or untick SMS.`, sms: info });
+    }
+    smsPlan = info;
+  }
   const rec = db.insert('messages', { conversationId: conv.id, fromUserId: req.user.id, fromName, text, createdAt: new Date().toISOString() });
   db.update('conversations', conv.id, { lastMessageAt: rec.createdAt, lastText: text.slice(0, 120), lastFrom: fromName });
   setRead(conv.id, req.user.id); // sender has "read" their own message
@@ -140,7 +176,25 @@ router.post('/conversations/:id/messages', requireAuth, async (req, res) => {
   const convTitle = conv.type === 'group' ? (conv.title || 'Group') : fromName;
   const body = conv.type === 'group' ? `${fromName}: ${text.slice(0, 100)}` : text.slice(0, 120);
   try { await push.sendPushToUsers(others, { title: convTitle, body, url: `/messages.html?c=${conv.id}` }); } catch (e) {}
-  res.json({ id: rec.id, fromUserId: rec.fromUserId, fromName, text, createdAt: rec.createdAt, mine: true });
+  let sms = null;
+  if (smsPlan) {
+    // Everyone else in the conversation with a phone — login members and
+    // text-only roster officers — once per number.
+    const people = [
+      ...others.map(id => db.findById('users', Number(id))).filter(u => u && !u.disabled),
+      ...textOnlyMembers(conv),
+    ];
+    const seen = new Set(); let sent = 0, failed = 0, noPhone = 0;
+    for (const p of people) {
+      const k = String(p.phone || '').replace(/\D/g, '').slice(-9);
+      if (!k) { noPhone++; continue; }
+      if (seen.has(k)) continue; seen.add(k);
+      try { const r = await sendSms({ to: p.phone, message: smsPlan.text }); if (r && !r.skipped && !r.error) sent++; else failed++; } catch (e) { failed++; }
+    }
+    sms = { sent, failed, noPhone, chars: smsPlan.chars, limit: smsPlan.limit, at: new Date().toISOString() };
+    db.update('messages', rec.id, { sms });
+  }
+  res.json({ id: rec.id, fromUserId: rec.fromUserId, fromName, text, createdAt: rec.createdAt, mine: true, sms });
 });
 
 // Mark a conversation read.

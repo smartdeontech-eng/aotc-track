@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -227,6 +227,34 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 | Session minutes: tidy-up, decisions, matters, chairman signs | `claude/session-minutes-oct-2026.md` |
 | Proofreading loop and the lessons so far | `claude/proofreading-lessons.md` |
 | In-app document viewer (PDF close/download/share, PNG) | `claude/document-viewer.md` |
+
+### Built 6 Dec 2026 — 0.4.43: messages also by SMS (one text), text-only roster people
+
+- The user: when messaging a group (e.g. Secretaries), an option to also text those with phones,
+  so people not using the app get it — "make sure the drafted message is within the limit of one
+  message".
+- `public/js/sms-text.js` (UMD, used by both page and server, like visitors-text.js): `gsmSafe`
+  turns curly quotes/dashes/…/nbsp into their plain forms; `smsInfo` gives
+  {chars, limit 160 GSM or 70 Unicode (UTF-16 units, emoji = 2), fits, odd chars}; `smsBody`
+  builds "<name>: <message>".
+- New right `messages.sms`: Session Clerk default and SENSITIVE (admin-only to grant). Offered in
+  Session & Correspondence. One-time `utils/migrations/messagesSms2026.js` (key
+  `messages-sms-2026-12`) gives it to existing non-admin holders of `approvals.manage`.
+- `routes/messages.js`: POST .../messages with `sms: true` needs the right and is refused (400,
+  says by how much / which character) unless the name plus the message fit in one text. It texts
+  every other member (active accounts) and every text-only person with a phone, once per number,
+  and stores `message.sms = {sent, failed, noPhone, chars, limit, at}`. Conversations can hold
+  `textOnlyIds` (roster officers without a login), set at New group, with the right only, and
+  limited to the people `audiencePeople()` offers. GET /audiences adds `roster` names only for
+  holders of the right. GET conversation returns `canSms`.
+- Page: composer row with "📱 Also send by SMS", a live counter (red and Send disabled when over),
+  and a hint when text-only people would miss an app-only message. The tick clears after each
+  send. Bubbles show "📱 By SMS to N". New group has a "Text only" list, ticked by the audience
+  chips too.
+- Announcements: with SMS ticked, "<title>: <message>" must fit in one text (server 400, page
+  counter); the SMS text is now gsmSafe. Without SMS, the 300-character limit is unchanged.
+- Not done: adding/removing people in an existing group (text-only or not) — set at creation only.
+- Test: `scripts/test-messages-sms.js` 41/41.
 
 ### Built 6 Dec 2026 — 0.4.42: send messages and announcements to groups (Secretaries, Chairpersons…)
 
@@ -999,9 +1027,15 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 ## 9. Outstanding
 
+### 0.4.43 messages by SMS — built, not deployed (6 Dec 2026)
+
+Its own commit (0.4.41–0.4.42 were committed by the user as 62ac514). On the first start, the log should print "Messages by
+SMS: N Session Clerk account(s) given messages.sms." Check: in a chat, tick SMS; the counter shows
+x/160 and Send waits until the text fits; a test text arrives as "<name>: <message>" from PCG-AOTC.
+
 ### 0.4.42 send to groups — built, not deployed (6 Dec 2026)
 
-Not committed. It goes out with 0.4.41 in one commit. Check on the live site: Messages → New group
+Committed with 0.4.41 by the user (62ac514). Check on the live site: Messages → New group
 shows the quick picks with sensible counts; Notifications → Send announcement → "Only the groups I
 tick" → Secretaries lists the right people.
 

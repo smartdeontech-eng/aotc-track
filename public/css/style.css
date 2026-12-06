@@ -2052,3 +2052,14 @@ label.hs-corr input[type="checkbox"] { width: auto; height: auto; margin: 0; fle
 .bc-person input { width: auto; min-height: 0; margin-top: 3px; }
 .bc-person .sub { font-weight: 400; }
 .bc-tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--rule); margin-left: 4px; font-weight: 400; }
+
+/* Also send by SMS (Dec 2026) */
+.chat-composer { flex-direction: column; align-items: stretch; }
+.chat-composer .composer-row { display: flex; gap: 8px; }
+.chat-composer .composer-row input { flex: 1; }
+.composer-sms { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; }
+.composer-sms label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; cursor: pointer; }
+.composer-sms input { width: auto; min-height: 0; margin: 0; }
+.sms-count { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--muted, #667); }
+.sms-count.over { color: #C62828; font-weight: 600; }
+.msg-sms { font-size: 11px; opacity: .8; margin-top: 2px; }

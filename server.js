@@ -226,6 +226,11 @@ if (require.main === module) {
     const changed = require('./utils/migrations/attendanceNotify2026').run();
     if (changed) console.log(`Attendance coordinator: ${changed.length} Coordinator account(s) given attendance.notify.`);
   } catch (e) { console.error('attendance-notify migration failed (non-fatal):', e.message); }
+  // One-time (Dec 2026): the Session Clerk's account(s) get messages.sms.
+  try {
+    const changed = require('./utils/migrations/messagesSms2026').run();
+    if (changed) console.log(`Messages by SMS: ${changed.length} Session Clerk account(s) given messages.sms.`);
+  } catch (e) { console.error('messages-sms migration failed (non-fatal):', e.message); }
 
   app.listen(PORT, () => {
     const { zone } = require('./utils/dates').assertTimezone(() => {});

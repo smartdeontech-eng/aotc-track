@@ -42,8 +42,15 @@
           </div>
           <div class="chat-msgs" id="chatMsgs" style="display:none;"></div>
           <form class="chat-composer" id="chatComposer" style="display:none;">
-            <input type="text" id="msgInput" placeholder="Type a message…" autocomplete="off">
-            <button class="btn btn-primary" type="submit">Send</button>
+            <div class="composer-row">
+              <input type="text" id="msgInput" placeholder="Type a message…" autocomplete="off">
+              <button class="btn btn-primary" type="submit" id="msgSend">Send</button>
+            </div>
+            <div class="composer-sms" id="smsRow" style="display:none;">
+              <label><input type="checkbox" id="smsToggle"> 📱 Also send by SMS</label>
+              <span class="sms-count" id="smsCount"></span>
+              <span class="sub" id="smsHint"></span>
+            </div>
           </form>
         </div>
       </div>
@@ -73,6 +80,11 @@
         <p class="sub" id="grpAudNote" style="margin:4px 0 0; font-size:11.5px;"></p>
       </div>
       <div class="field"><label>People <span class="sub" id="grpCount"></span></label><div class="perm-checklist" id="grpPeople"></div></div>
+      <div class="field" id="grpTextWrap" style="display:none;">
+        <label>Text only — on the rosters, no login <span class="sub" id="grpTextCount"></span></label>
+        <div class="perm-checklist" id="grpText"></div>
+        <p class="sub" style="margin:4px 0 0; font-size:11.5px;">They can't open the chat. They receive only the messages you send with “Also send by SMS” ticked.</p>
+      </div>
       <div class="modal-actions">
         <button class="btn btn-secondary" id="grpCancel" type="button">Cancel</button>
         <button class="btn btn-primary" id="grpCreate" type="button">Create group</button>
@@ -82,6 +94,7 @@
 
   <div class="tabbar" id="tabbar"></div>
   <script src="/js/app.js"></script>
+  <script src="/js/sms-text.js"></script>
   <script src="/js/page-messages.js"></script>
 <script src="/vendor/glass/glass.js" defer></script>
 </body>

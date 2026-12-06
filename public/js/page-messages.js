@@ -1,6 +1,6 @@
 // Messages page — 1-to-1 and group chat. Polls for new messages (no websockets
 // in the stack); new messages also arrive as deep-linking push notifications.
-let meUser, users = [], convs = [], activeId = null, poll = null, audiences = [];
+let meUser, users = [], convs = [], activeId = null, poll = null, audiences = [], canSms = false, activeConv = null;
 
 function fmtTime(iso) {
   const d = new Date(iso);
@@ -32,9 +32,13 @@ async function openConv(id, { push: pushState = true } = {}) {
   document.getElementById('chatHead').style.display = '';
   document.getElementById('chatMsgs').style.display = '';
   document.getElementById('chatComposer').style.display = '';
+  const textOnly = data.conversation.textOnly || [];
   document.getElementById('chatTitle').textContent = data.conversation.type === 'group'
-    ? `${data.conversation.title} · ${data.conversation.memberNames.length} people`
+    ? `${data.conversation.title} · ${data.conversation.memberNames.length} people${textOnly.length ? ` + ${textOnly.length} by text only` : ''}`
     : data.conversation.title;
+  canSms = !!data.canSms; activeConv = data.conversation;
+  document.getElementById('smsRow').style.display = canSms ? '' : 'none';
+  smsUpdate();
   const isGroup = data.conversation.type === 'group';
   const box = document.getElementById('chatMsgs');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
@@ -43,6 +47,7 @@ async function openConv(id, { push: pushState = true } = {}) {
       <div class="msg-bubble">
         ${!m.mine && isGroup ? `<div class="msg-from">${esc(m.fromName)}</div>` : ''}
         <div class="msg-text">${esc(m.text)}</div>
+        ${m.sms ? `<div class="msg-sms">📱 By SMS to ${m.sms.sent}${m.sms.noPhone ? ` · ${m.sms.noPhone} with no phone` : ''}${m.sms.failed ? ` · ${m.sms.failed} failed` : ''}</div>` : ''}
         <div class="msg-time">${fmtTime(m.createdAt)}</div>
       </div>
     </div>`).join('') || '<p class="sub" style="padding:16px; text-align:center;">No messages yet — say hello.</p>';
@@ -57,9 +62,16 @@ async function sendCurrent(e) {
   const input = document.getElementById('msgInput');
   const text = input.value.trim();
   if (!text || !activeId) return;
+  const sms = canSms && document.getElementById('smsToggle').checked;
+  if (sms && !smsFits()) { toast('Too long for one text message — shorten it, or untick SMS.', true); return; }
   input.value = '';
   try {
-    await api(`/messages/conversations/${activeId}/messages`, { method: 'POST', body: { text } });
+    const r = await api(`/messages/conversations/${activeId}/messages`, { method: 'POST', body: { text, sms } });
+    if (sms && r.sms) {
+      toast(`Sent — and by SMS to ${r.sms.sent}${r.sms.noPhone ? ` (${r.sms.noPhone} have no phone on file)` : ''}${r.sms.failed ? `, ${r.sms.failed} failed` : ''}.`, !!r.sms.failed);
+      document.getElementById('smsToggle').checked = false; // texts cost credits: tick it again for the next one
+      smsUpdate();
+    }
     await openConv(activeId, { push: false });
     const box = document.getElementById('chatMsgs'); box.scrollTop = box.scrollHeight;
   } catch (err) { toast(err.message, true); input.value = text; }
@@ -92,9 +104,10 @@ function openGroup() {
   const auds = audiences.map(a => ({ ...a, ids: a.ids.filter(id => known.has(Number(id))) })).filter(a => a.ids.length || a.rosterOnly);
   document.getElementById('grpAudWrap').style.display = auds.length ? '' : 'none';
   document.getElementById('grpAud').innerHTML = auds.map(a => `
-    <label class="aud-pick"><input type="checkbox" data-aud="${esc(a.key)}"${a.ids.length ? '' : ' disabled'}> ${esc(a.label)} <span class="sub">(${a.ids.length})</span></label>`).join('');
-  const roster = auds.reduce((n, a) => n + (a.rosterOnly || 0), 0);
-  document.getElementById('grpAudNote').textContent = roster
+    <label class="aud-pick"><input type="checkbox" data-aud="${esc(a.key)}"${a.ids.length || (a.roster || []).length ? '' : ' disabled'}> ${esc(a.label)} <span class="sub">(${a.ids.length + (a.roster || []).length})</span></label>`).join('');
+  const rosterN = auds.reduce((n, a) => n + (a.rosterOnly || 0), 0);
+  const offerText = auds.some(a => Array.isArray(a.roster));
+  document.getElementById('grpAudNote').textContent = rosterN && !offerText
     ? `Some officers on the committee/group rosters have no login, so they can't be added to a chat. Reach them by SMS or email with an announcement (Notifications).`
     : '';
   const people = () => [...document.querySelectorAll('#grpPeople input[type=checkbox]')];
@@ -115,6 +128,26 @@ function openGroup() {
     }
     count();
   }));
+  // Text-only people: roster officers without a login (only offered to those
+  // who may send by SMS — the server sends `roster` only then).
+  const roster = new Map();
+  auds.forEach(a => (a.roster || []).forEach(p => { if (!roster.has(p.id)) roster.set(p.id, { ...p, auds: [] }); roster.get(p.id).auds.push(a.key); }));
+  document.getElementById('grpTextWrap').style.display = roster.size ? '' : 'none';
+  document.getElementById('grpText').innerHTML = [...roster.values()].sort((a, b) => a.name.localeCompare(b.name)).map(p => `
+    <label class="grp-person"><input type="checkbox" data-text="${p.id}"> ${esc(p.name)} <span class="sub">— ${esc([p.position, p.where].filter(Boolean).join(' · '))}${p.phone ? '' : ' · no phone on file'}</span></label>`).join('');
+  const textBoxes = () => [...document.querySelectorAll('#grpText input[data-text]')];
+  const textCount = () => { document.getElementById('grpTextCount').textContent = roster.size ? `(${textBoxes().filter(c => c.checked).length} ticked)` : ''; };
+  document.querySelectorAll('#grpAud input[data-aud]').forEach(box => box.addEventListener('change', () => {
+    const tickedAuds = [...document.querySelectorAll('#grpAud input[data-aud]:checked')].map(b => b.dataset.aud);
+    textBoxes().forEach(cb => {
+      const p = roster.get(Number(cb.dataset.text)); if (!p.auds.includes(box.dataset.aud)) return;
+      if (box.checked) cb.checked = true;
+      else if (!p.auds.some(k => tickedAuds.includes(k))) cb.checked = false;
+    });
+    textCount();
+  }));
+  document.getElementById('grpText').onchange = textCount;
+  textCount();
   document.getElementById('grpTitle').oninput = e => { e.target.dataset.auto = ''; };
   document.getElementById('grpPeople').onchange = count;
   count();
@@ -123,10 +156,11 @@ function openGroup() {
 async function createGroup() {
   const title = document.getElementById('grpTitle').value.trim();
   const memberIds = [...document.querySelectorAll('#grpPeople input:checked')].map(cb => Number(cb.value));
+  const textOnlyIds = [...document.querySelectorAll('#grpText input[data-text]:checked')].map(cb => Number(cb.dataset.text));
   if (!title) { toast('Give the group a name.', true); return; }
-  if (!memberIds.length) { toast('Pick at least one person.', true); return; }
+  if (!memberIds.length && !textOnlyIds.length) { toast('Pick at least one person.', true); return; }
   try {
-    const c = await api('/messages/conversations', { method: 'POST', body: { type: 'group', title, memberIds } });
+    const c = await api('/messages/conversations', { method: 'POST', body: { type: 'group', title, memberIds, textOnlyIds } });
     document.getElementById('groupOverlay').style.display = 'none';
     await loadConvs(); openConv(c.id);
   } catch (e) { toast(e.message, true); }
@@ -139,6 +173,35 @@ document.getElementById('newGroupBtn').onclick = openGroup;
 document.getElementById('grpCancel').onclick = () => { document.getElementById('groupOverlay').style.display = 'none'; };
 document.getElementById('grpCreate').onclick = createGroup;
 document.getElementById('chatComposer').addEventListener('submit', sendCurrent);
+document.getElementById('msgInput').addEventListener('input', smsUpdate);
+document.getElementById('smsToggle').addEventListener('change', smsUpdate);
+
+// ---- Also send by SMS (Dec 2026): one text message, counted as you type with
+// the same code the server checks with (public/js/sms-text.js). ----
+function smsInfoNow() {
+  const text = document.getElementById('msgInput').value.trim();
+  return SmsText.smsInfo(SmsText.smsBody(meUser ? meUser.name : '', text));
+}
+function smsFits() { return smsInfoNow().fits; }
+function smsUpdate() {
+  const on = canSms && document.getElementById('smsToggle').checked;
+  const count = document.getElementById('smsCount');
+  const hint = document.getElementById('smsHint');
+  const send = document.getElementById('msgSend');
+  const textOnly = (activeConv && activeConv.textOnly) || [];
+  if (!on) {
+    count.textContent = ''; count.classList.remove('over'); send.disabled = false;
+    hint.textContent = canSms && textOnly.length ? `${textOnly.length} ${textOnly.length === 1 ? 'person gets' : 'people get'} this chat only by text — tick SMS to reach them.` : '';
+    return;
+  }
+  const i = smsInfoNow();
+  count.classList.toggle('over', !i.fits);
+  count.textContent = i.fits
+    ? `${i.chars}/${i.limit} · 1 text${i.unicode ? ` (${i.odd.join(' ')} makes it a 70-character text)` : ''}`
+    : `${i.chars}/${i.limit} — too long for one text, shorten by ${-i.left}${i.unicode ? ` (${i.odd.join(' ')} makes it a 70-character text)` : ''}`;
+  hint.textContent = 'Your name goes in front, and it goes to everyone here with a phone on file.';
+  send.disabled = !i.fits;
+}
 document.getElementById('chatBack').onclick = () => { document.getElementById('chat').classList.remove('thread-open'); activeId = null; };
 
 requireAuthAndRenderShell().then(async u => {

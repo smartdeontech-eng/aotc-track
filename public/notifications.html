@@ -47,8 +47,9 @@
         <div class="field"><label>Title</label><input type="text" id="bcTitle" placeholder="e.g. Harvest launch this Sunday" maxlength="80"></div>
         <div class="field"><label>Message</label><textarea id="bcMessage" rows="3" maxlength="300" placeholder="Keep it short — it appears as a phone notification."></textarea></div>
         <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:6px;">
-          <input type="checkbox" id="bcSms" style="width:auto;"> Also send SMS <span class="sub">(uses mNotify credits)</span>
+          <input type="checkbox" id="bcSms" style="width:auto;"> Also send SMS <span class="sub">(uses mNotify credits; must fit in one text)</span>
         </label>
+        <p class="sms-count" id="bcSmsCount" style="display:none; margin:-2px 0 8px 26px;"></p>
         <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:12px;">
           <input type="checkbox" id="bcEmail" style="width:auto;"> Also send email
         </label>
@@ -63,6 +64,7 @@
   </div>
   <div class="tabbar" id="tabbar"></div>
   <script src="/js/app.js"></script>
+  <script src="/js/sms-text.js"></script>
   <script src="/js/page-notifications.js"></script>
 <script src="/vendor/glass/glass.js" defer></script>
 </body>

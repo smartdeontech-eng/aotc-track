@@ -105,15 +105,36 @@ async function initAudiences() {
   }));
 }
 
+// With SMS ticked the announcement must fit in one text: "<title>: <message>"
+// (Dec 2026; same counting as the server — public/js/sms-text.js).
+function bcSmsInfo() {
+  return SmsText.smsInfo(SmsText.smsBody(document.getElementById('bcTitle').value.trim(), document.getElementById('bcMessage').value.trim()));
+}
+function bcSmsUpdate() {
+  const on = document.getElementById('bcSms').checked;
+  const el = document.getElementById('bcSmsCount');
+  el.style.display = on ? '' : 'none';
+  const btn = document.getElementById('bcSendBtn');
+  if (!on) { btn.disabled = false; return; }
+  const i = bcSmsInfo();
+  el.classList.toggle('over', !i.fits);
+  el.textContent = (i.fits ? `${i.chars}/${i.limit} · 1 text` : `${i.chars}/${i.limit} — too long for one text, shorten by ${-i.left}`)
+    + ' (title + message)' + (i.unicode ? ` — ${i.odd.join(' ')} makes it a 70-character text` : '');
+  btn.disabled = !i.fits;
+}
+
 function initBroadcast() {
   if (!isElevated(me)) return;
   document.getElementById('bcCard').style.display = '';
   initAudiences();
+  ['bcTitle', 'bcMessage'].forEach(id => document.getElementById(id).addEventListener('input', bcSmsUpdate));
+  document.getElementById('bcSms').addEventListener('change', bcSmsUpdate);
   document.getElementById('bcSendBtn').addEventListener('click', async () => {
     const title = document.getElementById('bcTitle').value.trim();
     const message = document.getElementById('bcMessage').value.trim();
     if (!message) { toast('Write the announcement message.', true); return; }
     const sms = document.getElementById('bcSms').checked;
+    if (sms && !bcSmsInfo().fits) { toast('Too long for one text message — shorten it, or untick SMS.', true); return; }
     const email = document.getElementById('bcEmail').checked;
     const pick = document.getElementById('bcToPick').checked;
     const to = pick ? bcPicked() : null;

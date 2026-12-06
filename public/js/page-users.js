@@ -25,7 +25,7 @@
       ['Rosters', ['roster.propose', 'roster.manage', 'members.photos']],
       ['Fundraising & Finance', ['fundraising.manage', 'fundraising.verify', 'fundraising.approve', 'finance.quarterly', 'finance.weekly', 'finance.weekly.confirm', 'finance.weekly.lines']],
       ['Ministry', ['visitors.manage', 'counselling.manage']],
-      ['Session & Correspondence', ['correspondence.intake', 'approvals.manage', 'diary.manage']],
+      ['Session & Correspondence', ['correspondence.intake', 'approvals.manage', 'diary.manage', 'messages.sms']],
       ['ShareHub', ['docs.upload']],
       ['Church set-up', ['setup.structure', 'setup.years', 'setup.venues']],
       ['Administration & Oversight', ['staff.manage', 'users.request', 'congregation.view', 'congregation.manage']],
