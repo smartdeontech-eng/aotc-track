@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -237,16 +237,24 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   turns curly quotes/dashes/…/nbsp into their plain forms; `smsInfo` gives
   {chars, limit 160 GSM or 70 Unicode (UTF-16 units, emoji = 2), fits, odd chars}; `smsBody`
   builds "<name>: <message>".
-- New right `messages.sms`: Session Clerk default and SENSITIVE (admin-only to grant). Offered in
-  Session & Correspondence. One-time `utils/migrations/messagesSms2026.js` (key
-  `messages-sms-2026-12`) gives it to existing non-admin holders of `approvals.manage`.
-- `routes/messages.js`: POST .../messages with `sms: true` needs the right and is refused (400,
+- **Who may send by SMS** (the user: "only the admin, session clerk, assistant session clerk,
+  reporting coordinator"): a fixed rule in `utils/smsSenders.js` (`canSendSms`), deliberately not
+  a tickable right. It covers roles admin/localadmin/clerk/coordinator; the active Session
+  Composition holder of the `session_clerk` or `assistant_session_clerk` office (by `officeOf`),
+  matched to the login by email or phone (last 9 digits); and an account whose Position says
+  "(Assistant) Session Clerk". A linked workspace counts as its main account. Switched-off
+  accounts never count. This is **0.4.44**: 0.4.43 (committed 5cbd20e) shipped a tickable
+  `messages.sms` right plus a migration granting it to the Session Clerk. 0.4.44 removes the right,
+  that migration (file now in `_to_delete/`), and its server.js call. One-time
+  `utils/migrations/messagesSmsRemoved2026.js` (key `messages-sms-removed-2026-12`) strips the
+  leftover `messages.sms` from any account.
+- `routes/messages.js`: POST .../messages with `sms: true` needs `canSendSms` and is refused (400,
   says by how much / which character) unless the name plus the message fit in one text. It texts
   every other member (active accounts) and every text-only person with a phone, once per number,
   and stores `message.sms = {sent, failed, noPhone, chars, limit, at}`. Conversations can hold
-  `textOnlyIds` (roster officers without a login), set at New group, with the right only, and
+  `textOnlyIds` (roster officers without a login), set at New group only by an SMS sender, and
   limited to the people `audiencePeople()` offers. GET /audiences adds `roster` names only for
-  holders of the right. GET conversation returns `canSms`.
+  SMS senders. GET conversation returns `canSms`.
 - Page: composer row with "📱 Also send by SMS", a live counter (red and Send disabled when over),
   and a hint when text-only people would miss an app-only message. The tick clears after each
   send. Bubbles show "📱 By SMS to N". New group has a "Text only" list, ticked by the audience
@@ -254,7 +262,7 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 - Announcements: with SMS ticked, "<title>: <message>" must fit in one text (server 400, page
   counter); the SMS text is now gsmSafe. Without SMS, the 300-character limit is unchanged.
 - Not done: adding/removing people in an existing group (text-only or not) — set at creation only.
-- Test: `scripts/test-messages-sms.js` 41/41.
+- Test: `scripts/test-messages-sms.js` 49/49 (incl. 12 who-may-send checks).
 
 ### Built 6 Dec 2026 — 0.4.42: send messages and announcements to groups (Secretaries, Chairpersons…)
 
@@ -1027,10 +1035,9 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 ## 9. Outstanding
 
-### 0.4.43 messages by SMS — built, not deployed (6 Dec 2026)
+### 0.4.43 messages by SMS (committed 5cbd20e) + 0.4.44 SMS senders fixed — built, not deployed (6 Dec 2026)
 
-Its own commit (0.4.41–0.4.42 were committed by the user as 62ac514). On the first start, the log should print "Messages by
-SMS: N Session Clerk account(s) given messages.sms." Check: in a chat, tick SMS; the counter shows
+Its own commit (0.4.41–0.4.42 were committed by the user as 62ac514). 0.4.44 is its own commit. Check: signed in as the Clerk or Coordinator the SMS tick shows; as a secretary it does not; in a chat, tick SMS; the counter shows
 x/160 and Send waits until the text fits; a test text arrives as "<name>: <message>" from PCG-AOTC.
 
 ### 0.4.42 send to groups — built, not deployed (6 Dec 2026)

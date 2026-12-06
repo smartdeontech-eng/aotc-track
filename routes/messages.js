@@ -11,10 +11,10 @@ const push = require('../utils/push');
 const { sendSms } = require('../utils/sms');
 const SmsText = require('../public/js/sms-text');
 
-// Sending by SMS costs mNotify credits, so it is a right of its own (Dec 2026).
+// Sending by SMS: only the admin, Session Clerk, Assistant Session Clerk and
+// Reporting Coordinator (Dec 2026, the user's rule) — see utils/smsSenders.js.
 function canSms(req) {
-  const u = db.findById('users', req.user.id) || {};
-  return ['admin', 'localadmin'].includes(u.role) || (u.permissions || []).includes('messages.sms');
+  return require('../utils/smsSenders').canSendSms(db.findById('users', req.user.id));
 }
 // Roster officers without a login, added to a group as text-only (Dec 2026).
 function textOnlyMembers(conv) {

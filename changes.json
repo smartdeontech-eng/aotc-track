@@ -1,5 +1,9 @@
 [
   [
+    "0.4.44",
+    "Only the admin, the Session Clerk, the Assistant Session Clerk (the holder of that office on Session Composition) and the Reporting Coordinator can send messages by SMS or add text-only people to a group. Everyone else sees no SMS tick. The \"Send messages by SMS too\" tick box on User Accounts is gone, so it can no longer be given to anyone else."
+  ],
+  [
     "0.4.43",
     "Messages also by SMS: in a chat, tick \"Also send by SMS\" and the message goes as a text to everyone in it with a phone on file. It must fit in one text message — your name plus the message, 160 characters (70 if it has an emoji or a letter such as ɛ or ɔ) — and a counter shows how much is left; Send waits until it fits. New group can include roster officers who have no login as \"text only\": they receive the messages sent by SMS. Announcements sent with SMS must fit in one text too. Sending by SMS uses mNotify credits, so it is a right of its own (\"Send messages by SMS too\"); the Session Clerk has it, and only an administrator can give it to others."
   ],

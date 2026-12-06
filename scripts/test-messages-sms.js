@@ -1,5 +1,6 @@
 // Messages also by SMS (Dec 2026): one text message only, text-only roster
-// people in a group, the messages.sms right, the one-text limit on
+// people in a group, who may send (admin, Session Clerk, Assistant Session
+// Clerk, Reporting Coordinator only), the one-text limit on
 // announcements, and the screens in jsdom. Throwaway data in $HOME/sbx.
 process.env.AOTC_DATA_DIR = process.env.HOME + '/sbx';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(48);
@@ -17,7 +18,6 @@ push.sendPushToUsers = async (ids, payload) => { sent.push.push({ ids, payload }
 const smsMod = require(path.join(root, 'utils/sms')); smsMod.sendSms = async ({ to, message }) => { sent.sms.push({ to, message }); return to === '0249999999' ? { error: 'x' } : { ok: true }; };
 const mailer = require(path.join(root, 'utils/mailer')); mailer.sendMail = async () => ({});
 const S = require(path.join(root, 'public/js/sms-text'));
-const M = require(path.join(root, 'utils/migrations/messagesSms2026'));
 
 const U = (id, name, role, extra = {}) => ({ id, name, role, email: `u${id}@t.test`, phone: `02440000${id}`, permissions: [], position: '', ...extra });
 const USERS = [
@@ -37,7 +37,7 @@ const MEMBERS = [
 (async () => {
   db.writeAll('users', USERS); db.writeAll('members', MEMBERS);
   db.writeAll('committees', []); db.writeAll('groups', [{ id: 7, code: 'CC', name: 'Church Choir', active: true }]);
-  ['conversations', 'messages', 'conversation_reads', 'migrations', 'activity_logs', 'notifications'].forEach(c => db.writeAll(c, []));
+  ['conversations', 'messages', 'conversation_reads', 'migrations', 'activity_logs', 'notifications', 'session_members'].forEach(c => db.writeAll(c, []));
 
   head('Counting one text');
   ok(S.smsInfo('x'.repeat(160)).fits && !S.smsInfo('x'.repeat(161)).fits, '160 plain characters fit, 161 do not');
@@ -45,14 +45,35 @@ const MEMBERS = [
   ok(S.smsInfo('Mɛnsa').limit === 70 && S.smsInfo('🙏').chars === 2, 'ɛ or an emoji makes it a 70-character text; an emoji takes 2');
   ok(S.smsInfo('a{b}').chars === 6, '{ } count as two');
 
-  head('Right and migration');
+  head('Who may send by SMS: admin, Session Clerk, Assistant Session Clerk, Reporting Coordinator only');
+  const { canSendSms } = require(path.join(root, 'utils/smsSenders'));
   const authSrc = fs.readFileSync(path.join(root, 'middleware/auth.js'), 'utf8');
-  ok(/'messages\.sms':/.test(authSrc) && /clerk: \['messages\.sms'/.test(authSrc), 'messages.sms declared, in the Session Clerk defaults');
-  ok(realAuth.SENSITIVE_PERMISSIONS.includes('messages.sms'), 'sensitive: only an admin can grant it (it spends credits)');
-  ok(/'messages\.sms'/.test(fs.readFileSync(path.join(root, 'public/js/page-users.js'), 'utf8')), 'offered on User Accounts');
-  const ch = M.run();
-  ok(ch && ch.map(c => c.id).join() === '8', 'migration gives it to the Session Clerk account only');
-  ok(M.run() === null, 'never runs twice');
+  ok(!/messages\.sms/.test(authSrc) && !/messages\.sms/.test(fs.readFileSync(path.join(root, 'public/js/page-users.js'), 'utf8')), 'no tickable SMS right: nobody else can be given it');
+  db.writeAll('session_members', [
+    { id: 1, name: 'Asst Clerk', office: 'assistant_session_clerk', phone: '+233 20 555 0001', email: '', active: true },
+    { id: 2, name: 'Linguist', office: 'linguist', phone: '0205550002', email: 'ling@t.test', active: true },
+    { id: 3, name: 'Old Asst', office: 'assistant_session_clerk', phone: '0205550003', active: false },
+  ]);
+  const who = extra => canSendSms({ id: 900, name: 'x', role: 'secretary', permissions: [], email: '', phone: '', position: '', ...extra });
+  ok(canSendSms(db.findById('users', 1)), 'admin');
+  ok(who({ role: 'localadmin' }), 'local admin');
+  ok(canSendSms(db.findById('users', 8)), 'Session Clerk (clerk role)');
+  ok(who({ role: 'coordinator' }), 'Reporting Coordinator');
+  ok(who({ phone: '0205550001' }), 'Assistant Session Clerk — the office holder on Session Composition, matched by phone');
+  ok(who({ position: 'Assistant Session Clerk' }), 'an account whose position says Assistant Session Clerk');
+  ok(!who({ phone: '0205550003' }), 'a former Assistant Session Clerk (inactive on the roster) cannot');
+  ok(!who({ email: 'ling@t.test' }), 'the Linguist cannot');
+  ok(!who({}) && !who({ role: 'treasurer' }) && !who({ role: 'attendance' }), 'secretaries, the Treasurer and the Attendance Officer cannot');
+  ok(!who({ permissions: ['approvals.manage', 'messages.sms'] }), 'holding approvals.manage or an old "messages.sms" tick does not count');
+  ok(!who({ role: 'coordinator', disabled: true }), 'a switched-off account cannot');
+  db.update('users', 8, { permissions: ['approvals.manage', 'messages.sms'] });
+  const R2 = require(path.join(root, 'utils/migrations/messagesSmsRemoved2026'));
+  const rm = R2.run();
+  ok(rm && rm.length === 1 && db.findById('users', 8).permissions.join() === 'approvals.manage', 'the leftover 0.4.43 messages.sms is taken off accounts, other rights kept');
+  ok(R2.run() === null, 'that clean-up runs once');
+  ok(canSendSms(db.findById('users', 8)), 'the Session Clerk can still send by SMS without it');
+  db.insert('users', U(30, 'Coord main', 'coordinator'));
+  ok(canSendSms(U(31, 'Coord workspace', 'secretary', { linkedTo: 30 })), "a coordinator's linked workspace can");
 
   const express = require(path.join(root, 'node_modules/express'));
   const app = express(); app.use(express.json());
