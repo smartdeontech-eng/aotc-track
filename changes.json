@@ -1,5 +1,9 @@
 [
   [
+    "0.4.45",
+    "A way back on every page: the Church Diary had lost its bottom bar on phones (Home / More), so in the installed app there was no way out — it is back. Every page except Home now also has \"‹ Back\" at the top: it returns to where you came from, or to Home when the page was opened from a notification or a link. A page can no longer be left without the bottom bar."
+  ],
+  [
     "0.4.44",
     "Only the admin, the Session Clerk, the Assistant Session Clerk (the holder of that office on Session Composition) and the Reporting Coordinator can send messages by SMS or add text-only people to a group. Everyone else sees no SMS tick. The \"Send messages by SMS too\" tick box on User Accounts is gone, so it can no longer be given to anyone else."
   ],

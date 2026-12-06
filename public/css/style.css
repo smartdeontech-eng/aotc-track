@@ -2063,3 +2063,10 @@ label.hs-corr input[type="checkbox"] { width: auto; height: auto; margin: 0; fle
 .sms-count { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--muted, #667); }
 .sms-count.over { color: #C62828; font-weight: 600; }
 .msg-sms { font-size: 11px; opacity: .8; margin-top: 2px; }
+
+/* ‹ Back / ‹ Home at the top of every page but Home (Dec 2026) — the installed
+   app has no browser Back button. */
+.page-back { display: inline-flex; align-items: center; gap: 4px; border: none; background: transparent; color: var(--primary, #1D3F94);
+  font: inherit; font-size: 14px; font-weight: 600; padding: 6px 2px; margin: -8px 0 6px; cursor: pointer; min-height: 0; }
+.page-back:hover { text-decoration: underline; }
+@media print { .page-back { display: none; } }

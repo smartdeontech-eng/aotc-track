@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -227,6 +227,31 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 | Session minutes: tidy-up, decisions, matters, chairman signs | `claude/session-minutes-oct-2026.md` |
 | Proofreading loop and the lessons so far | `claude/proofreading-lessons.md` |
 | In-app document viewer (PDF close/download/share, PNG) | `claude/document-viewer.md` |
+
+### Built 6 Dec 2026 — 0.4.45: a way back on every page
+
+- The user: "in Church Diary I can't go back … run a thorough check … all the pages that don't
+  have that … you're stuck till you totally quit the app."
+- **Cause:** `diary.html` (0.4.25) had no `<div class="tabbar" id="tabbar">`. On a phone the
+  sidebar is hidden, so with no tab bar and no browser chrome in the installed app there was no
+  way out. It was the only one of the 33 shell pages missing it.
+- **Fixes:** the tab bar was added to `diary.html`. `requireAuthAndRenderShell` now creates
+  `#tabbar` itself when a `.shell` page lacks it (so this cannot recur). `addPageBack()` puts
+  "‹ Back" at the top of `.main` on every shell page but Home: `goBack()` calls history.back()
+  when the previous page was an app page (same origin, not login/reset, history.length > 1),
+  otherwise it goes to /index.html and the button reads "‹ Home". CSS `.page-back` is hidden
+  in print.
+- **Audit results:** all 66 static pop-ups (`.modal-overlay`) have a Close/Cancel. The only one
+  without one in its markup, `elNewOverlay`, gets its Cancel from `formHtml(null, true)`. The
+  correspondence photo tray and ShareHub's PDF viewer have Cancel/Close. The app.js dialogs
+  (confirm/prompt/doc viewer/More sheet) close as before, and Escape closes the top pop-up on a
+  computer. Shell-less pages are left alone on purpose: vote/booth/live (election kiosks and hall
+  screens, no login), card (members' link), report-print, login/reset. offline-docs has "Try
+  online" back to ShareHub.
+- Test: `scripts/test-way-back.js` 71/71. It loads every shell page with the real app.js in jsdom
+  and checks the tab bar with More, Back everywhere but Home, the Back target (from Home /
+  notification / just after login), and a page with no tab bar in its HTML.
+- Not checked on a real phone yet: where "‹ Back" sits above each page's title.
 
 ### Built 6 Dec 2026 — 0.4.43: messages also by SMS (one text), text-only roster people
 
@@ -1034,6 +1059,11 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 ---
 
 ## 9. Outstanding
+
+### 0.4.45 way back on every page — built, not deployed (6 Dec 2026)
+
+0.4.44 was committed by the user (ddadfe5). Check on the phone app: Church Diary shows the bottom
+bar, every page shows "‹ Back", and a page opened from a notification shows "‹ Home".
 
 ### 0.4.43 messages by SMS (committed 5cbd20e) + 0.4.44 SMS senders fixed — built, not deployed (6 Dec 2026)
 

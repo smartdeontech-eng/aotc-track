@@ -1448,6 +1448,35 @@ function closeMoreSheet(fromPopState) {
 window.addEventListener('popstate', () => closeMoreSheet(true));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMoreSheet(); });
 
+// "‹ Back" at the top of every page but Home (Dec 2026, the user: "there should
+// be back or close so that you can go back … like you're stuck till you quit
+// the app"). The installed app (Mac Dock, home screen) has no browser bar, so
+// this is the way back to where you came from — or to Home when the page was
+// opened straight from a notification or a link.
+function pageBackTarget() {
+  try {
+    const ref = document.referrer ? new URL(document.referrer) : null;
+    const fromApp = ref && ref.origin === location.origin && !/\/(login|reset-password)\.html$/.test(ref.pathname)
+      && (ref.pathname + ref.search) !== (location.pathname + location.search);
+    return fromApp && history.length > 1 ? 'history' : '/index.html';
+  } catch (e) { return '/index.html'; }
+}
+function goBack() {
+  const t = pageBackTarget();
+  if (t === 'history') history.back(); else location.href = t;
+}
+function addPageBack() {
+  if (location.pathname === '/' || location.pathname === '/index.html') return;
+  const main = document.querySelector('.shell .main');
+  if (!main || main.querySelector('.page-back')) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'page-back'; b.id = 'pageBackBtn';
+  b.setAttribute('aria-label', 'Back');
+  b.textContent = pageBackTarget() === 'history' ? '‹ Back' : '‹ Home';
+  b.addEventListener('click', goBack);
+  main.insertBefore(b, main.firstChild);
+}
+
 async function requireAuthAndRenderShell(activeHref) {
   // A page that does not say which it is (the dashboard) is the page it is on,
   // so Home is lit in the sidebar and on the phone's tab bar.
@@ -1532,7 +1561,16 @@ async function requireAuthAndRenderShell(activeHref) {
   // Mobile bottom tab bar — 4 primary tabs + a "More" tab that opens a sheet
   // holding every remaining page plus the theme toggle and log out (which
   // otherwise live only in the desktop sidebar and were unreachable on phones).
-  const tabbar = document.getElementById('tabbar');
+  // A page that forgot its tab bar would leave a phone — and the installed app,
+  // which has no browser Back button — with no way out (Dec 2026: the Church
+  // Diary). Add it here, so no page can strand anyone again.
+  let tabbar = document.getElementById('tabbar');
+  if (!tabbar && document.querySelector('.shell')) {
+    tabbar = document.createElement('div');
+    tabbar.className = 'tabbar'; tabbar.id = 'tabbar';
+    document.body.appendChild(tabbar);
+  }
+  addPageBack();
   if (tabbar) {
     const primary = items.slice(0, 4);
     const overflow = items.slice(4);
