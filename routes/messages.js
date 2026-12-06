@@ -36,6 +36,9 @@ function readMarker(convId, userId) {
 }
 function setRead(convId, userId) {
   const now = new Date().toISOString();
+  // Opening a chat also clears its lines in the Notifications inbox (Dec 2026).
+  db.findAll('user_notifications', n => Number(n.userId) === Number(userId) && !n.readAt && n.url === `/messages.html?c=${Number(convId)}`)
+    .forEach(n => db.update('user_notifications', n.id, { readAt: now }));
   const existing = readMarker(convId, userId);
   if (existing) db.update('conversation_reads', existing.id, { lastReadAt: now });
   else db.insert('conversation_reads', { conversationId: Number(convId), userId: Number(userId), lastReadAt: now });
@@ -175,7 +178,7 @@ router.post('/conversations/:id/messages', requireAuth, async (req, res) => {
   const others = (conv.memberIds || []).filter(id => Number(id) !== Number(req.user.id));
   const convTitle = conv.type === 'group' ? (conv.title || 'Group') : fromName;
   const body = conv.type === 'group' ? `${fromName}: ${text.slice(0, 100)}` : text.slice(0, 120);
-  try { await push.sendPushToUsers(others, { title: convTitle, body, url: `/messages.html?c=${conv.id}` }); } catch (e) {}
+  try { await push.sendPushToUsers(others, { title: convTitle, body, url: `/messages.html?c=${conv.id}`, kind: 'message' }); } catch (e) {}
   let sms = null;
   if (smsPlan) {
     // Everyone else in the conversation with a phone — login members and
@@ -205,11 +208,13 @@ router.post('/conversations/:id/read', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// Total unread across all my conversations (for the nav badge).
+// Total unread across all my conversations (for the nav badge), plus unread
+// announcements (Dec 2026: Messages & Announcements is one place).
 router.get('/unread', requireAuth, (req, res) => {
-  const total = db.findAll('conversations', c => isMember(c, req.user.id))
+  const chats = db.findAll('conversations', c => isMember(c, req.user.id))
     .reduce((sum, c) => sum + unreadCount(c, req.user.id), 0);
-  res.json({ count: total });
+  const announcements = db.findAll('user_notifications', n => Number(n.userId) === Number(req.user.id) && !n.readAt && n.kind === 'announcement').length;
+  res.json({ count: chats + announcements, chats, announcements });
 });
 
 module.exports = router;

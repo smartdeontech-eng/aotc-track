@@ -514,8 +514,11 @@ router.get('/me', requireAuth, (req, res) => {
     workspaces, // [] unless this person has 2+ linked committee/group workspaces
     // Unread inbox count — piggybacked here so the shell can badge the bell
     // without an extra round-trip on every page load.
+    // Chat messages are counted on Messages, not here (Dec 2026), so the same
+    // message is not badged twice.
     unreadNotifications: db.findAll('user_notifications', n =>
-      Number(n.userId) === Number(fresh.id) && !n.readAt).length,
+      Number(n.userId) === Number(fresh.id) && !n.readAt
+      && n.kind !== 'message' && !String(n.url || '').startsWith('/messages.html?c=')).length,
     // Named as a polling officer for an election that is confirmed or open —
     // shows "Polling Desk" in the menu (Elections).
     pollOfficer: db.findAll('elections', e => ['confirmed', 'open'].includes(e.status)

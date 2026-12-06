@@ -77,6 +77,9 @@ function saveToInbox(ids, payload) {
       title: String(payload.title || 'AOTC Track').slice(0, 120),
       body: String(payload.body || '').slice(0, 600),
       url: String(payload.url || '/').slice(0, 200),
+      // What kind of notice it is (Dec 2026): 'message' (a chat message),
+      // 'announcement', or left out — the inbox works the rest out from the link.
+      kind: payload.kind ? String(payload.kind).slice(0, 20) : undefined,
       readAt: null,
     }));
   } catch (e) { console.error('[push] inbox write failed:', e.message); }

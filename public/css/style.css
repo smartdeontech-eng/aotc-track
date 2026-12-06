@@ -2070,3 +2070,37 @@ label.hs-corr input[type="checkbox"] { width: auto; height: auto; margin: 0; fle
   font: inherit; font-size: 14px; font-weight: 600; padding: 6px 2px; margin: -8px 0 6px; cursor: pointer; min-height: 0; }
 .page-back:hover { text-decoration: underline; }
 @media print { .page-back { display: none; } }
+
+/* Notifications inbox, organised (Dec 2026) */
+.nf-filters { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 10px; margin-bottom: 4px; scrollbar-width: thin; }
+.nf-chip { flex: 0 0 auto; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.nf-chip b { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 999px; background: var(--primary); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+.nf-chip.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.nf-chip.on b { background: #fff; color: var(--primary); }
+.nf-msgs { display: block; padding: 12px 16px; margin-bottom: 12px; text-decoration: none; color: var(--ink); }
+.nf-day { padding: 10px 16px 6px; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: var(--hover-surface, rgba(0,0,0,.02)); border-bottom: 1px solid var(--rule); }
+.nf-row { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-bottom: 1px solid var(--rule); cursor: pointer; }
+.nf-row:hover { background: var(--hover-surface, rgba(0,0,0,.02)); }
+.nf-ic { font-size: 18px; line-height: 1.2; flex-shrink: 0; width: 24px; text-align: center; }
+.nf-main { min-width: 0; flex: 1; }
+.nf-title { font-weight: 500; }
+.nf-row.unread .nf-title { font-weight: 700; }
+.nf-body { margin-top: 2px; overflow-wrap: anywhere; }
+.nf-when { margin-top: 4px; font-size: 11.5px; }
+.nf-times { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 6px; border: 1px solid var(--rule); color: var(--muted); vertical-align: 1px; }
+.nf-more { border: none; background: none; padding: 0; color: var(--primary); font: inherit; font-size: 11.5px; cursor: pointer; min-height: 0; }
+.nf-folded { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--rule); display: grid; gap: 4px; }
+.nf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); margin-top: 7px; flex-shrink: 0; }
+
+/* Messages & Announcements tabs (Dec 2026) */
+.ma-tabs { display: inline-flex; border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; margin-bottom: 14px; }
+.ma-tabs button { border: none; background: var(--panel); color: var(--ink); padding: 8px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; min-height: 0; }
+.ma-tabs button.on { background: var(--primary); color: #fff; }
+.ma-tabs b { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: #C62828; color: #fff; font-size: 11px; line-height: 18px; }
+.an-card { padding: 14px 16px; border-bottom: 1px solid var(--rule); }
+.an-card.flash { animation: anflash 1.6s ease-out; }
+@keyframes anflash { from { background: color-mix(in srgb, var(--primary) 18%, transparent); } to { background: transparent; } }
+.an-title { font-weight: 700; font-size: 15px; }
+.an-msg { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.an-meta { margin-top: 6px; font-size: 12px; }
+@media (min-width: 761px) { .nf-filters { flex-wrap: wrap; overflow-x: visible; } }

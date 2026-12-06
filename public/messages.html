@@ -22,14 +22,27 @@
     <div class="main">
       <div class="page-header">
         <div>
-          <h1>Messages</h1>
-          <div class="sub">Chat with other AOTC Track users</div>
-          <div class="sub" style="margin-top:3px; font-size:12px; color:var(--muted);">🔒 Messages are stored on the church server; administrators can access them if needed. Please keep highly sensitive or confidential matters off chat.</div>
+          <h1>Messages &amp; Announcements</h1>
+          <div class="sub" id="maSub">Chat with other AOTC Track users</div>
+          <div class="sub" id="maPrivacy" style="margin-top:3px; font-size:12px; color:var(--muted);">🔒 Messages are stored on the church server; administrators can access them if needed. Please keep highly sensitive or confidential matters off chat.</div>
         </div>
-        <div style="display:flex; gap:10px;">
+        <div style="display:flex; gap:10px;" id="chatBtns">
           <button class="btn btn-secondary" id="newGroupBtn" type="button">New group</button>
           <button class="btn btn-primary" id="newDmBtn" type="button">New message</button>
         </div>
+        <div style="display:none; gap:10px;" id="anBtns">
+          <button class="btn btn-primary" id="newAnBtn" type="button" style="display:none;">📣 New announcement</button>
+        </div>
+      </div>
+
+      <div class="ma-tabs" role="tablist" aria-label="Messages and announcements">
+        <button type="button" role="tab" data-tab="chats" class="on" aria-selected="true">💬 Chats</button>
+        <button type="button" role="tab" data-tab="announcements" aria-selected="false">📣 Announcements<span id="anUnread"></span></button>
+      </div>
+
+      <!-- Announcements: the noticeboard (Dec 2026) -->
+      <div class="card" id="anPane" style="padding:0; display:none;">
+        <div id="anList"><p class="sub" style="padding:16px; margin:0;">Loading…</p></div>
       </div>
 
       <div class="chat card" id="chat" style="padding:0;">
@@ -58,6 +71,39 @@
   </div>
 
   <!-- New DM -->
+  <!-- New announcement (Dec 2026: moved here from Notifications) -->
+  <div class="modal-overlay" id="anOverlay" style="display:none;">
+    <div class="modal" style="max-width:640px;">
+      <h2>New announcement</h2>
+      <p class="sub" style="margin:-4px 0 12px;">A one-off notice: it goes to each person's phone and inbox and stays on the Announcements board. For a conversation, use a chat instead.</p>
+      <div class="field"><label>Title</label><input type="text" id="bcTitle" placeholder="e.g. Harvest launch this Sunday" maxlength="80"></div>
+      <div class="field"><label>Message</label><textarea id="bcMessage" rows="3" maxlength="300" placeholder="Keep it short — it appears as a phone notification."></textarea></div>
+      <div class="field">
+        <label>Send to</label>
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin:2px 0;"><input type="radio" name="bcTo" value="all" id="bcToAll" checked style="width:auto;"> Everyone — every user account</label>
+        <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin:2px 0;"><input type="radio" name="bcTo" value="pick" id="bcToPick" style="width:auto;"> Only the groups I tick</label>
+      </div>
+      <div id="bcPick" style="display:none;">
+        <div class="aud-picks" id="bcAud"></div>
+        <div class="field" style="margin-top:10px;"><label>People <span class="sub" id="bcCount"></span></label>
+          <div class="perm-checklist" id="bcPeople"><p class="sub" style="margin:0;">Tick a group above.</p></div>
+          <p class="sub" id="bcRosterNote" style="margin:4px 0 0; font-size:11.5px;"></p>
+        </div>
+      </div>
+      <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:6px;">
+        <input type="checkbox" id="bcSms" style="width:auto;"> Also send SMS <span class="sub">(uses mNotify credits; must fit in one text)</span>
+      </label>
+      <p class="sms-count" id="bcSmsCount" style="display:none; margin:-2px 0 8px 26px;"></p>
+      <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:12px;">
+        <input type="checkbox" id="bcEmail" style="width:auto;"> Also send email
+      </label>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" id="bcCancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="bcSendBtn" type="button">Send announcement</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="dmOverlay" style="display:none;">
     <div class="modal">
       <h2>New message</h2>
@@ -96,6 +142,7 @@
   <script src="/js/app.js"></script>
   <script src="/js/sms-text.js"></script>
   <script src="/js/page-messages.js"></script>
+  <script src="/js/page-announcements.js"></script>
 <script src="/vendor/glass/glass.js" defer></script>
 </body>
 </html>

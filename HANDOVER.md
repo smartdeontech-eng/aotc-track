@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -227,6 +227,43 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 | Session minutes: tidy-up, decisions, matters, chairman signs | `claude/session-minutes-oct-2026.md` |
 | Proofreading loop and the lessons so far | `claude/proofreading-lessons.md` |
 | In-app document viewer (PDF close/download/share, PNG) | `claude/document-viewer.md` |
+
+### Built 6 Dec 2026 — 0.4.46: Messages & Announcements; Notifications organised
+
+- The user: Notifications is "your personal area … like an inbox"; the announcement box should not
+  sit there; the list should be collapsed and organised; maybe put announcements and messages in
+  one place ("since they are limited").
+- **Announcements** have their own store and noticeboard. `utils/announcements.js`
+  (`sendAnnouncement`, `announcementsFor`) and `routes/announcements.js` (GET / → {items, canSend,
+  unread}; POST /read; GET /audiences; POST /) are mounted at `/api/announcements`. The
+  `announcements` collection holds {title, message, everyone, audiences[labels],
+  recipientUserIds, rosterIds, sms, email, sentBy(Name), sentAt, counts}. **Senders are
+  `canSendSms`** (admin, Session Clerk, Assistant Session Clerk, Reporting Coordinator); before
+  this, sending was admin-tier only. "Everyone" now means active main accounts only: no
+  switched-off accounts, and a linked workspace does not get a second SMS. The push goes out as
+  `kind: 'announcement'`, titled "📣 <title>", with url `/messages.html?tab=announcements&a=<id>`.
+  Readers see what was sent to them (or to everyone); senders see everything, with counts.
+  `/api/push/audiences` and `/api/push/broadcast` stay as aliases for any old open page.
+- **Messages page = "Messages & Announcements"** (nav label too): tabs Chats | Announcements.
+  `public/js/page-announcements.js` (IIFE — the page shares its global scope with
+  page-messages.js) has the board, deep link and flash, read-marking, and the composer moved here
+  from Notifications (`#anOverlay`, same bc* ids). `/messages/unread` adds `announcements` to the
+  count, so the nav badge covers both.
+- **Notifications** (`page-notifications.js` rewritten): the inbox route returns all 100 with `cat`
+  (`categoryOf` in routes/inbox.js: `kind` first, then link path, then title words). Areas:
+  action, attendance, meetings, money, reports, pastoral, letters, announcement, message, other.
+  The page has filter chips (only areas with items; unread counts; remembered in localStorage
+  `aotc.nfFilter`; wrap on desktop, scroll on phone), day groups, repeats folded (same day + title
+  + url → one line ×N, "Show all N"), chat messages folded into one "N new chat messages" line
+  (own filter shows them), and "Mark these read" for the filter shown. The announcement box is
+  gone.
+- `saveToInbox` stores `payload.kind`. Chat pushes carry `kind: 'message'`, and opening a chat
+  (`setRead`) marks its inbox lines read. `/auth/me` `unreadNotifications` leaves chat messages
+  out, so they are not badged on both bell and Messages.
+- Tests: `scripts/test-inbox-announcements.js` 40/40 (areas, chat clearing, who may send, who
+  sees what, counts, old alias, both pages in jsdom). `test-message-audiences` was updated
+  (announcement page checks moved; "everyone" = active main accounts) 27/27. Screenshots of both
+  pages checked at 390 and 1280 in Chromium with sample data: no errors, no sideways scroll.
 
 ### Built 6 Dec 2026 — 0.4.45: a way back on every page
 
@@ -1059,6 +1096,12 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 ---
 
 ## 9. Outstanding
+
+### 0.4.46 Messages & Announcements; Notifications organised — built, not deployed (6 Dec 2026)
+
+Its own commit. Check: Notifications shows the filter chips and day groups; Messages &
+Announcements → Announcements shows the board; as the Clerk/Coordinator, "New announcement" sends,
+and the notice on a phone opens the board at it.
 
 ### 0.4.45 way back on every page — built, not deployed (6 Dec 2026)
 

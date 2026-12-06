@@ -85,11 +85,11 @@ const MEMBERS = [
   ok(sent.mail.length === 0, 'no email unless ticked');
   sent.push = [];
   r = await call(1, 'POST', '/api/push/broadcast', { title: 'All', message: 'Everyone' });
-  ok(r.status === 200 && !r.body.targeted && sent.push[0].ids.length === USERS.length, 'without `to`, still goes to every account as before');
+  ok(r.status === 200 && !r.body.targeted && sent.push[0].ids.join() === '1,10,11,12,13,14,17', 'without `to`: every active main account (not the linked workspace, not the switched-off one): ' + sent.push[0].ids);
   r = await call(1, 'POST', '/api/push/broadcast', { message: 'x', to: [] });
   ok(r.status === 400, 'empty pick refused');
   r = await call(10, 'POST', '/api/push/broadcast', { message: 'x', to: ['u:13'] });
-  ok(r.status === 403, 'non-admin cannot send announcements');
+  ok(r.status === 403, 'a secretary cannot send announcements');
   server.close();
 
   head('Messages → New group, in jsdom');
@@ -128,29 +128,7 @@ const MEMBERS = [
   ok(/\(1 ticked\)/.test(d.getElementById('grpCount').textContent), 'count shown');
   ok(/no login/.test(d.getElementById('grpAudNote').textContent), 'note about roster officers without a login');
 
-  head('Notifications → announcement, in jsdom');
-  const posted = [];
-  const w2 = page('notifications.html', 'page-notifications.js', { id: 1, role: 'admin' }, {
-    '/push/audiences': [{ key: 'secretaries', label: 'Secretaries', people: [{ key: 'u:10', name: 'Choir Secretary', account: true, position: 'Secretary', where: 'Church Choir' }, { key: 'm:107', name: 'No contacts sec', account: false, position: 'Secretary', where: 'ME' }] },
-      { key: 'chairs', label: 'Chairpersons & Presidents', people: [{ key: 'u:13', name: 'ME Chair', account: true, position: 'Chairperson', where: 'ME' }] }],
-    '/inbox': { items: [], unread: 0 }, '/push': {},
-  });
-  const origApi = w2.api; w2.api = async (p, o) => { if (p === '/push/broadcast') { posted.push(o.body); return { targeted: true, people: o.body.to.length, pushSent: 1, smsSent: 0, mailSent: 0, unreached: 0 }; } return origApi(p, o).catch(() => []); };
-  await sleep(120);
-  const d2 = w2.document;
-  ok(d2.getElementById('bcCard').style.display === '', 'announcement card shown to admin');
-  d2.getElementById('bcToPick').checked = true; d2.getElementById('bcToPick').dispatchEvent(new w2.Event('change'));
-  ok(d2.getElementById('bcPick').style.display === '', '"Only the groups I tick" shows the picks');
-  const sb = d2.querySelector('#bcAud input[data-aud="secretaries"]'); sb.checked = true; sb.dispatchEvent(new w2.Event('change', { bubbles: true }));
-  const pk = () => [...d2.querySelectorAll('#bcPeople input:checked')].map(c => c.dataset.key).sort().join();
-  ok(pk() === 'm:107,u:10', 'ticking Secretaries lists and ticks both');
-  ok(/no login/.test(d2.getElementById('bcPeople').textContent) && /no login/.test(d2.getElementById('bcRosterNote').textContent), 'roster-only person marked, note shown');
-  const m107 = d2.querySelector('#bcPeople input[data-key="m:107"]'); m107.checked = false; m107.dispatchEvent(new w2.Event('change', { bubbles: true }));
-  const cb = d2.querySelector('#bcAud input[data-aud="chairs"]'); cb.checked = true; cb.dispatchEvent(new w2.Event('change', { bubbles: true }));
-  ok(pk() === 'u:10,u:13', 'an unticked person stays unticked when another group is added');
-  d2.getElementById('bcMessage').value = 'Hello';
-  w2.eval("document.getElementById('bcSendBtn').click()"); await sleep(50);
-  ok(posted.length === 1 && posted[0].to.sort().join() === 'u:10,u:13', 'sends only the ticked people: ' + JSON.stringify(posted[0] && posted[0].to));
+  // The announcement composer moved to Messages & Announcements: see test-inbox-announcements.js.
 
   console.log(`\n${n - fail}/${n} passed`); process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

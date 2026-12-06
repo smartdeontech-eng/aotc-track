@@ -1,5 +1,9 @@
 [
   [
+    "0.4.46",
+    "Messages & Announcements: the Messages page now has two tabs — Chats, and Announcements, a noticeboard of the notices sent to you (newest first). The admin, Session Clerk, Assistant Session Clerk and Reporting Coordinator send announcements from there (\"New announcement\": everyone or the groups you tick, SMS in one text, email) and see who each one reached. Notifications is your own inbox again, organised: filters by area (Needs action, Attendance, Meetings & Session, Money, Plans & reports…) with unread counts, grouped by day, repeated reminders folded into one line (×3), and chat messages folded into one line that opens Messages — opening a chat clears them here too."
+  ],
+  [
     "0.4.45",
     "A way back on every page: the Church Diary had lost its bottom bar on phones (Home / More), so in the installed app there was no way out — it is back. Every page except Home now also has \"‹ Back\" at the top: it returns to where you came from, or to Home when the page was opened from a notification or a link. A page can no longer be left without the bottom bar."
   ],
