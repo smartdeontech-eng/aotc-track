@@ -20,20 +20,23 @@
 
   // ---- Tabs ----
   function setTab(tab, flashId) {
-    const an = tab === 'announcements';
+    const an = tab === 'announcements', ap = tab === 'approvals';
     document.querySelectorAll('.ma-tabs [data-tab]').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-    $('chat').style.display = an ? 'none' : '';
+    $('chat').style.display = an || ap ? 'none' : '';
     $('anPane').style.display = an ? '' : 'none';
-    $('chatBtns').style.display = an ? 'none' : 'flex';
+    $('apPane').style.display = ap ? '' : 'none';
+    $('chatBtns').style.display = an || ap ? 'none' : 'flex';
     $('anBtns').style.display = an ? 'flex' : 'none';
-    $('maSub').textContent = an ? 'Notices sent to you — and, if you send them, everything that went out' : 'Chat with other AOTC Track users';
-    $('maPrivacy').style.display = an ? 'none' : '';
+    $('maSub').textContent = ap ? 'Announcements and texts waiting for your approval before they go out'
+      : an ? 'Notices sent to you — and, if you send them, everything that went out' : 'Chat with other AOTC Track users';
+    $('maPrivacy').style.display = an || ap ? 'none' : '';
+    if (ap) { loadApprovals(); }
     // The address follows the tab. Deferred, and keeping history.state: app.js
     // records a tapped tab as a step first, so Back returns to the other tab.
     setTimeout(() => {
       try {
         const u = new URL(location.href);
-        if (an) u.searchParams.set('tab', 'announcements'); else { u.searchParams.delete('tab'); u.searchParams.delete('a'); }
+        if (an || ap) { u.searchParams.set('tab', tab); if (ap) u.searchParams.delete('a'); } else { u.searchParams.delete('tab'); u.searchParams.delete('a'); }
         history.replaceState(history.state, '', u.pathname + u.search);
       } catch (e) {}
     }, 0);
@@ -48,15 +51,20 @@
     let data;
     try { data = await api('/announcements'); } catch (e) { $('anList').innerHTML = `<p class="sub" style="padding:16px;margin:0;">Could not load announcements: ${esc(e.message)}</p>`; return; }
     canSend = !!data.canSend; loaded = true;
+    showApprovals(!!data.canApprove, data.waiting || 0);
     $('newAnBtn').style.display = canSend ? '' : 'none';
     $('anList').innerHTML = (data.items || []).map(a => {
       const to = a.everyone ? 'Everyone' : (a.audiences.length ? a.audiences.join(', ') : 'Selected people');
       const c = a.counts;
-      const reach = c ? ` · ${c.people} ${c.people === 1 ? 'person' : 'people'}${a.sms ? ` · ${c.smsSent} by SMS` : ''}${a.email ? ` · ${c.mailSent} by email` : ''}${c.unreached ? ` · ${c.unreached} not reached` : ''}` : '';
-      return `<div class="an-card" id="an-${a.id}">
+      const reach = c && a.status === 'sent' ? ` · ${c.people} ${c.people === 1 ? 'person' : 'people'}${a.sms ? ` · ${c.smsSent} by SMS` : ''}${a.email ? ` · ${c.mailSent} by email` : ''}${c.unreached ? ` · ${c.unreached} not reached` : ''}` : '';
+      const tag = a.status === 'pending' ? '<span class="an-tag wait">⏳ Waiting for approval — not sent yet</span>'
+        : a.status === 'declined' ? `<span class="an-tag no">✗ Not approved${a.decidedByName ? ` by ${esc(a.decidedByName)}` : ''}${a.declineReason ? ` — ${esc(a.declineReason)}` : ''}</span>`
+        : a.decidedByName && canSend ? `<span class="an-tag ok">✓ Approved by ${esc(a.decidedByName)}</span>` : '';
+      return `<div class="an-card ${a.status !== 'sent' ? 'an-' + a.status : ''}" id="an-${a.id}">
+        ${tag}
         <div class="an-title">${esc(a.title)}</div>
         <div class="an-msg">${esc(a.message)}</div>
-        <div class="sub an-meta">From ${esc(a.sentByName || 'AOTC Track')} · ${when(a.sentAt)}${canSend ? ` · To: ${esc(to)}${reach}` : ''}</div>
+        <div class="sub an-meta">From ${esc(a.sentByName || 'AOTC Track')} · ${when(a.sentAt || a.requestedAt)}${canSend ? ` · To: ${esc(to)}${reach}` : ''}</div>
       </div>`;
     }).join('') || `<p class="sub" style="padding:16px;margin:0;">No announcements yet.${canSend ? ' Use “New announcement” to send one.' : ''}</p>`;
     if (data.unread) { try { await api('/announcements/read', { method: 'POST' }); } catch (e) {} }
@@ -67,6 +75,55 @@
     }
   }
   function showUnread(n) { $('anUnread').innerHTML = n ? `<b>${n}</b>` : ''; }
+  function showApprovals(can, n) {
+    $('apTabBtn').style.display = can ? '' : 'none';
+    $('apCount').innerHTML = n ? `<b>${n}</b>` : '';
+  }
+
+  // ---- Approvals (Dec 2026): announcements and chat texts from the Assistant
+  // Session Clerk or the Reporting Coordinator wait here for the Session Clerk
+  // or an admin. Nothing goes out until approved. ----
+  async function loadApprovals() {
+    let d;
+    try { d = await api('/announcements/approvals'); } catch (e) { $('apList').innerHTML = `<p class="sub" style="padding:16px;margin:0;">${esc(e.message)}</p>`; return; }
+    const ann = (d.announcements || []).map(a => `
+      <div class="an-card ap-item">
+        <span class="an-tag wait">📣 Announcement${a.sms ? ' + SMS' : ''}${a.email ? ' + email' : ''}</span>
+        <div class="an-title">${esc(a.title)}</div>
+        <div class="an-msg">${esc(a.message)}</div>
+        <div class="sub an-meta">From ${esc(a.sentByName)} · ${when(a.requestedAt)} · To: ${esc(a.everyone ? 'Everyone' : (a.audiences.join(', ') || 'Selected people'))}${a.people ? ` (${a.people} people)` : ''}</div>
+        <div class="ap-acts"><button class="btn btn-secondary btn-sm" data-ap="decline" data-kind="ann" data-id="${a.id}">Decline</button><button class="btn btn-primary btn-sm" data-ap="approve" data-kind="ann" data-id="${a.id}">Approve &amp; send</button></div>
+      </div>`);
+    const sms = (d.sms || []).map(m => `
+      <div class="an-card ap-item">
+        <span class="an-tag wait">📱 Text from a chat</span>
+        <div class="an-msg">${esc(m.text)}</div>
+        <div class="sub an-meta">${esc(m.fromName)} in “${esc(m.conversation)}” · ${when(m.requestedAt)} · ${m.phones} ${m.phones === 1 ? 'phone' : 'phones'} · ${m.chars}/${m.limit} characters</div>
+        <div class="ap-acts"><button class="btn btn-secondary btn-sm" data-ap="decline" data-kind="sms" data-id="${m.id}">Decline</button><button class="btn btn-primary btn-sm" data-ap="approve" data-kind="sms" data-id="${m.id}">Approve &amp; send</button></div>
+      </div>`);
+    const all = [...ann, ...sms];
+    $('apList').innerHTML = all.join('') || '<p class="sub" style="padding:16px;margin:0;">Nothing waiting for approval.</p>';
+    showApprovals(true, all.length);
+  }
+  $('apList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-ap]'); if (!b) return;
+    const base = b.dataset.kind === 'sms' ? `/announcements/sms/${b.dataset.id}` : `/announcements/${b.dataset.id}`;
+    let body = {};
+    if (b.dataset.ap === 'decline') {
+      const reason = typeof promptDialog === 'function'
+        ? await promptDialog('The sender is told the reason. Nothing goes out.', { title: 'Decline — why?', okText: 'Decline', multiline: true, placeholder: 'e.g. Please shorten it and send again' })
+        : prompt('Why is it not approved? (the sender is told)', '');
+      if (reason === null || reason === undefined) return;
+      body = { reason };
+    } else if (!await confirmDialog('Approve and send it now?')) return;
+    b.disabled = true;
+    try {
+      const r = await api(`${base}/${b.dataset.ap}`, { method: 'POST', body });
+      toast(b.dataset.ap === 'decline' ? 'Declined — the sender has been told.'
+        : `Approved and sent${r.people != null ? ` to ${r.people} ${r.people === 1 ? 'person' : 'people'}` : r.sms ? ` — ${r.sms.sent} by SMS` : ''}.`);
+    } catch (err) { toast(err.message, true); }
+    loadApprovals();
+  });
 
   // ---- New announcement ----
   function bcRender() {
@@ -123,7 +180,8 @@
       const body = { title, message, sms, email }; if (pick) { body.to = to; body.audiences = audiences; }
       const r = await api('/announcements', { method: 'POST', body });
       $('anOverlay').style.display = 'none';
-      toast(`Sent to ${r.people} ${r.people === 1 ? 'person' : 'people'}${sms ? ` · ${r.smsSent} by SMS` : ''}${email ? ` · ${r.mailSent} by email` : ''}${r.unreached ? ` · ${r.unreached} could not be reached` : ''}.`);
+      if (r.pending) toast('Sent for approval — it goes out once the Session Clerk or an admin approves it. You will be told.');
+      else toast(`Sent to ${r.people} ${r.people === 1 ? 'person' : 'people'}${sms ? ` · ${r.smsSent} by SMS` : ''}${email ? ` · ${r.mailSent} by email` : ''}${r.unreached ? ` · ${r.unreached} could not be reached` : ''}.`);
       loadBoard(r.id);
     } catch (e) { toast(e.message, true); }
     $('bcSendBtn').disabled = false;
@@ -140,6 +198,11 @@
   // ---- Start ----
   const p = new URLSearchParams(location.search);
   if (p.get('tab') === 'announcements') setTab('announcements', p.get('a') ? Number(p.get('a')) : null);
-  else api('/announcements').then(d => { canSend = !!d.canSend; showUnread(d.unread || 0); }).catch(() => {});
+  else {
+    api('/announcements').then(d => {
+      canSend = !!d.canSend; showUnread(d.unread || 0); showApprovals(!!d.canApprove, d.waiting || 0);
+      if (p.get('tab') === 'approvals' && d.canApprove) setTab('approvals');
+    }).catch(() => {});
+  }
   window.__anTab = { setTab, loadBoard };
 })();

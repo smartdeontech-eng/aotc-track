@@ -1,5 +1,9 @@
 [
   [
+    "0.4.49",
+    "Approval before anything goes out: announcements, and chat messages sent with SMS, from the Assistant Session Clerk or the Reporting Coordinator now wait for the Session Clerk or an admin. A chat message still appears in the chat at once — only the text messages wait. The Session Clerk and admins see a new \"Approvals\" tab on Messages & Announcements (with a count, and a notification when something is waiting): Approve & send, or Decline with a reason; the sender is told either way. Announcements and texts from the Session Clerk or an admin go straight out. Automatic reminders are unchanged."
+  ],
+  [
     "0.4.48",
     "On iPhone the tab bar at the bottom stays at the bottom while you scroll. iOS 26 could leave it floating in the middle of the screen, over the page (it was easy to see on Notifications). Going Back to a page still brings you to where you were on it."
   ],

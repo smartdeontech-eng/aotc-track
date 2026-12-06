@@ -33,4 +33,26 @@ function canSendSms(user) {
   return officeHolders().some(m => (m.email && emails.has(norm(m.email))) || (phoneKey(m.phone) && phones.has(phoneKey(m.phone))));
 }
 
-module.exports = { canSendSms, SMS_OFFICES };
+// Who approves what goes out (Dec 2026, the user: "anything that goes out
+// should go through approval … approved by the Session Clerk or an admin"):
+// announcements and messages sent by SMS from anyone else wait for one of
+// these. Their own go straight out — they are the approvers.
+function isMessageApprover(user) {
+  if (!user || isDisabled(user)) return false;
+  const main = user.linkedTo ? (db.findById('users', Number(user.linkedTo)) || user) : user;
+  for (const u of [user, main]) {
+    if (['admin', 'localadmin', 'clerk'].includes(u.role)) return true;
+    if (/^session\s*clerk$/.test(norm(u.position))) return true;
+  }
+  let SM; try { SM = require('./sessionMinutes'); } catch (e) { return false; }
+  const emails = new Set([user.email, main.email].map(norm).filter(Boolean));
+  const phones = new Set([user.phone, main.phone].map(phoneKey).filter(Boolean));
+  return db.findAll('session_members').some(m => m.active !== false && SM.officeOf(m) === 'session_clerk'
+    && ((m.email && emails.has(norm(m.email))) || (phoneKey(m.phone) && phones.has(phoneKey(m.phone)))));
+}
+function messageApproverIds() {
+  const { activeUsers } = require('./accountStatus');
+  return activeUsers(u => !u.linkedTo && isMessageApprover(u)).map(u => u.id);
+}
+
+module.exports = { canSendSms, isMessageApprover, messageApproverIds, SMS_OFFICES };

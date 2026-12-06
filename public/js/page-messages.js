@@ -36,7 +36,7 @@ async function openConv(id, { push: pushState = true } = {}) {
   document.getElementById('chatTitle').textContent = data.conversation.type === 'group'
     ? `${data.conversation.title} · ${data.conversation.memberNames.length} people${textOnly.length ? ` + ${textOnly.length} by text only` : ''}`
     : data.conversation.title;
-  canSms = !!data.canSms; activeConv = data.conversation;
+  canSms = !!data.canSms; activeConv = data.conversation; window.__smsNeedsApproval = !!data.smsNeedsApproval;
   document.getElementById('smsRow').style.display = canSms ? '' : 'none';
   smsUpdate();
   const isGroup = data.conversation.type === 'group';
@@ -47,7 +47,7 @@ async function openConv(id, { push: pushState = true } = {}) {
       <div class="msg-bubble">
         ${!m.mine && isGroup ? `<div class="msg-from">${esc(m.fromName)}</div>` : ''}
         <div class="msg-text">${esc(m.text)}</div>
-        ${m.sms ? `<div class="msg-sms">📱 By SMS to ${m.sms.sent}${m.sms.noPhone ? ` · ${m.sms.noPhone} with no phone` : ''}${m.sms.failed ? ` · ${m.sms.failed} failed` : ''}</div>` : ''}
+        ${m.sms ? `<div class="msg-sms">${smsLine(m.sms)}</div>` : ''}
         <div class="msg-time">${fmtTime(m.createdAt)}</div>
       </div>
     </div>`).join('') || '<p class="sub" style="padding:16px; text-align:center;">No messages yet — say hello.</p>';
@@ -68,13 +68,22 @@ async function sendCurrent(e) {
   try {
     const r = await api(`/messages/conversations/${activeId}/messages`, { method: 'POST', body: { text, sms } });
     if (sms && r.sms) {
-      toast(`Sent — and by SMS to ${r.sms.sent}${r.sms.noPhone ? ` (${r.sms.noPhone} have no phone on file)` : ''}${r.sms.failed ? `, ${r.sms.failed} failed` : ''}.`, !!r.sms.failed);
+      if (r.sms.status === 'pending') toast('Posted. The text messages wait for the Session Clerk or an admin to approve them — you will be told.');
+      else toast(`Sent — and by SMS to ${r.sms.sent}${r.sms.noPhone ? ` (${r.sms.noPhone} have no phone on file)` : ''}${r.sms.failed ? `, ${r.sms.failed} failed` : ''}.`, !!r.sms.failed);
       document.getElementById('smsToggle').checked = false; // texts cost credits: tick it again for the next one
       smsUpdate();
     }
     await openConv(activeId, { push: false });
     const box = document.getElementById('chatMsgs'); box.scrollTop = box.scrollHeight;
   } catch (err) { toast(err.message, true); input.value = text; }
+}
+
+// What became of a message's texts (Dec 2026: they wait for approval unless
+// the Session Clerk or an admin sent them).
+function smsLine(s) {
+  if (s.status === 'pending') return '📱 SMS waiting for approval';
+  if (s.status === 'declined') return `📱 SMS not approved${s.declineReason ? ` — ${esc(s.declineReason)}` : ''}`;
+  return `📱 By SMS to ${s.sent || 0}${s.noPhone ? ` · ${s.noPhone} with no phone` : ''}${s.failed ? ` · ${s.failed} failed` : ''}${s.decidedByName ? ` · approved by ${esc(s.decidedByName)}` : ''}`;
 }
 
 // ---- New DM / group ----
@@ -199,7 +208,7 @@ function smsUpdate() {
   count.textContent = i.fits
     ? `${i.chars}/${i.limit} · 1 text${i.unicode ? ` (${i.odd.join(' ')} makes it a 70-character text)` : ''}`
     : `${i.chars}/${i.limit} — too long for one text, shorten by ${-i.left}${i.unicode ? ` (${i.odd.join(' ')} makes it a 70-character text)` : ''}`;
-  hint.textContent = 'Your name goes in front, and it goes to everyone here with a phone on file.';
+  hint.textContent = 'Your name goes in front, and it goes to everyone here with a phone on file' + (window.__smsNeedsApproval ? ' — once the Session Clerk or an admin approves it.' : '.');
   send.disabled = !i.fits;
 }
 document.getElementById('chatBack').onclick = () => { document.getElementById('chat').classList.remove('thread-open'); activeId = null; };

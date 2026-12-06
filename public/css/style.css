@@ -2123,3 +2123,11 @@ label.hs-corr input[type="checkbox"] { width: auto; height: auto; margin: 0; fle
   .shell > .main { position: fixed; inset: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
   html.dg-lock .shell > .main { overflow: hidden; }
 }
+
+/* Approval of what goes out (Dec 2026) */
+.an-tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; margin-bottom: 6px; }
+.an-tag.wait { background: rgba(201,138,0,.12); color: #8a5a00; }
+.an-tag.no { background: rgba(198,40,40,.10); color: #C62828; }
+.an-tag.ok { background: rgba(46,125,50,.10); color: #2E7D32; }
+.an-card.an-pending, .an-card.an-declined { opacity: .9; }
+.ap-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }

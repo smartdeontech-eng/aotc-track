@@ -38,6 +38,13 @@
       <div class="ma-tabs" role="tablist" aria-label="Messages and announcements">
         <button type="button" role="tab" data-tab="chats" class="on" aria-selected="true">💬 Chats</button>
         <button type="button" role="tab" data-tab="announcements" aria-selected="false">📣 Announcements<span id="anUnread"></span></button>
+        <button type="button" role="tab" data-tab="approvals" aria-selected="false" id="apTabBtn" style="display:none;">✅ Approvals<span id="apCount"></span></button>
+      </div>
+
+      <!-- Approvals (Dec 2026): what waits for the Session Clerk or an admin -->
+      <div id="apPane" style="display:none;">
+        <p class="sub" style="margin:0 0 10px;">Nothing below has gone out yet. Approve to send it now, or decline with a reason — the sender is told either way.</p>
+        <div class="card" style="padding:0;"><div id="apList"><p class="sub" style="padding:16px; margin:0;">Loading…</p></div></div>
       </div>
 
       <!-- Announcements: the noticeboard (Dec 2026) -->

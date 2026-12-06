@@ -14,6 +14,7 @@ const PAGE = 100;        // all of them: the page sorts and folds them (Dec 2026
 // their title (many reminders link to '/').
 const BY_PATH = [
   [/^\/messages\.html\?c=/, 'message'],
+  [/tab=approvals/, 'action'],
   [/tab=announcements/, 'announcement'],
   [/^\/(unlocks|access|users)\.html/, 'action'],
   [/^\/(attendance|checkin)\.html/, 'attendance'],
@@ -35,6 +36,8 @@ const BY_TITLE = [
 ];
 function categoryOf(n) {
   if (n.kind === 'message' || n.kind === 'announcement') return n.kind;
+  if (n.kind === 'approval') return 'action';
+  if (n.kind === 'announcement-status') return 'announcement';
   const url = String(n.url || '');
   for (const [re, c] of BY_PATH) if (re.test(url)) return c;
   if (/^\/messages\.html/.test(url)) return 'message';

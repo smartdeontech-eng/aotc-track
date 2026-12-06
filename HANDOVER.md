@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -247,6 +247,44 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 6 Dec 2026 — 0.4.49: approval before anything goes out
+
+- The user: "the messages thing … should be approved by the Session Clerk or an admin before the
+  message goes out … the other messages are automated, but anything that goes out should go
+  through approval."
+- **Scope:** announcements (push/SMS/email) and the SMS part of chat messages. Plain in-app chat
+  messages and every automated reminder/notice are NOT held (`utils/reminders.js` untouched).
+- **Approvers:** `isMessageApprover` in `utils/smsSenders.js` covers admin/localadmin/clerk roles,
+  the Session Composition holder of the `session_clerk` office (by email/phone), and Position
+  "Session Clerk". The Assistant Session Clerk and Reporting Coordinator are senders, not
+  approvers. Approvers' own messages go straight out (`selfApproved`).
+- **Announcements** (`utils/announcements.js` rewritten): a record is inserted with
+  `status: 'pending' | 'sending' | 'sent' | 'declined'`, and `toKeys` / `everyone` are kept so
+  recipients are worked out at sending (`resolveRecipients`, `deliver`). Pending ones notify the
+  approvers (push `kind: 'approval'`, url `/messages.html?tab=approvals`).
+  `approveAnnouncement` / `declineAnnouncement` (reason) notify the sender
+  (`kind: 'announcement-status'`); a decided one gives 409. Readers see only sent ones; the sender
+  sees their pending/declined; approvers see all. Legacy records with no status count as sent.
+- **Chat texts** are handled in the new `utils/chatSms.js`: the message posts at once, with
+  `message.sms = {status: 'pending', text, chars, limit, requestedAt}`. `approveChatSms` sends
+  (`deliverChatSms`: members + text-only, once per number) and `declineChatSms` keeps the message
+  marked "not approved". The page bubble shows "SMS waiting for approval" / "not approved — reason"
+  / "approved by …".
+- **Routes** (`routes/announcements.js`): GET /approvals (approvers), POST /:id/approve|decline,
+  POST /sms/:mid/approve|decline. GET / adds `canApprove` and `waiting`. `/messages/unread` adds
+  `approvals` for approvers, and GET conversation adds `smsNeedsApproval`. The inbox puts
+  `tab=approvals` / `kind: approval` under Needs action.
+- **Page:** a third tab "✅ Approvals" (approvers only, with a count) holds both kinds, with Approve
+  & send / Decline (promptDialog for the reason). The board tags "⏳ Waiting for approval — not sent
+  yet" / "✗ Not approved — reason" / "✓ Approved by …". The composer's toast and the chat hint say
+  it will wait.
+- Tests: `scripts/test-approvals.js` 38/38. `test-inbox-announcements` was updated (the
+  Coordinator's announcement now waits, then the Clerk approves) 41/41. Screens checked in
+  Chromium at 390 with the real app.js: Approvals list, tags, Back from Announcements to
+  Approvals, no errors, no sideways scroll.
+- Possible next steps, not done: let the approver edit the text before approving; a time limit
+  after which pending items expire.
 
 ### Built 6 Dec 2026 — 0.4.47: tabs are steps for Back
 
@@ -1144,6 +1182,12 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 Release with `push.sh` (carries 0.4.46–0.4.47 too). Check on the iPhone: Notifications, scroll
 up and down — the tab bar stays at the bottom; type in a Quarterly Entry field — the field stays in
 view above the keyboard; open a page, scroll, open another, Back — the first is where you left it.
+
+### 0.4.49 approval before anything goes out — built, not deployed (6 Dec 2026)
+
+0.4.47 was committed by the user and 0.4.48 (iPhone tab bar, another session) by 8381a6d.
+Check: as the Coordinator, send an announcement → it shows "Waiting for approval" and nothing
+arrives; as the Clerk, Messages & Announcements → Approvals → Approve & send → it arrives.
 
 ### 0.4.47 tabs are steps for Back — built, not deployed (6 Dec 2026)
 

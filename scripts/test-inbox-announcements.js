@@ -66,10 +66,12 @@ const USERS = [U(1, 'Admin', 'admin'), U(8, 'Clerk', 'clerk', { permissions: ['a
   r = await call(10, 'POST', '/api/announcements', { title: 'x', message: 'y' });
   ok(r.status === 403, 'a secretary cannot send');
   r = await call(9, 'POST', '/api/announcements', { title: 'Choir rehearsal', message: 'Friday 6:30 pm', to: ['u:10'], audiences: ['Secretaries'], sms: true });
-  ok(r.status === 200 && r.body.people === 1 && r.body.smsSent === 1, 'the Reporting Coordinator can send to a group, with SMS: ' + JSON.stringify(r.body));
+  ok(r.status === 200 && r.body.pending === true && texts.length === 0, 'the Reporting Coordinator can send to a group — it waits for approval, nothing out yet: ' + JSON.stringify(r.body));
   const a1 = r.body.id;
+  r = await call(8, 'POST', `/api/announcements/${a1}/approve`);
+  ok(r.status === 200 && r.body.people === 1 && r.body.smsSent === 1, 'the Session Clerk approves: it goes out, with SMS: ' + JSON.stringify(r.body));
   ok(texts.length === 1 && texts[0].message === 'Choir rehearsal: Friday 6:30 pm', 'one text, "<title>: <message>"');
-  const p = pushed[pushed.length - 1].payload;
+  const p = pushed.filter(x => x.payload.kind === 'announcement').slice(-1)[0].payload;
   ok(p.kind === 'announcement' && p.url === `/messages.html?tab=announcements&a=${a1}` && /📣/.test(p.title), 'the notice opens the announcement on the board');
   r = await call(8, 'POST', '/api/announcements', { title: 'All', message: 'Harvest this Sunday' });
   ok(r.status === 200 && r.body.people === 5, 'the Session Clerk can send to everyone (5 accounts)');
@@ -140,8 +142,8 @@ const USERS = [U(1, 'Admin', 'admin'), U(8, 'Clerk', 'clerk', { permissions: ['a
   ok(!d.getElementById('bcCard') && !d.getElementById('bcSendBtn'), 'no announcement box on Notifications any more');
 
   head('Messages & Announcements page (jsdom)');
-  const board = { items: [{ id: 2, title: 'All', message: 'Harvest this Sunday', sentAt: iso(H), sentByName: 'Clerk', everyone: true, audiences: [], sms: false, email: false, counts: { people: 5, smsSent: 0, mailSent: 0, unreached: 0 } },
-    { id: 1, title: 'Choir rehearsal', message: 'Friday', sentAt: iso(2 * H), sentByName: 'Coord', everyone: false, audiences: ['Secretaries'], sms: true, email: false, counts: { people: 1, smsSent: 1, mailSent: 0, unreached: 0 } }], canSend: true, unread: 1 };
+  const board = { items: [{ id: 2, title: 'All', message: 'Harvest this Sunday', sentAt: iso(H), sentByName: 'Clerk', status: 'sent', everyone: true, audiences: [], sms: false, email: false, counts: { people: 5, smsSent: 0, mailSent: 0, unreached: 0 } },
+    { id: 1, title: 'Choir rehearsal', message: 'Friday', sentAt: iso(2 * H), sentByName: 'Coord', status: 'sent', decidedByName: 'Clerk', everyone: false, audiences: ['Secretaries'], sms: true, email: false, counts: { people: 1, smsSent: 1, mailSent: 0, unreached: 0 } }], canSend: true, unread: 1 };
   const w2 = page('messages.html', ['sms-text.js', 'page-messages.js', 'page-announcements.js'], { id: 9, name: 'Coord', role: 'coordinator' }, {
     __qs: '?tab=announcements&a=1',
     '/messages/users': [], '/messages/audiences': [], '/messages/conversations': [],

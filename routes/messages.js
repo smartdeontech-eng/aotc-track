@@ -8,7 +8,6 @@ const db = require('../utils/db');
 const { activeUsers } = require('../utils/accountStatus');
 const { requireAuth } = require('../middleware/auth');
 const push = require('../utils/push');
-const { sendSms } = require('../utils/sms');
 const SmsText = require('../public/js/sms-text');
 
 // Sending by SMS: only the admin, Session Clerk, Assistant Session Clerk and
@@ -148,7 +147,9 @@ router.get('/conversations/:id', requireAuth, (req, res) => {
     .slice(-200)
     .map(m => ({ id: m.id, fromUserId: m.fromUserId, fromName: m.fromName, text: m.text, createdAt: m.createdAt, mine: Number(m.fromUserId) === Number(req.user.id), sms: m.sms || null }));
   setRead(conv.id, req.user.id);
-  res.json({ conversation: convView(conv, req.user.id), messages: msgs, canSms: canSms(req) });
+  const sms = canSms(req);
+  res.json({ conversation: convView(conv, req.user.id), messages: msgs, canSms: sms,
+    smsNeedsApproval: sms && !require('../utils/smsSenders').isMessageApprover(db.findById('users', req.user.id)) });
 });
 
 // Send a message.
@@ -181,21 +182,20 @@ router.post('/conversations/:id/messages', requireAuth, async (req, res) => {
   try { await push.sendPushToUsers(others, { title: convTitle, body, url: `/messages.html?c=${conv.id}`, kind: 'message' }); } catch (e) {}
   let sms = null;
   if (smsPlan) {
-    // Everyone else in the conversation with a phone — login members and
-    // text-only roster officers — once per number.
-    const people = [
-      ...others.map(id => db.findById('users', Number(id))).filter(u => u && !u.disabled),
-      ...textOnlyMembers(conv),
-    ];
-    const seen = new Set(); let sent = 0, failed = 0, noPhone = 0;
-    for (const p of people) {
-      const k = String(p.phone || '').replace(/\D/g, '').slice(-9);
-      if (!k) { noPhone++; continue; }
-      if (seen.has(k)) continue; seen.add(k);
-      try { const r = await sendSms({ to: p.phone, message: smsPlan.text }); if (r && !r.skipped && !r.error) sent++; else failed++; } catch (e) { failed++; }
+    // The texts wait for the Session Clerk or an admin (Dec 2026) — unless the
+    // sender is one: then they go out now. See utils/chatSms.js.
+    const ChatSms = require('../utils/chatSms');
+    const sender = me(req);
+    const base = { text: smsPlan.text, chars: smsPlan.chars, limit: smsPlan.limit, requestedAt: rec.createdAt };
+    if (require('../utils/smsSenders').isMessageApprover(sender)) {
+      const r = await ChatSms.deliverChatSms(conv, { ...rec, sms: base });
+      sms = { ...base, status: 'sent', ...r, at: new Date().toISOString() };
+      db.update('messages', rec.id, { sms });
+    } else {
+      sms = { ...base, status: 'pending' };
+      db.update('messages', rec.id, { sms });
+      await ChatSms.requestApproval(conv, { ...rec, sms }, sender);
     }
-    sms = { sent, failed, noPhone, chars: smsPlan.chars, limit: smsPlan.limit, at: new Date().toISOString() };
-    db.update('messages', rec.id, { sms });
   }
   res.json({ id: rec.id, fromUserId: rec.fromUserId, fromName, text, createdAt: rec.createdAt, mine: true, sms });
 });
@@ -214,7 +214,12 @@ router.get('/unread', requireAuth, (req, res) => {
   const chats = db.findAll('conversations', c => isMember(c, req.user.id))
     .reduce((sum, c) => sum + unreadCount(c, req.user.id), 0);
   const announcements = db.findAll('user_notifications', n => Number(n.userId) === Number(req.user.id) && !n.readAt && n.kind === 'announcement').length;
-  res.json({ count: chats + announcements, chats, announcements });
+  // For the Session Clerk / admins: what waits for their approval (Dec 2026).
+  let approvals = 0;
+  if (require('../utils/smsSenders').isMessageApprover(me(req))) {
+    approvals = require('../utils/announcements').pendingAnnouncements().length + require('../utils/chatSms').pendingChatSms().length;
+  }
+  res.json({ count: chats + announcements + approvals, chats, announcements, approvals });
 });
 
 module.exports = router;
