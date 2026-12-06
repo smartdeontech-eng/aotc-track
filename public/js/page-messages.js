@@ -1,6 +1,6 @@
 // Messages page — 1-to-1 and group chat. Polls for new messages (no websockets
 // in the stack); new messages also arrive as deep-linking push notifications.
-let meUser, users = [], convs = [], activeId = null, poll = null;
+let meUser, users = [], convs = [], activeId = null, poll = null, audiences = [];
 
 function fmtTime(iso) {
   const d = new Date(iso);
@@ -85,6 +85,39 @@ function openGroup() {
   document.getElementById('grpPeople').innerHTML = users.map(u => `
     <label class="grp-person"><input type="checkbox" value="${u.id}"> ${esc(u.name)}${u.sub ? ` <span class="sub">— ${esc(u.sub)}</span>` : ''}</label>`).join('')
     || '<p class="sub">No other users.</p>';
+  // Quick pick (Dec 2026): Secretaries, Assistant secretaries, Chairpersons… —
+  // ticking one ticks everyone in it; unticking unticks those not in another
+  // ticked group. People can still be ticked or unticked one by one after.
+  const known = new Set(users.map(u => Number(u.id)));
+  const auds = audiences.map(a => ({ ...a, ids: a.ids.filter(id => known.has(Number(id))) })).filter(a => a.ids.length || a.rosterOnly);
+  document.getElementById('grpAudWrap').style.display = auds.length ? '' : 'none';
+  document.getElementById('grpAud').innerHTML = auds.map(a => `
+    <label class="aud-pick"><input type="checkbox" data-aud="${esc(a.key)}"${a.ids.length ? '' : ' disabled'}> ${esc(a.label)} <span class="sub">(${a.ids.length})</span></label>`).join('');
+  const roster = auds.reduce((n, a) => n + (a.rosterOnly || 0), 0);
+  document.getElementById('grpAudNote').textContent = roster
+    ? `Some officers on the committee/group rosters have no login, so they can't be added to a chat. Reach them by SMS or email with an announcement (Notifications).`
+    : '';
+  const people = () => [...document.querySelectorAll('#grpPeople input[type=checkbox]')];
+  const count = () => { document.getElementById('grpCount').textContent = `(${people().filter(c => c.checked).length} ticked)`; };
+  document.querySelectorAll('#grpAud input[data-aud]').forEach(box => box.addEventListener('change', () => {
+    const tickedAuds = [...document.querySelectorAll('#grpAud input[data-aud]:checked')].map(b => b.dataset.aud);
+    const keep = new Set(auds.filter(a => tickedAuds.includes(a.key)).flatMap(a => a.ids.map(Number)));
+    const mine = new Set((auds.find(a => a.key === box.dataset.aud) || { ids: [] }).ids.map(Number));
+    people().forEach(cb => {
+      const id = Number(cb.value);
+      if (box.checked && mine.has(id)) cb.checked = true;
+      if (!box.checked && mine.has(id) && !keep.has(id)) cb.checked = false;
+    });
+    const title = document.getElementById('grpTitle');
+    if (!title.value.trim() || title.dataset.auto === '1') {
+      title.value = auds.filter(a => tickedAuds.includes(a.key)).map(a => a.label).join(' + ').slice(0, 60);
+      title.dataset.auto = title.value ? '1' : '';
+    }
+    count();
+  }));
+  document.getElementById('grpTitle').oninput = e => { e.target.dataset.auto = ''; };
+  document.getElementById('grpPeople').onchange = count;
+  count();
   document.getElementById('groupOverlay').style.display = 'flex';
 }
 async function createGroup() {
@@ -111,6 +144,7 @@ document.getElementById('chatBack').onclick = () => { document.getElementById('c
 requireAuthAndRenderShell().then(async u => {
   meUser = u;
   try { users = await api('/messages/users'); } catch (e) { users = []; }
+  try { audiences = await api('/messages/audiences'); } catch (e) { audiences = []; }
   await loadConvs();
   // Deep link: ?c=<conversation> or ?u=<user to DM>
   const p = new URLSearchParams(location.search);

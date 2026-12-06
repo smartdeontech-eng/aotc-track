@@ -19,6 +19,7 @@ const PERMISSIONS = {
   'attendance.cs': "Sunday recorder — Children's Service section only",
   'attendance.jy': "Sunday recorder — JY section only",
   'attendance.main': "Sunday recorder — Main Church (adults) section only",
+  'attendance.notify': "Attendance coordinator — gets every Sunday attendance notification (reminders, set-up, submitted, reopened, confirmed), whoever owes",
   'meetings.manage': 'Schedule meetings and record who attended for own committee/group',
   'reports.generate': "Generate own committee/group's quarterly and conference reports",
   'roster.propose': 'Propose member contact updates and co-opted members (Session Clerk approval required)',
@@ -71,7 +72,7 @@ const ROLE_DEFAULT_PERMISSIONS = {
   // any Admin or Local Admin account. Control flows down, never up.
   localadmin: Object.keys(PERMISSIONS),
   clerk: ['approvals.manage', 'session.manage', 'setup.years', 'setup.structure', 'setup.venues', 'goals.manage', 'roster.manage', 'members.photos', 'entry.manage', 'planning.manage', 'reports.generate', 'attendance.manage', 'meetings.manage', 'congregation.view'],
-  coordinator: ['planning.manage', 'entry.manage', 'attendance.manage', 'meetings.manage', 'reports.generate', 'goals.manage', 'users.request', 'congregation.view', 'congregation.manage'],
+  coordinator: ['planning.manage', 'entry.manage', 'attendance.manage', 'attendance.notify', 'meetings.manage', 'reports.generate', 'goals.manage', 'users.request', 'congregation.view', 'congregation.manage'],
   secretary: ['planning.manage', 'entry.manage', 'attendance.manage', 'meetings.manage', 'reports.generate', 'roster.propose'],
   // Attendance Officer — congregation-wide, records Sunday-service attendance
   // only. With the section-recorder model this role holds all three section

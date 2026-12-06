@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -228,6 +228,35 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 | Proofreading loop and the lessons so far | `claude/proofreading-lessons.md` |
 | In-app document viewer (PDF close/download/share, PNG) | `claude/document-viewer.md` |
 
+### Built 6 Dec 2026 — 0.4.42: send messages and announcements to groups (Secretaries, Chairpersons…)
+
+- The user: "have some groups there, so you just tick the people you want to send the messages or
+  notifications to — secretaries, assistants, chairpersons, coordinators… look at the
+  classifications."
+- `utils/audiences.js` classifies by the words of the Position: Secretaries, Assistant
+  secretaries (assistant/asst/deputy/vice secretary), Financial secretaries, Chairpersons &
+  Presidents, Vice chairpersons & vice presidents, and Coordinators. People come from two
+  sources. Login accounts are classified by their Position; a `secretary`-role login with no
+  position counts as a Secretary. Committee/group rosters (`members`) are classified by
+  position too. A roster person whose email, or phone (last 9 digits), matches an account IS
+  that account. Workspaces (`linkedTo`) fold into the main account. Switched-off accounts,
+  archived bodies and their rosters, and plain Members are left out. The Reporting Coordinator
+  role with no position is NOT a group coordinator.
+- `GET /api/messages/audiences` returns account ids per group, plus `rosterOnly` counts. Messages →
+  New group shows quick-pick chips that tick/untick people (a person stays ticked while another
+  ticked group holds them). The group name fills in from the picks. A group with no logins can't
+  be ticked.
+- `GET /api/push/audiences` (admin tier) returns the people per group. Notifications → Send
+  announcement now offers "Everyone" (as before) or "Only the groups I tick", with the people
+  listed so any can be unticked. `POST /api/push/broadcast` with `to: ['u:<id>','m:<rosterId>']`
+  sends only to people the groups offer. Accounts get push and inbox, plus SMS/email if ticked;
+  roster people without a login get SMS/email only. The reply counts `unreached`, and an activity
+  line is logged. Without `to`, the broadcast is unchanged.
+- Not checked against live data: the browser pane was not signed in. Positions on the live site
+  decide who appears; any odd title (e.g. "Scribe") falls into no group until a rule is added.
+- Test: `scripts/test-message-audiences.js` 33/33 (classifier, APIs, both screens in jsdom); global
+  clashes clean; `data/` md5-identical. No browser check at 390/1280 yet.
+
 ### Built 6 Dec 2026 — 0.4.40: Sunday attendance notifications only to whoever still owes
 
 - The user's rule: attendance notifications go only to people who have not added their data, and
@@ -246,8 +275,21 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   setup-request, section-submitted, section-reopened and confirmed pushes. A reopened JY section
   used to push every admin.
 - Test: `scripts/test-svc-attendance-reminders.js` 22/22; `data/` md5-identical before and after.
+- **0.4.41 — Attendance coordinator** (the user: "coordinator should get all notifications in
+  relation to attendance"): new right `attendance.notify` (declared in `middleware/auth.js`, in the
+  Coordinator role defaults, offered in `PERM_GROUPS` → Attendance & Meetings). The holders come from
+  `utils/attendanceCoordinators.js`: active accounts with the right; admins do not count. They get
+  every reminder as **one summary** of everything outstanding, never the owers' messages as well. The
+  6pm SMS/email goes to them too. They also get every attendance-page notice: day set up and section
+  reopened in neutral wording, the rest as sent. One-time `utils/migrations/attendanceNotify2026.js`
+  (run in `server.js`, key `attendance-notify-2026-12`) adds the right to existing `coordinator`-role
+  accounts. It records before/after and never runs again, so unticking it later sticks.
+  Test: `scripts/test-attendance-coordinator.js` 22/22.
 - Not changed: the meeting reminders, quarter-end and finance-weekly families (finance already
   chases only whoever's turn it is).
+- Found, pre-existing, NOT fixed: `session.manage` and `elections.manage` are declared in
+  `middleware/auth.js` but missing from `PERM_GROUPS` in `page-users.js`, so nobody can be granted
+  them (trap 4 again). This is why `test-permission-pages` fails its "Other" bucket check.
 
 ### Built 22 Nov 2026 — 0.4.39: statement PDF layout; target colours
 
@@ -957,9 +999,18 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 ## 9. Outstanding
 
-### 0.4.40 attendance notifications to owers only — built, not deployed (6 Dec 2026)
+### 0.4.42 send to groups — built, not deployed (6 Dec 2026)
 
-Release with `push.sh`. Not committed. The Mac-side shell cannot delete files, so a git commit
+Not committed. It goes out with 0.4.41 in one commit. Check on the live site: Messages → New group
+shows the quick picks with sensible counts; Notifications → Send announcement → "Only the groups I
+tick" → Secretaries lists the right people.
+
+### 0.4.40 attendance notifications to owers only + 0.4.41 attendance coordinator — built, not deployed (6 Dec 2026)
+
+0.4.40 was committed by the user at 10:48 (27ab2b1). **0.4.41** (Attendance coordinator, built after
+that) is not committed. On the first start of 0.4.41, the log should print "Attendance
+coordinator: N Coordinator account(s) given attendance.notify." Release with `push.sh`. Not
+committed. The Mac-side shell cannot delete files, so a git commit
 would leave lock files behind. The user commits from Terminal. Check: on the next Sunday, a
 recorder whose section is in gets no more reminders; the Clerk gets none until all sections are
 in.

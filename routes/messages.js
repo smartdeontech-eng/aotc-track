@@ -58,6 +58,20 @@ router.get('/users', requireAuth, (req, res) => {
   res.json(list);
 });
 
+// Quick-pick groups for a new group chat (Dec 2026): Secretaries, Assistant
+// secretaries, Chairpersons & Presidents, Coordinators… — login accounts only,
+// since a chat needs a login. `rosterOnly` counts the roster officers without
+// one (reachable by SMS/email from Notifications → announcement instead).
+router.get('/audiences', requireAuth, (req, res) => {
+  const { audienceList } = require('../utils/audiences');
+  const all = audienceList({ excludeUserId: req.user.id });
+  res.json(all.map(a => ({
+    key: a.key, label: a.label,
+    ids: a.people.filter(p => p.account).map(p => p.id),
+    rosterOnly: a.people.filter(p => !p.account).length,
+  })));
+});
+
 // My conversations, most recent activity first.
 router.get('/conversations', requireAuth, (req, res) => {
   const mine = db.findAll('conversations', c => isMember(c, req.user.id))

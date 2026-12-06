@@ -221,6 +221,11 @@ if (require.main === module) {
     const changed = require('./utils/migrations/permSplit2026').run();
     if (changed) console.log(`Permissions update: ${changed.length} account(s) changed.`);
   } catch (e) { console.error('permissions migration failed (non-fatal):', e.message); }
+  // One-time (Dec 2026): existing Coordinator accounts get attendance.notify.
+  try {
+    const changed = require('./utils/migrations/attendanceNotify2026').run();
+    if (changed) console.log(`Attendance coordinator: ${changed.length} Coordinator account(s) given attendance.notify.`);
+  } catch (e) { console.error('attendance-notify migration failed (non-fatal):', e.message); }
 
   app.listen(PORT, () => {
     const { zone } = require('./utils/dates').assertTimezone(() => {});

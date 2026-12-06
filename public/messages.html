@@ -67,7 +67,12 @@
     <div class="modal">
       <h2>New group</h2>
       <div class="field"><label>Group name</label><input type="text" id="grpTitle" placeholder="e.g. Executives" maxlength="60"></div>
-      <div class="field"><label>People</label><div class="perm-checklist" id="grpPeople"></div></div>
+      <div class="field" id="grpAudWrap" style="display:none;">
+        <label>Quick pick — tick a group to tick everyone in it</label>
+        <div class="aud-picks" id="grpAud"></div>
+        <p class="sub" id="grpAudNote" style="margin:4px 0 0; font-size:11.5px;"></p>
+      </div>
+      <div class="field"><label>People <span class="sub" id="grpCount"></span></label><div class="perm-checklist" id="grpPeople"></div></div>
       <div class="modal-actions">
         <button class="btn btn-secondary" id="grpCancel" type="button">Cancel</button>
         <button class="btn btn-primary" id="grpCreate" type="button">Create group</button>

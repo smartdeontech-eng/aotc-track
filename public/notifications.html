@@ -30,15 +30,27 @@
       </div>
       <!-- Admin tier only (shown by JS): broadcast to every account -->
       <div class="card" id="bcCard" style="max-width:640px; margin-bottom:20px; display:none;">
-        <div class="section-title"><h3>Send announcement to everyone</h3></div>
-        <p class="sub" style="margin:0 0 12px;">Goes to every user account: it lands in each person's inbox below, pushes instantly to enrolled devices, plus SMS and/or email if ticked. Use sparingly — this reaches all committees and groups at once.</p>
+        <div class="section-title"><h3>Send announcement</h3></div>
+        <p class="sub" style="margin:0 0 12px;">It lands in each person's inbox below, pushes instantly to enrolled devices, plus SMS and/or email if ticked.</p>
+        <div class="field">
+          <label>Send to</label>
+          <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin:2px 0;"><input type="radio" name="bcTo" value="all" id="bcToAll" checked style="width:auto;"> Everyone — every user account</label>
+          <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin:2px 0;"><input type="radio" name="bcTo" value="pick" id="bcToPick" style="width:auto;"> Only the groups I tick</label>
+        </div>
+        <div id="bcPick" style="display:none;">
+          <div class="aud-picks" id="bcAud"></div>
+          <div class="field" style="margin-top:10px;"><label>People <span class="sub" id="bcCount"></span></label>
+            <div class="perm-checklist" id="bcPeople"><p class="sub" style="margin:0;">Tick a group above.</p></div>
+            <p class="sub" id="bcRosterNote" style="margin:4px 0 0; font-size:11.5px;"></p>
+          </div>
+        </div>
         <div class="field"><label>Title</label><input type="text" id="bcTitle" placeholder="e.g. Harvest launch this Sunday" maxlength="80"></div>
         <div class="field"><label>Message</label><textarea id="bcMessage" rows="3" maxlength="300" placeholder="Keep it short — it appears as a phone notification."></textarea></div>
         <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:6px;">
-          <input type="checkbox" id="bcSms" style="width:auto;"> Also send SMS to every account's phone <span class="sub">(uses mNotify credits)</span>
+          <input type="checkbox" id="bcSms" style="width:auto;"> Also send SMS <span class="sub">(uses mNotify credits)</span>
         </label>
         <label style="display:flex; align-items:center; gap:8px; font-weight:400; margin-bottom:12px;">
-          <input type="checkbox" id="bcEmail" style="width:auto;"> Also send email to every account
+          <input type="checkbox" id="bcEmail" style="width:auto;"> Also send email
         </label>
         <button class="btn btn-primary" id="bcSendBtn" type="button">Send announcement</button>
         <p class="sub" id="bcResult" style="margin:10px 0 0;"></p>

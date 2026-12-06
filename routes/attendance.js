@@ -17,6 +17,7 @@ const db = require('../utils/db');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
 const push = require('../utils/push');
+const { attendanceCoordinatorIds } = require('../utils/attendanceCoordinators');
 const { toLocalDate } = require('../utils/dates');
 const { sortGroups } = require('../utils/groupOrder');
 
@@ -43,6 +44,8 @@ function clerkIds() {
   const ids = push.userIdsHolding('approvals.manage');
   return ids.length ? ids : db.findAll('users', u => u.role === 'admin' || u.role === 'localadmin').map(u => u.id);
 }
+// Attendance coordinators get every attendance notice too (Dec 2026).
+const withCoordinators = ids => [...new Set([...ids, ...attendanceCoordinatorIds()])];
 function emptySectionState() {
   const out = {};
   SECTIONS.forEach(s => { out[s] = { status: 'pending', by: null, at: null }; });
@@ -149,9 +152,16 @@ router.post('/days', requireAuth, (req, res) => {
   // Tell the section recorders the day is ready for their figures.
   const recorders = push.userIdsHolding(...Object.values(SECTION_PERM))
     .filter(id => id !== req.user.id);
+  const shapeTxt = shape === 'dual' ? '1st + 2nd service' : 'joint service';
+  const coordsOnly = attendanceCoordinatorIds().filter(id => id !== req.user.id && !recorders.includes(id));
   push.sendPushToUsers(recorders, {
     title: 'Sunday attendance open',
-    body: `${fmtDay(date)} is set up as a ${shape === 'dual' ? '1st + 2nd service' : 'joint service'} day — you can now enter your section.`,
+    body: `${fmtDay(date)} is set up as a ${shapeTxt} day — you can now enter your section.`,
+    url: '/attendance.html', tag: `day-setup-${date}`,
+  }).catch(() => {});
+  push.sendPushToUsers(coordsOnly, {
+    title: 'Sunday attendance open',
+    body: `${fmtDay(date)} is set up as a ${shapeTxt} day by ${actor(req).userName} — the recorders can now enter their sections.`,
     url: '/attendance.html', tag: `day-setup-${date}`,
   }).catch(() => {});
   res.json(day);
@@ -164,7 +174,7 @@ router.post('/days/request-setup', requireAuth, (req, res) => {
   const { date } = req.body;
   if (!date) return res.status(400).json({ error: 'Date is required.' });
   if (dayMeta(date)) return res.status(400).json({ error: 'This day is already set up.' });
-  const clerks = clerkIds().filter(id => id !== req.user.id);
+  const clerks = withCoordinators(clerkIds()).filter(id => id !== req.user.id);
   push.sendPushToUsers(clerks, {
     title: 'Day setup requested',
     body: `${actor(req).userName} is ready to enter ${fmtDay(date)} attendance — please set the day as joint or 1st + 2nd.`,
@@ -250,7 +260,7 @@ router.post('/sections/submit', requireAuth, (req, res) => {
   db.update('service_days', day.id, { sections });
   logActivity({ ...actor(req), action: `Submitted ${SECTION_LABEL[section]} attendance`, entityType: 'service_day', entityId: day.id, entityLabel: `${date} ${section}` });
   const allIn = SECTIONS.every(s => (sections[s] || {}).status === 'submitted');
-  const clerks = clerkIds().filter(id => id !== req.user.id);
+  const clerks = withCoordinators(clerkIds()).filter(id => id !== req.user.id);
   push.sendPushToUsers(clerks, {
     title: allIn ? 'Sunday attendance — all sections in' : 'Attendance section submitted',
     body: allIn
@@ -277,6 +287,12 @@ router.post('/sections/reopen', requireAuth, (req, res) => {
     body: `${SECTION_LABEL[section]} for ${fmtDay(date)} was reopened for correction — please review and resubmit.`,
     url: '/attendance.html', tag: `reopen-${date}-${section}`,
   }).catch(() => {});
+  const coordsOnly = attendanceCoordinatorIds().filter(id => id !== req.user.id && !ids.includes(id));
+  push.sendPushToUsers(coordsOnly, {
+    title: 'Attendance section reopened',
+    body: `${SECTION_LABEL[section]} for ${fmtDay(date)} was reopened for correction by ${actor(req).userName}.`,
+    url: '/attendance.html', tag: `reopen-${date}-${section}`,
+  }).catch(() => {});
   res.json({ ok: true, sections });
 });
 
@@ -299,7 +315,7 @@ router.post('/days/confirm', requireAuth, (req, res) => {
   });
   logActivity({ ...actor(req), action: 'Confirmed & locked service day', entityType: 'service_day', entityId: day.id, entityLabel: date });
   // 4. Notification after approval — recorders + clerks.
-  const ids = [...new Set([...push.userIdsHolding(...Object.values(SECTION_PERM)), ...clerkIds()])]
+  const ids = withCoordinators([...push.userIdsHolding(...Object.values(SECTION_PERM)), ...clerkIds()])
     .filter(id => id !== req.user.id);
   push.sendPushToUsers(ids, {
     title: 'Sunday attendance confirmed',

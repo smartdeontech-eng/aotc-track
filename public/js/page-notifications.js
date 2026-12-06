@@ -68,22 +68,67 @@ async function offerPush() {
 // ---- Broadcast announcement (admin tier) — moved here from Settings so
 // composing happens next to where messages are read, and Local Admins
 // (who can't open Settings) can reach it too. ----
+// Audience picking (Dec 2026): tick Secretaries, Assistant secretaries,
+// Chairpersons & Presidents, Coordinators… — everyone in a ticked group is
+// listed and ticked, and can be unticked one by one before sending.
+let bcAud = [];
+function bcRender() {
+  const ticked = [...document.querySelectorAll('#bcAud input[data-aud]:checked')].map(b => b.dataset.aud);
+  const prev = new Map([...document.querySelectorAll('#bcPeople input[data-key]')].map(c => [c.dataset.key, c.checked]));
+  const people = new Map();
+  bcAud.filter(a => ticked.includes(a.key)).forEach(a => a.people.forEach(p => { if (!people.has(p.key)) people.set(p.key, p); }));
+  const list = [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
+  document.getElementById('bcPeople').innerHTML = list.length ? list.map(p => `
+    <label class="bc-person"><input type="checkbox" data-key="${esc(p.key)}"${prev.has(p.key) && !prev.get(p.key) ? '' : ' checked'}>
+      <span>${esc(p.name)}${p.account ? '' : ' <span class="bc-tag">no login — SMS/email only</span>'}
+        <span class="sub"><br>${esc([p.position, p.where].filter(Boolean).join(' · '))}</span></span></label>`).join('')
+    : '<p class="sub" style="margin:0;">Tick a group above.</p>';
+  bcCount();
+}
+function bcPicked() { return [...document.querySelectorAll('#bcPeople input[data-key]:checked')].map(c => c.dataset.key); }
+function bcCount() {
+  const keys = bcPicked();
+  const roster = keys.filter(k => k.startsWith('m:')).length;
+  document.getElementById('bcCount').textContent = keys.length ? `(${keys.length} ticked)` : '';
+  document.getElementById('bcRosterNote').textContent = roster
+    ? `${roster} of them ${roster === 1 ? 'has' : 'have'} no login: they get it only if you tick SMS or email below.` : '';
+}
+async function initAudiences() {
+  try { bcAud = await api('/push/audiences'); } catch (e) { bcAud = []; }
+  document.getElementById('bcAud').innerHTML = bcAud.length ? bcAud.map(a => `
+    <label class="aud-pick"><input type="checkbox" data-aud="${esc(a.key)}"> ${esc(a.label)} <span class="sub">(${a.people.length})</span></label>`).join('')
+    : '<p class="sub" style="margin:0;">No secretaries, chairpersons or coordinators found — set positions on User Accounts or the rosters.</p>';
+  document.getElementById('bcAud').addEventListener('change', bcRender);
+  document.getElementById('bcPeople').addEventListener('change', bcCount);
+  document.querySelectorAll('input[name=bcTo]').forEach(r => r.addEventListener('change', () => {
+    document.getElementById('bcPick').style.display = document.getElementById('bcToPick').checked ? '' : 'none';
+  }));
+}
+
 function initBroadcast() {
   if (!isElevated(me)) return;
   document.getElementById('bcCard').style.display = '';
+  initAudiences();
   document.getElementById('bcSendBtn').addEventListener('click', async () => {
     const title = document.getElementById('bcTitle').value.trim();
     const message = document.getElementById('bcMessage').value.trim();
     if (!message) { toast('Write the announcement message.', true); return; }
     const sms = document.getElementById('bcSms').checked;
     const email = document.getElementById('bcEmail').checked;
-    if (!await confirmDialog(`Send this to EVERY user account${sms ? ' + SMS' : ''}${email ? ' + email' : ''}?\n\n"${title || 'Announcement'}: ${message}"`)) return;
+    const pick = document.getElementById('bcToPick').checked;
+    const to = pick ? bcPicked() : null;
+    if (pick && !to.length) { toast('Tick at least one person to send to.', true); return; }
+    const who = pick ? `the ${to.length} people ticked` : 'EVERY user account';
+    if (!await confirmDialog(`Send this to ${who}${sms ? ' + SMS' : ''}${email ? ' + email' : ''}?\n\n"${title || 'Announcement'}: ${message}"`)) return;
     const btn = document.getElementById('bcSendBtn');
     btn.disabled = true;
     try {
-      const r = await api('/push/broadcast', { method: 'POST', body: { title, message, sms, email } });
-      document.getElementById('bcResult').textContent =
-        `Sent to ${r.accounts} accounts — ${r.pushSent} push notification(s)` +
+      const r = await api('/push/broadcast', { method: 'POST', body: pick ? { title, message, sms, email, to } : { title, message, sms, email } });
+      document.getElementById('bcResult').textContent = r.targeted
+        ? `Sent to ${r.people} people — ${r.pushSent} push notification(s)` +
+          (sms ? `, ${r.smsSent} SMS` : '') + (email ? `, ${r.mailSent} email(s)` : '') + '.' +
+          (r.unreached ? ` ${r.unreached} without a login could not be reached (no SMS/email ticked, or no number/address on file).` : '')
+        : `Sent to ${r.accounts} accounts — ${r.pushSent} push notification(s)` +
         (sms ? `, ${r.smsSent} SMS` : '') + (email ? `, ${r.mailSent} email(s)` : '') + '.';
       document.getElementById('bcTitle').value = '';
       document.getElementById('bcMessage').value = '';

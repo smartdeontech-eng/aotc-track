@@ -21,7 +21,7 @@
     // 'Other' bucket below is the safety net, not the plan.
     const PERM_GROUPS = [
       ['Planning & Reporting', ['planning.manage', 'entry.manage', 'reports.generate', 'goals.manage']],
-      ['Attendance & Meetings', ['attendance.manage', 'attendance.main', 'attendance.jy', 'attendance.cs', 'meetings.manage']],
+      ['Attendance & Meetings', ['attendance.manage', 'attendance.main', 'attendance.jy', 'attendance.cs', 'attendance.notify', 'meetings.manage']],
       ['Rosters', ['roster.propose', 'roster.manage', 'members.photos']],
       ['Fundraising & Finance', ['fundraising.manage', 'fundraising.verify', 'fundraising.approve', 'finance.quarterly', 'finance.weekly', 'finance.weekly.confirm', 'finance.weekly.lines']],
       ['Ministry', ['visitors.manage', 'counselling.manage']],

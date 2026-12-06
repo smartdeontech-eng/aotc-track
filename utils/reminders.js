@@ -15,6 +15,7 @@ const { sendSms } = require('./sms');
 const { sendMail } = require('./mailer');
 const push = require('./push');
 const { toLocalDate } = require('./dates');
+const { attendanceCoordinators } = require('./attendanceCoordinators');
 
 const STATUTORY = [
   { key: 'form-c', label: 'Membership Form C submission to the District', month: 0, day: 7, code: 'AHRM' },
@@ -315,6 +316,9 @@ async function checkBannsReminders(now = new Date()) {
 //   - all sections in       → the Session Clerk only, to confirm and lock.
 // "Session Clerk" = active accounts holding approvals.manage; admins are only
 // a fallback when nobody holds it — being an admin is not owing data.
+// Attendance coordinators (attendance.notify) are the one exception: they get
+// EVERY reminder, by the same channels, as a summary of everything still
+// outstanding — one message, not the owers' messages as well.
 const SVC_SECTION_PERM = { cs: 'attendance.cs', jy: 'attendance.jy', adult: 'attendance.main' };
 const SVC_SECTION_LABEL = { cs: "Children's Service", jy: 'JY', adult: 'Main Church' };
 // Three daily slots; the last one each day escalates to SMS + email too.
@@ -390,6 +394,10 @@ async function checkServiceAttendanceReminders(now = new Date()) {
 
   const owes = serviceAttendanceOwed(day);
   if (!owes.size) return;
+  // Coordinators: one summary of everything outstanding, instead of (not as
+  // well as) any "you owe" message of their own.
+  const coords = attendanceCoordinators();
+  coords.forEach(u => owes.delete(u.id));
 
   const dayLabel = sunday.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
   const subject = `Sunday attendance outstanding — ${dayLabel}`;
@@ -400,6 +408,17 @@ async function checkServiceAttendanceReminders(now = new Date()) {
     const msg = `PCG-AOTC: Sunday attendance for ${dayLabel} — still to do: ${items.join('; ')}. Please do this on AOTC Track.`;
     if (!groups.has(msg)) groups.set(msg, []);
     groups.get(msg).push(user);
+  }
+
+  if (coords.length) {
+    const all = serviceAttendanceOwed(day);
+    const parts = [];
+    for (const { what, items } of all.values()) what.forEach((w, i) => {
+      const t = /saved but not yet submitted/.test(items[i]) ? `${w} (saved, not submitted)` : w;
+      if (!parts.includes(t)) parts.push(t);
+    });
+    const msg = `PCG-AOTC: Sunday attendance for ${dayLabel} is not complete — outstanding: ${parts.join(', ')}. (Sent to you as attendance coordinator.)`;
+    groups.set(msg, coords);
   }
 
   const results = { sms: 0, emails: 0, pushes: 0 };
@@ -420,8 +439,8 @@ async function checkServiceAttendanceReminders(now = new Date()) {
     }
     results.sms += r.sms || 0; results.emails += r.emails || 0; results.pushes += r.pushes || 0;
   }
-  const outStr = [...new Set([...owes.values()].flatMap(o => o.what))].join(', ');
-  logSent(key, 'svc-attendance', `${sundayStr} ${slot.tag} — ${outStr} — to ${owes.size}`, results);
+  const outStr = [...new Set([...serviceAttendanceOwed(day).values()].flatMap(o => o.what))].join(', ');
+  logSent(key, 'svc-attendance', `${sundayStr} ${slot.tag} — ${outStr} — to ${owes.size} + ${coords.length} coordinator(s)`, results);
 }
 
 // ---- 8. Close-of-day approval escalation ----

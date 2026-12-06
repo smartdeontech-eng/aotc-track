@@ -2041,3 +2041,14 @@ label.hs-corr input[type="checkbox"] { width: auto; height: auto; margin: 0; fle
 .tg-switch input { width: 16px; height: 16px; margin: 0; }
 .hs-kpi-switch { grid-column: 1 / -1; order: -1; display: flex; justify-content: flex-end; margin-bottom: -2px; }
 .hs-kpi b { display: block; white-space: normal; overflow-wrap: anywhere; }
+
+/* Audience quick picks (Dec 2026): Messages → New group, Notifications → announcement */
+.aud-picks { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 4px; }
+.aud-pick { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--rule); border-radius: 999px; font-weight: 500; font-size: 13px; cursor: pointer; }
+.aud-pick input { width: auto; min-height: 0; margin: 0; }
+.aud-pick:has(input:checked) { border-color: var(--accent, #1D3F94); background: color-mix(in srgb, var(--accent, #1D3F94) 10%, transparent); }
+.aud-pick:has(input:disabled) { opacity: .5; cursor: default; }
+.bc-person { display: flex; align-items: flex-start; gap: 8px; padding: 6px 2px; font-weight: 500; }
+.bc-person input { width: auto; min-height: 0; margin-top: 3px; }
+.bc-person .sub { font-weight: 400; }
+.bc-tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--rule); margin-left: 4px; font-weight: 400; }
