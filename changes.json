@@ -1,5 +1,9 @@
 [
   [
+    "0.4.40",
+    "Sunday attendance reminders now go only to the people who still owe something, and each is told only their own part: a section's recorders until their figures are submitted (\"submit\" if they saved a draft), the Session Clerk only to set the day up or to confirm it once every section is in. Admins and recorders whose section is already in no longer receive them, nor do switched-off accounts. The same applies to the attendance page's own notices (day open, section reopened, section submitted)."
+  ],
+  [
     "0.4.39",
     "Fundraising statement PDF: long names, descriptions and totals no longer run into the next row — every row grows to fit — and only amount columns are right-aligned; names, dates and descriptions read from the left. Target colours: an event's raised figure (Events table and the tally) is green once its target is met and red while it isn't, as is the day target on the tally; a \"Target colours\" switch beside them turns the colours off on that device."
   ],

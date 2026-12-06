@@ -37,6 +37,12 @@ function sectionsForUser(req) {
   const perms = u.permissions || [];
   return SECTIONS.filter(s => perms.includes(SECTION_PERM[s]));
 }
+// The Session Clerk(s) for attendance messages: accounts holding approvals.manage;
+// admins only when nobody does. Being an admin is not, by itself, owing anything.
+function clerkIds() {
+  const ids = push.userIdsHolding('approvals.manage');
+  return ids.length ? ids : db.findAll('users', u => u.role === 'admin' || u.role === 'localadmin').map(u => u.id);
+}
 function emptySectionState() {
   const out = {};
   SECTIONS.forEach(s => { out[s] = { status: 'pending', by: null, at: null }; });
@@ -141,7 +147,7 @@ router.post('/days', requireAuth, (req, res) => {
   const day = existing ? db.update('service_days', existing.id, payload) : db.insert('service_days', payload);
   logActivity({ ...actor(req), action: 'Set up service day', entityType: 'service_day', entityId: day.id, entityLabel: `${date} (${shape})` });
   // Tell the section recorders the day is ready for their figures.
-  const recorders = push.userIdsWithPermission(...Object.values(SECTION_PERM))
+  const recorders = push.userIdsHolding(...Object.values(SECTION_PERM))
     .filter(id => id !== req.user.id);
   push.sendPushToUsers(recorders, {
     title: 'Sunday attendance open',
@@ -158,7 +164,7 @@ router.post('/days/request-setup', requireAuth, (req, res) => {
   const { date } = req.body;
   if (!date) return res.status(400).json({ error: 'Date is required.' });
   if (dayMeta(date)) return res.status(400).json({ error: 'This day is already set up.' });
-  const clerks = push.userIdsWithPermission('approvals.manage').filter(id => id !== req.user.id);
+  const clerks = clerkIds().filter(id => id !== req.user.id);
   push.sendPushToUsers(clerks, {
     title: 'Day setup requested',
     body: `${actor(req).userName} is ready to enter ${fmtDay(date)} attendance — please set the day as joint or 1st + 2nd.`,
@@ -244,7 +250,7 @@ router.post('/sections/submit', requireAuth, (req, res) => {
   db.update('service_days', day.id, { sections });
   logActivity({ ...actor(req), action: `Submitted ${SECTION_LABEL[section]} attendance`, entityType: 'service_day', entityId: day.id, entityLabel: `${date} ${section}` });
   const allIn = SECTIONS.every(s => (sections[s] || {}).status === 'submitted');
-  const clerks = push.userIdsWithPermission('approvals.manage').filter(id => id !== req.user.id);
+  const clerks = clerkIds().filter(id => id !== req.user.id);
   push.sendPushToUsers(clerks, {
     title: allIn ? 'Sunday attendance — all sections in' : 'Attendance section submitted',
     body: allIn
@@ -265,7 +271,7 @@ router.post('/sections/reopen', requireAuth, (req, res) => {
   const sections = { ...(day.sections || emptySectionState()) };
   sections[section] = { ...sections[section], status: 'draft' };
   db.update('service_days', day.id, { sections });
-  const ids = push.userIdsWithPermission(SECTION_PERM[section]).filter(id => id !== req.user.id);
+  const ids = push.userIdsHolding(SECTION_PERM[section]).filter(id => id !== req.user.id);
   push.sendPushToUsers(ids, {
     title: 'Attendance section reopened',
     body: `${SECTION_LABEL[section]} for ${fmtDay(date)} was reopened for correction — please review and resubmit.`,
@@ -293,7 +299,7 @@ router.post('/days/confirm', requireAuth, (req, res) => {
   });
   logActivity({ ...actor(req), action: 'Confirmed & locked service day', entityType: 'service_day', entityId: day.id, entityLabel: date });
   // 4. Notification after approval — recorders + clerks.
-  const ids = push.userIdsWithPermission(...Object.values(SECTION_PERM), 'approvals.manage')
+  const ids = [...new Set([...push.userIdsHolding(...Object.values(SECTION_PERM)), ...clerkIds()])]
     .filter(id => id !== req.user.id);
   push.sendPushToUsers(ids, {
     title: 'Sunday attendance confirmed',

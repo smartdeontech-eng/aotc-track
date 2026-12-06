@@ -121,6 +121,14 @@ function userIdsWithPermission(...perms) {
   ).map(u => u.id);
 }
 
+// Only the accounts that actually HOLD one of these permissions (active ones).
+// Unlike userIdsWithPermission, being an admin does not count — use this for
+// "you have something to do" messages, so they reach only the people who owe it.
+function userIdsHolding(...perms) {
+  const { activeUsers } = require('./accountStatus');
+  return activeUsers(u => perms.some(p => (u.permissions || []).includes(p))).map(u => u.id);
+}
+
 // Convenience: users attached to an entity (committee/group logins).
 function userIdsForEntity(entityType, entityId) {
   return db.findAll('users', u =>
@@ -150,6 +158,6 @@ function sendPushByContacts(contacts, payload) {
 module.exports = {
   isConfigured, publicKey,
   saveSubscription, removeSubscription, subscriptionsForUser,
-  sendPushToUsers, userIdsWithPermission, userIdsForEntity,
+  sendPushToUsers, userIdsWithPermission, userIdsHolding, userIdsForEntity,
   sendPushToUser, sendPushToEntityUsers, sendPushByContacts,
 };

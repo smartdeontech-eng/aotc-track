@@ -302,9 +302,19 @@ async function checkBannsReminders(now = new Date()) {
 // 12:30 deadline), then ~4pm, then ~6pm; the 6pm one — the last of each day —
 // also goes by SMS + email. If it's still not done, the same 3-a-day cadence
 // repeats on the following days until the Clerk confirms the day (we stop
-// chasing a Sunday once it's >14 days old). Recipients are only the people who
-// still owe something: recorders of any pending section (Children's / JY / Main)
-// plus the Session Clerk (who sets up and confirms the day).
+// chasing a Sunday once it's >14 days old).
+//
+// Recipients are ONLY the people who still owe something, and each is told
+// only what they owe (Dec 2026, the user's rule):
+//   - day not set up        → the Session Clerk only (recorders can't enter
+//                             anything until it is, so they are not chased);
+//   - a section not in      → that section's recorders only ("enter and submit",
+//                             or "submit" if they saved a draft). A recorder
+//                             whose section is in hears nothing more. If a
+//                             section has no recorder, the Clerk owes it;
+//   - all sections in       → the Session Clerk only, to confirm and lock.
+// "Session Clerk" = active accounts holding approvals.manage; admins are only
+// a fallback when nobody holds it — being an admin is not owing data.
 const SVC_SECTION_PERM = { cs: 'attendance.cs', jy: 'attendance.jy', adult: 'attendance.main' };
 const SVC_SECTION_LABEL = { cs: "Children's Service", jy: 'JY', adult: 'Main Church' };
 // Three daily slots; the last one each day escalates to SMS + email too.
@@ -321,6 +331,42 @@ function mostRecentSunday(now) {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   d.setDate(d.getDate() - d.getDay()); // getDay(): 0 = Sunday
   return d;
+}
+// Who owes what for a Sunday, right now. Map userId -> { user, items, what }.
+// `items` are the sentences for that person; `what` the short labels for the log.
+function svcClerks() {
+  const c = activeUsers(u => (u.permissions || []).includes('approvals.manage'));
+  return c.length ? c : activeUsers(u => u.role === 'admin' || u.role === 'localadmin');
+}
+function serviceAttendanceOwed(day) {
+  const owes = new Map();
+  const owe = (u, item, what) => {
+    if (!owes.has(u.id)) owes.set(u.id, { user: u, items: [], what: [] });
+    const o = owes.get(u.id);
+    if (!o.items.includes(item)) { o.items.push(item); o.what.push(what); }
+  };
+  if (day && day.status === 'confirmed') return owes;
+  if (!day) {
+    svcClerks().forEach(u => owe(u, 'set up the day (joint or 1st + 2nd service)', 'day not set up'));
+    return owes;
+  }
+  const sec = day.sections || {};
+  const pending = ['cs', 'jy', 'adult'].filter(s => !(sec[s] && sec[s].status === 'submitted'));
+  if (!pending.length) {
+    svcClerks().forEach(u => owe(u, 'confirm and lock the day — all sections are in', 'final confirmation'));
+    return owes;
+  }
+  pending.forEach(s => {
+    const label = SVC_SECTION_LABEL[s];
+    const drafted = sec[s] && sec[s].status === 'draft';
+    const item = drafted
+      ? `submit the ${label} figures (saved but not yet submitted)`
+      : `enter and submit the ${label} figures`;
+    let who = activeUsers(u => (u.permissions || []).includes(SVC_SECTION_PERM[s]));
+    if (!who.length) who = svcClerks(); // nobody records this section — the Clerk enters it
+    who.forEach(u => owe(u, item, label));
+  });
+  return owes;
 }
 async function checkServiceAttendanceReminders(now = new Date()) {
   const sunday = mostRecentSunday(now);
@@ -342,48 +388,40 @@ async function checkServiceAttendanceReminders(now = new Date()) {
   const key = `svcatt:${sundayStr}:${ymd(today)}:${slot.tag}`;
   if (alreadySent(key)) return;
 
-  // Work out who still owes something and what's outstanding.
-  const clerks = activeUsers(u =>
-    u.role === 'admin' || u.role === 'localadmin' || (u.permissions || []).includes('approvals.manage'));
-  const recipients = new Map(); // id -> user (dedupe)
-  const add = list => list.forEach(u => recipients.set(u.id, u));
-  const outstanding = [];
-  if (!day) {
-    outstanding.push('day not set up');
-    add(clerks);
-    Object.values(SVC_SECTION_PERM).forEach(p => add(activeUsers(u => (u.permissions || []).includes(p))));
-  } else {
-    const sec = day.sections || {};
-    const pending = ['cs', 'jy', 'adult'].filter(s => !(sec[s] && sec[s].status === 'submitted'));
-    if (pending.length) {
-      pending.forEach(s => { outstanding.push(SVC_SECTION_LABEL[s]); add(activeUsers(u => (u.permissions || []).includes(SVC_SECTION_PERM[s]))); });
-      add(clerks);
-    } else {
-      outstanding.push('final confirmation by the Clerk');
-      add(clerks);
-    }
-  }
-  const users = [...recipients.values()];
-  if (!users.length) return;
+  const owes = serviceAttendanceOwed(day);
+  if (!owes.size) return;
 
   const dayLabel = sunday.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  const outStr = outstanding.join(', ');
-  const msg = `PCG-AOTC: Sunday attendance for ${dayLabel} is not complete yet (outstanding: ${outStr}). Please enter and confirm the figures on AOTC Track.`;
   const subject = `Sunday attendance outstanding — ${dayLabel}`;
-  const userIds = users.map(u => u.id);
-
-  let results;
-  if (slot.full) {
-    // Last push of the day → also SMS + email.
-    const phones = users.map(u => u.phone).filter(Boolean);
-    const emails = users.map(u => u.email).filter(Boolean);
-    results = await deliver(msg, subject, { phones, emails, userIds }, '/attendance.html');
-  } else {
-    let pushes = 0;
-    try { const r = await push.sendPushToUsers(userIds, { title: subject, body: msg, url: '/attendance.html' }); pushes = (r && r.sent) || 0; } catch (e) {}
-    results = { sms: 0, emails: 0, pushes };
+  // One message per distinct "what you owe", so a JY recorder is never told
+  // about the Main Church figures and vice versa.
+  const groups = new Map(); // message -> users
+  for (const { user, items } of owes.values()) {
+    const msg = `PCG-AOTC: Sunday attendance for ${dayLabel} — still to do: ${items.join('; ')}. Please do this on AOTC Track.`;
+    if (!groups.has(msg)) groups.set(msg, []);
+    groups.get(msg).push(user);
   }
-  logSent(key, 'svc-attendance', `${sundayStr} ${slot.tag} — ${outStr}`, results);
+
+  const results = { sms: 0, emails: 0, pushes: 0 };
+  const phonesDone = new Set(); const emailsDone = new Set();
+  for (const [msg, users] of groups) {
+    const userIds = users.map(u => u.id);
+    let r;
+    if (slot.full) {
+      // Last push of the day → also SMS + email (one per number/address).
+      const phones = [...new Set(users.map(u => u.phone).filter(p => p && !phonesDone.has(p)))];
+      const emails = [...new Set(users.map(u => u.email).filter(e => e && !emailsDone.has(e)))];
+      phones.forEach(p => phonesDone.add(p)); emails.forEach(e => emailsDone.add(e));
+      r = await deliver(msg, subject, { phones, emails, userIds }, '/attendance.html');
+    } else {
+      let pushes = 0;
+      try { const x = await push.sendPushToUsers(userIds, { title: subject, body: msg, url: '/attendance.html' }); pushes = (x && x.sent) || 0; } catch (e) {}
+      r = { sms: 0, emails: 0, pushes };
+    }
+    results.sms += r.sms || 0; results.emails += r.emails || 0; results.pushes += r.pushes || 0;
+  }
+  const outStr = [...new Set([...owes.values()].flatMap(o => o.what))].join(', ');
+  logSent(key, 'svc-attendance', `${sundayStr} ${slot.tag} — ${outStr} — to ${owes.size}`, results);
 }
 
 // ---- 8. Close-of-day approval escalation ----
@@ -557,4 +595,4 @@ function scheduleReminderJobs() {
   console.log('[reminders] jobs scheduled (meetings 15m, deadlines hourly)');
 }
 
-module.exports = { runAllReminders, scheduleReminderJobs, checkMeetingReminders, checkIouReminders, checkBannsReminders, checkServiceAttendanceReminders, checkActionPointReminders, checkFinanceWeeklyReminders };
+module.exports = { runAllReminders, scheduleReminderJobs, checkMeetingReminders, checkIouReminders, checkBannsReminders, checkServiceAttendanceReminders, serviceAttendanceOwed, checkActionPointReminders, checkFinanceWeeklyReminders };

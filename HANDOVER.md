@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.40: Sunday attendance notifications only to whoever still owes — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -227,6 +227,27 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 | Session minutes: tidy-up, decisions, matters, chairman signs | `claude/session-minutes-oct-2026.md` |
 | Proofreading loop and the lessons so far | `claude/proofreading-lessons.md` |
 | In-app document viewer (PDF close/download/share, PNG) | `claude/document-viewer.md` |
+
+### Built 6 Dec 2026 — 0.4.40: Sunday attendance notifications only to whoever still owes
+
+- The user's rule: attendance notifications go only to people who have not added their data, and
+  each person is told only their own part.
+- `utils/reminders.js`: the new `serviceAttendanceOwed(day)` (exported) decides who owes what. If the
+  day is not set up, only the Session Clerk is told (recorders cannot enter until it is). If a section
+  is not in, only that section's recorders are told: "enter and submit", or "submit" when there is a
+  saved draft. If a section has no recorder, the Clerk owes it. Once all sections are in, only the
+  Clerk is told, to confirm. Before this, the Clerk and every admin were chased whenever any section
+  was late, and everyone got one message listing every section. Now there is one message per
+  distinct "what you owe", and phones/emails are de-duplicated at the 6pm SMS/email step.
+- "Clerk" means active holders of `approvals.manage`. Admins only stand in when nobody holds it.
+- `utils/push.js`: the new `userIdsHolding(...perms)` returns active accounts that hold a permission
+  explicitly. `userIdsWithPermission` counts every admin, so it is wrong for "you have something to
+  do" messages. `routes/attendance.js` now uses it, plus a `clerkIds()` helper, for the day-open,
+  setup-request, section-submitted, section-reopened and confirmed pushes. A reopened JY section
+  used to push every admin.
+- Test: `scripts/test-svc-attendance-reminders.js` 22/22; `data/` md5-identical before and after.
+- Not changed: the meeting reminders, quarter-end and finance-weekly families (finance already
+  chases only whoever's turn it is).
 
 ### Built 22 Nov 2026 — 0.4.39: statement PDF layout; target colours
 
@@ -935,6 +956,13 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 ---
 
 ## 9. Outstanding
+
+### 0.4.40 attendance notifications to owers only — built, not deployed (6 Dec 2026)
+
+Release with `push.sh`. Not committed. The Mac-side shell cannot delete files, so a git commit
+would leave lock files behind. The user commits from Terminal. Check: on the next Sunday, a
+recorder whose section is in gets no more reminders; the Clerk gets none until all sections are
+in.
 
 ### 0.4.39 statement layout + target colours — built, not deployed (22 Nov 2026)
 
