@@ -62,6 +62,13 @@ async function notifyHeadOfAbsences(rec, memberIds, th) {
 }
 
 async function notifyMeetingAudience(rec, title, smsMsg, opts = {}) {
+  // A special meeting reaches its own invitees, and only once its invitations
+  // have been approved (Dec 2026 — see utils/specialMeetings.js).
+  if (rec.kind === 'special') {
+    if (rec.inviteStatus !== 'approved') return;
+    const lead = /cancel/i.test(title) ? 'CANCELLED —' : /updat|chang/i.test(title) ? 'UPDATED —' : 'You are invited:';
+    return SM.notifyInvitees(rec, title, lead, opts.pushBody);
+  }
   const roster = resolveMeetingRoster(rec);
   const phones = roster.map(x => x.phone).filter(Boolean);
   const emails = roster.map(x => x.email).filter(Boolean);
@@ -78,6 +85,7 @@ async function notifyMeetingAudience(rec, title, smsMsg, opts = {}) {
 }
 const { logActivity } = require('../utils/activityLog');
 const { sendSms } = require('../utils/sms');
+const SM = require('../utils/specialMeetings');
 
 const MINUTES_DIR = path.join(__dirname, '..', 'minutes');
 if (!fs.existsSync(MINUTES_DIR)) fs.mkdirSync(MINUTES_DIR, { recursive: true });
@@ -128,6 +136,7 @@ function congregationLabel(audience, ents) {
 // Congregation rosters are de-duplicated by name (a person sitting on several
 // committees is one row), so an orientation list shows each person once.
 function resolveMeetingRoster(rec) {
+  if (rec.kind === 'special') return SM.rosterRows(rec);
   if (rec.entityType === 'congregation') {
     const audience = rec.audience || 'all';
     let list = db.findAll('members', m => m.entityType === 'committee' || m.entityType === 'group');
@@ -150,6 +159,7 @@ function resolveMeetingRoster(rec) {
 }
 // May this user schedule/edit/record/minute THIS meeting?
 function canManageMeeting(req, rec) {
+  if (rec.kind === 'special') return require('../utils/smsSenders').canSendSms(db.findById('users', req.user.id));
   if (rec.entityType === 'congregation') return canManageCongregation(req);
   if (canManageAllEntities(req)) return true;
   const ent = userEntity(req);
@@ -247,7 +257,113 @@ router.get('/', requireAuth, (req, res) => {
   } else if (req.query.entityType && req.query.entityId) {
     list = list.filter(m => m.entityType === req.query.entityType && Number(m.entityId) === Number(req.query.entityId));
   }
+  // Special meetings (Dec 2026): an invitation still waiting for approval (or
+  // declined) is seen only by those who may manage it; every special meeting
+  // carries who may manage it, the replies so far and this person's own reply.
+  const meUser = db.findById('users', req.user.id);
+  const mayManageSpecial = require('../utils/smsSenders').canSendSms(meUser);
+  list = list.filter(m => m.kind !== 'special' || m.inviteStatus === 'approved' || mayManageSpecial)
+    .map(m => {
+      if (m.kind !== 'special') return m;
+      const mine = SM.myInvitee(m, meUser);
+      const r = (m.rsvps || {});
+      return { ...m, canManage: mayManageSpecial, invited: !!mine, myRid: mine ? mine.rid : null,
+        myRsvp: mine && r[mine.rid] ? r[mine.rid].answer : null, rsvpSummary: SM.rsvpSummary(m),
+        invitees: mayManageSpecial ? (m.invitees || []).map(i => ({ ...i, rsvp: r[i.rid] ? r[i.rid].answer : null, phone: undefined })) : undefined };
+    });
   res.json(list.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)));
+});
+
+// ---- Special meetings (Dec 2026): trainings, workshops… for chosen people ----
+// What the scheduling form needs: may this person schedule one, the types, and
+// the KPIs a meeting can count toward this year.
+router.get('/special/options', requireAuth, (req, res) => {
+  const user = db.findById('users', req.user.id);
+  const S = require('../utils/smsSenders');
+  const year = Number(req.query.year) || new Date().getFullYear();
+  res.json({ canSchedule: S.canSendSms(user), needsApproval: S.canSendSms(user) && !S.isMessageApprover(user), types: SM.TYPES, kpis: SM.kpiOptions(year) });
+});
+
+// Schedule one: { specialType, title, agenda, date, time, durationMins, venueId,
+// mode, link, to: ['u:…','m:…'], audiences: [labels], guests: [{name, phone, role}],
+// kpiLink: { goalId, index, counts }, proceedAnyway }
+router.post('/special', requireAuth, async (req, res) => {
+  const S = require('../utils/smsSenders');
+  const user = db.findById('users', req.user.id);
+  if (!S.canSendSms(user)) return res.status(403).json({ error: 'Only the admin, Session Clerk, Assistant Session Clerk and Reporting Coordinator can schedule a special meeting.' });
+  const b = req.body || {};
+  const specialType = String(b.specialType || '').trim().slice(0, 40) || 'Training';
+  const { date, time } = b;
+  if (!date || !time) return res.status(400).json({ error: 'Date and time are required.' });
+  const invitees = SM.buildInvitees(b.to, b.guests);
+  if (!invitees.length) return res.status(400).json({ error: 'Invite at least one person — tick a group or add someone by name.' });
+  const isPast = new Date(`${date}T${time}:00`) < new Date();
+  if (!isPast && !String(b.agenda || '').trim()) return res.status(400).json({ error: 'An agenda (or programme) is required — it is sent to everyone invited.' });
+  const meetingMode = ['online', 'hybrid'].includes(b.mode) ? b.mode : 'in-person';
+  const effectiveVenueId = meetingMode === 'online' ? null : b.venueId;
+  const conflicts = isPast ? { venueClash: null, memberClashes: [] }
+    : findConflicts({ date, time, durationMins: b.durationMins, venueId: effectiveVenueId, entityType: 'congregation', entityId: 0 });
+  conflicts.memberClashes = []; // a special meeting's invitees are not a committee roster
+  if (conflicts.venueClash && !b.proceedAnyway) return res.status(409).json({ error: 'conflicts', conflicts });
+  const venue = effectiveVenueId ? db.findById('venues', Number(effectiveVenueId)) : null;
+  const audiences = Array.isArray(b.audiences) ? b.audiences.map(String).slice(0, 12) : [];
+  const approver = S.isMessageApprover(user);
+  const kpiLink = SM.cleanKpiLink(b.kpiLink);
+  const rec = db.insert('meetings', {
+    entityType: 'congregation', entityId: 0, kind: 'special', specialType,
+    entityName: `${specialType}${audiences.length ? ' — ' + audiences.join(', ') : ''}`,
+    title: String(b.title || specialType).trim().slice(0, 120),
+    date, time, durationMins: Number(b.durationMins) || 120,
+    venueId: venue ? venue.id : null, venueName: venue ? venue.name : (meetingMode === 'online' ? 'Online' : ''),
+    mode: meetingMode, link: String(b.link || '').trim(), agenda: String(b.agenda || '').trim(),
+    invitees, audiences, rsvps: {}, kpiLink,
+    inviteStatus: isPast || approver ? 'approved' : 'pending',
+    ...(approver || isPast ? { inviteDecidedBy: user.name, inviteDecidedAt: new Date().toISOString() } : {}),
+    year: new Date(date).getFullYear(), quarter: quarterOf(date),
+    status: isPast ? 'held' : 'scheduled', attendance: null, minutes: null,
+    conflicts: conflicts.venueClash ? conflicts : null,
+    createdBy: user.name, createdById: user.id,
+  });
+  logActivity({ ...actor(req), action: `Scheduled ${specialType.toLowerCase()} for ${invitees.length} people${rec.inviteStatus === 'pending' ? ' (invitations waiting for approval)' : ''}`, entityType: 'meeting', entityId: rec.id, entityLabel: `${rec.title} ${date} ${time}` });
+  let sent = null;
+  if (!isPast && rec.inviteStatus === 'approved') {
+    sent = await SM.notifyInvitees(rec, `${specialType}: ${rec.title}`, 'You are invited:', `${rec.title} — ${toLocalDate(date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} at ${time}, ${rec.venueName || 'venue TBA'}.\n${rec.agenda}`);
+  } else if (!isPast) {
+    try {
+      await require('../utils/push').sendPushToUsers(S.messageApproverIds().filter(id => Number(id) !== Number(user.id)), {
+        title: `${specialType} invitations waiting for your approval`,
+        body: `${user.name}: "${rec.title}" on ${date} at ${time} — ${invitees.length} people invited`,
+        url: '/messages.html?tab=approvals', kind: 'approval',
+      });
+    } catch (e) {}
+  }
+  res.json({ ...rec, sent, pending: rec.inviteStatus === 'pending' });
+});
+
+// Coming / Not coming. An invitee answers for themselves; whoever manages the
+// meeting can set anyone's answer ({ rid, answer }), e.g. after a phone call.
+router.post('/:id/rsvp', requireAuth, (req, res) => {
+  const rec = db.findById('meetings', Number(req.params.id));
+  if (!rec || rec.kind !== 'special') return res.status(404).json({ error: 'Meeting not found.' });
+  if (rec.status !== 'scheduled') return res.status(400).json({ error: 'Replies close once the meeting has been held or cancelled.' });
+  const answer = ['yes', 'no'].includes(req.body.answer) ? req.body.answer : null;
+  if (!answer && req.body.answer !== null) return res.status(400).json({ error: 'Answer Coming or Not coming.' });
+  const user = db.findById('users', req.user.id);
+  let rid;
+  if (req.body.rid !== undefined && req.body.rid !== null) {
+    if (!canManageMeeting(req, rec)) return res.status(403).json({ error: 'Only the organiser can answer for someone else.' });
+    rid = Number(req.body.rid);
+    if (!(rec.invitees || []).some(i => i.rid === rid)) return res.status(404).json({ error: 'That person is not invited.' });
+  } else {
+    const mine = SM.myInvitee(rec, user);
+    if (!mine) return res.status(403).json({ error: 'You are not invited to this meeting.' });
+    rid = mine.rid;
+  }
+  const rsvps = { ...(rec.rsvps || {}) };
+  if (answer) rsvps[rid] = { answer, at: new Date().toISOString(), by: user.name };
+  else delete rsvps[rid];
+  db.update('meetings', rec.id, { rsvps });
+  res.json({ ok: true, rid, answer, summary: SM.rsvpSummary({ ...rec, rsvps }) });
 });
 
 router.post('/', requireAuth, requirePermission('meetings.manage'), async (req, res) => {
@@ -1275,3 +1391,4 @@ router.get('/:id/write.docx', requireAuth, (req, res) => sendMinutesFile(req, re
 router.get('/:id/write.pdf', requireAuth, (req, res) => sendMinutesFile(req, res, 'pdf'));
 
 module.exports = router;
+module.exports.resolveMeetingRoster = resolveMeetingRoster;

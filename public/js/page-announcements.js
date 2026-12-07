@@ -101,13 +101,22 @@
         <div class="sub an-meta">${esc(m.fromName)} in “${esc(m.conversation)}” · ${when(m.requestedAt)} · ${m.phones} ${m.phones === 1 ? 'phone' : 'phones'} · ${m.chars}/${m.limit} characters</div>
         <div class="ap-acts"><button class="btn btn-secondary btn-sm" data-ap="decline" data-kind="sms" data-id="${m.id}">Decline</button><button class="btn btn-primary btn-sm" data-ap="approve" data-kind="sms" data-id="${m.id}">Approve &amp; send</button></div>
       </div>`);
-    const all = [...ann, ...sms];
+    const mtg = (d.meetings || []).map(m => `
+      <div class="an-card ap-item">
+        <span class="an-tag wait">🎓 ${esc(m.specialType)} invitations</span>
+        <div class="an-title">${esc(m.title)}</div>
+        <div class="sub an-meta">${esc(m.date)} at ${esc(m.time)} · ${esc(m.mode === 'online' ? 'Online' : (m.venueName || 'venue TBA'))} · scheduled by ${esc(m.createdBy)}${m.kpi ? ` · counts toward ${esc(m.kpi)}` : ''}</div>
+        <details class="sub" style="margin-top:4px;"><summary style="cursor:pointer;">${m.invited} invited${m.audiences.length ? ` — ${esc(m.audiences.join(', '))}` : ''}</summary><div style="margin-top:4px;">${m.invitees.map(esc).join(', ')}</div></details>
+        ${m.agenda ? `<details class="sub" style="margin-top:4px;"><summary style="cursor:pointer;">Programme</summary><div style="white-space:pre-wrap; margin-top:4px;">${esc(m.agenda)}</div></details>` : ''}
+        <div class="ap-acts"><button class="btn btn-secondary btn-sm" data-ap="decline" data-kind="mtg" data-id="${m.id}">Decline</button><button class="btn btn-primary btn-sm" data-ap="approve" data-kind="mtg" data-id="${m.id}">Approve &amp; send invitations</button></div>
+      </div>`);
+    const all = [...ann, ...mtg, ...sms];
     $('apList').innerHTML = all.join('') || '<p class="sub" style="padding:16px;margin:0;">Nothing waiting for approval.</p>';
     showApprovals(true, all.length);
   }
   $('apList').addEventListener('click', async e => {
     const b = e.target.closest('[data-ap]'); if (!b) return;
-    const base = b.dataset.kind === 'sms' ? `/announcements/sms/${b.dataset.id}` : `/announcements/${b.dataset.id}`;
+    const base = b.dataset.kind === 'sms' ? `/announcements/sms/${b.dataset.id}` : b.dataset.kind === 'mtg' ? `/announcements/meetings/${b.dataset.id}` : `/announcements/${b.dataset.id}`;
     let body = {};
     if (b.dataset.ap === 'decline') {
       const reason = typeof promptDialog === 'function'

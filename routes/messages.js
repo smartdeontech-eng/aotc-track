@@ -217,7 +217,8 @@ router.get('/unread', requireAuth, (req, res) => {
   // For the Session Clerk / admins: what waits for their approval (Dec 2026).
   let approvals = 0;
   if (require('../utils/smsSenders').isMessageApprover(me(req))) {
-    approvals = require('../utils/announcements').pendingAnnouncements().length + require('../utils/chatSms').pendingChatSms().length;
+    approvals = require('../utils/announcements').pendingAnnouncements().length + require('../utils/chatSms').pendingChatSms().length
+      + require('../utils/specialMeetings').pendingSpecialMeetings().length;
   }
   res.json({ count: chats + announcements + approvals, chats, announcements, approvals });
 });

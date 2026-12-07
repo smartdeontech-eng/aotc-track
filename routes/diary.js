@@ -81,7 +81,8 @@ function autoItems(req, from, to) {
       href: sessionLink ? `/minutes.html?meeting=${d.id}` : '' });
   });
   // Committee, group and congregation meetings that are not cancelled.
-  db.findAll('meetings', m => m.status !== 'cancelled' && inRange(m.date)).forEach(m => {
+  // A special meeting shows once its invitations are approved (Dec 2026).
+  db.findAll('meetings', m => m.status !== 'cancelled' && inRange(m.date) && !(m.kind === 'special' && m.inviteStatus !== 'approved')).forEach(m => {
     out.push({ key: `meeting:${m.id}`, kind: 'meeting', date: m.date, time: m.time ? clock(clean(m.time, 20)) : '', venue: clean(m.venueName, 160),
       title: m.entityName ? `${m.entityName} — ${m.title || 'Meeting'}` : (m.title || 'Meeting'), source: 'meeting', href: '/meetings.html' });
   });

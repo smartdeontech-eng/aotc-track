@@ -41,12 +41,12 @@ async function load() {
       : `${present} present${online ? ` (${online} online)` : ''} · ${apology} apol · ${absent} absent`;
     // Congregation-wide meetings are visible to everyone but only manageable by
     // admins / the Session Clerk / the Reporting Coordinator.
-    const rowManage = m.kind === 'congregation' ? canCongregation() : canManage();
+    const rowManage = m.kind === 'special' ? !!m.canManage : m.kind === 'congregation' ? canCongregation() : canManage();
     // Across-the-board view: say WHICH committee or group owns each meeting,
     // otherwise the list is unreadable once every entity is in it.
     const owner = !currentEntity && m.kind !== 'congregation' && m.entityName
       ? ` <span class="badge">${esc(m.entityName)}</span>` : '';
-    const kindBadge = (m.kind === 'congregation'
+    const kindBadge = m.kind === 'special' && window.SpecialMtg ? window.SpecialMtg.badges(m) : (m.kind === 'congregation'
       ? ` <span class="badge badge-info" title="Congregation-wide">${esc(m.entityName || 'congregation-wide')}</span>`
       // A group's meetings are executive meetings — the roster is its
       // office-holders only, not the whole membership. That was already true
@@ -57,7 +57,7 @@ async function load() {
       // relabelled — and must not be offered the headcount form.
       : (m.entityType === 'group' && m.kind === 'general') ? ' <span class="badge badge-info" title="Whole membership — recorded as a headcount">General meeting</span>'
       : m.entityType === 'group' ? ' <span class="badge badge-progress" title="Office-holders only">Executive meeting</span>'
-      : ' <span class="badge badge-done" title="Full committee membership">Committee meeting</span>') + owner;
+      : ' <span class="badge badge-done" title="Full committee membership">Committee meeting</span>') + owner + '';
     return `<tr>
       <td>${toLocalDate(m.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} ${esc(m.time)}</td>
       <td>${esc(m.title)}${kindBadge}${m.conflicts ? ' <span class="badge badge-attention">conflict</span>' : ''}${m.agenda ? `<details style="margin-top:5px;"><summary class="sub" style="cursor:pointer;">Agenda</summary><div class="sub" style="white-space:pre-wrap; margin-top:4px;">${esc(m.agenda)}</div></details>` : ''}</td>
@@ -121,6 +121,12 @@ function isCongregationScope() {
   return document.getElementById('scopeField').style.display !== 'none'
     && document.getElementById('mScope').value === 'congregation';
 }
+// Special meeting (Dec 2026): training, workshop… for chosen people — the
+// picker and its body live in meetings-special.js (window.SpecialMtg).
+function isSpecialScope() {
+  return document.getElementById('scopeField').style.display !== 'none'
+    && document.getElementById('mScope').value === 'special';
+}
 function buildBody() {
   const base = {
     mode: document.getElementById('mMode').value,
@@ -132,6 +138,7 @@ function buildBody() {
     durationMins: numVal(document.getElementById('mDuration').value) || 60,
     venueId: document.getElementById('mVenue').value || null,
   };
+  if (isSpecialScope() && window.SpecialMtg) return window.SpecialMtg.body(base);
   if (isCongregationScope()) {
     base.scope = 'congregation';
     base.audience = document.getElementById('mAudience').value;
@@ -165,6 +172,7 @@ function showConflicts(c) {
 let editingMeetingId = null; // null = scheduling new; otherwise editing
 
 function submitMeeting(body) {
+  if (!editingMeetingId && body.scope === 'special') return api('/meetings/special', { method: 'POST', body });
   return editingMeetingId
     ? api(`/meetings/${editingMeetingId}`, { method: 'PUT', body })
     : api('/meetings', { method: 'POST', body });
@@ -176,11 +184,14 @@ document.getElementById('mForm').addEventListener('submit', async e => {
   try {
     const wasNew = !editingMeetingId;
     const rec = await submitMeeting(pendingBody);
-    toast(editingMeetingId ? 'Meeting updated — members are being notified of the change' : 'Meeting scheduled');
+    toast(editingMeetingId ? 'Meeting updated — members are being notified of the change'
+      : rec && rec.pending ? 'Scheduled — the invitations wait for the Session Clerk or an admin to approve them'
+      : rec && rec.kind === 'special' && rec.sent ? `Scheduled — ${rec.sent.people} invited${rec.sent.sms ? `, ${rec.sent.sms} by SMS` : ''}`
+      : 'Meeting scheduled');
     document.getElementById('mOverlay').style.display = 'none';
     editingMeetingId = null;
     load();
-    if (wasNew && rec && rec.status === 'scheduled') showMeetingAnnouncement(rec);
+    if (wasNew && rec && rec.status === 'scheduled' && rec.kind !== 'special') showMeetingAnnouncement(rec);
   } catch (err) {
     if (err.data && err.data.conflicts) showConflicts(err.data.conflicts);
     else toast(err.message, true);
@@ -190,11 +201,12 @@ document.getElementById('mProceedBtn').onclick = async () => {
   try {
     const wasNew = !editingMeetingId;
     const rec = await submitMeeting({ ...pendingBody, proceedAnyway: true });
-    toast(editingMeetingId ? 'Meeting updated with conflicts — members are being notified' : 'Scheduled with conflicts — affected members are being notified');
+    toast(editingMeetingId ? 'Meeting updated with conflicts — members are being notified'
+      : rec && rec.pending ? 'Scheduled — the invitations wait for approval' : 'Scheduled with conflicts — affected members are being notified');
     document.getElementById('mOverlay').style.display = 'none';
     editingMeetingId = null;
     load();
-    if (wasNew && rec && rec.status === 'scheduled') showMeetingAnnouncement(rec);
+    if (wasNew && rec && rec.status === 'scheduled' && rec.kind !== 'special') showMeetingAnnouncement(rec);
   } catch (err) { toast(err.message, true); }
 };
 
@@ -645,10 +657,12 @@ function populateAudienceEntities() {
 }
 function applyScopeUI() {
   const congregation = isCongregationScope();
+  const special = isSpecialScope();
   document.getElementById('audienceBlock').style.display = congregation ? '' : 'none';
-  document.getElementById('kindField').style.display = congregation ? 'none' : '';
+  document.getElementById('kindField').style.display = congregation || special ? 'none' : '';
   const entField = document.getElementById('entityField');
-  if (entField) entField.style.display = (!congregation && canScheduleForAny() && !window.myEntity) ? '' : 'none';
+  if (entField) entField.style.display = (!congregation && !special && canScheduleForAny() && !window.myEntity) ? '' : 'none';
+  if (window.SpecialMtg) window.SpecialMtg.show(special);
   if (congregation && document.getElementById('mAudience').value === 'custom') {
     document.getElementById('audienceEntitiesField').style.display = '';
     if (!document.getElementById('audienceEntitiesList').children.length) populateAudienceEntities();
@@ -841,7 +855,10 @@ document.getElementById('addBtn').onclick = () => {
   document.getElementById('mScope').value = 'entity';
   document.getElementById('mAudience').value = 'all';
   document.getElementById('audienceEntitiesList').innerHTML = '';
-  document.getElementById('scopeField').style.display = canCongregation() ? '' : 'none';
+  const canSpecial = !!(window.SpecialMtg && window.SpecialMtg.canSchedule());
+  document.getElementById('mScopeSpecial').style.display = canSpecial ? '' : 'none';
+  document.getElementById('scopeField').style.display = canCongregation() || canSpecial ? '' : 'none';
+  if (window.SpecialMtg) window.SpecialMtg.reset();
   populateEntityPicker();
   const kindSel = document.getElementById('mKindSelect');
   if (kindSel) kindSel.value = 'executive';

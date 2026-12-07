@@ -130,7 +130,14 @@ router.get('/data', requireAuth, (req, res) => {
   // what the report prints come from one piece of code, not two that agree
   // only while someone keeps them in step.
   const stats = statsFor(ent.type, ent.id, year, quarter);
-  res.json({ year, quarter, entity: { ...ent, code }, goals, kpiEntries, activities, activityUpdates, narrative, submission, special, stats });
+  // KPIs counted from linked special meetings (Dec 2026): "goalId:index" →
+  // { quarter, year, meetings, counts }. Same function as the report uses.
+  const linked = {};
+  const { linkedKpiValue } = require('../utils/specialMeetings');
+  (goals || []).forEach(g => (g.kpis || []).forEach((k, i) => {
+    const v = linkedKpiValue(g.id, i, year, quarter); if (v) linked[`${g.id}:${i}`] = v;
+  }));
+  res.json({ year, quarter, entity: { ...ent, code }, goals, kpiEntries, activities, activityUpdates, narrative, submission, special, stats, linked });
 });
 
 // PUT /api/entry/kpi  { year, quarter, goalId, values: [] }

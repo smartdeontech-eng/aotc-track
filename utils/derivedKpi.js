@@ -160,6 +160,10 @@ function derivedKpiValue(goal, kpiIndex, { year, quarter, entityType, entityId, 
   if (!goal) return null;
   const k = (goal.kpis || [])[kpiIndex];
   if (!k) return null;
+  // A KPI that special meetings are linked to (Dec 2026 — e.g. "number of
+  // leadership trainings") is counted from those meetings once held.
+  const linked = require('./specialMeetings').linkedKpiValue(goal.id, kpiIndex, year, quarter);
+  if (linked) return linked.quarter;
   const isDerivedKind = isBibleWorship(k)
     || ((goal.code === 'CLN-01' || goal.code === 'CLN-02') && isAvgAttendance(k));
   if (!isDerivedKind) return null;

@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -247,6 +247,63 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 6 Dec 2026 — 0.4.50: special meetings (trainings for chosen people); congregation reminders fixed
+
+- The user wanted to schedule "special" meetings, such as a training, for particular people,
+  e.g. only chairpersons and secretaries, picked "similar to how the messages are sent out".
+  Brainstormed first; decisions: kept under Meetings (not a separate module); the four schedule
+  (admin, Session Clerk, Assistant Session Clerk, Reporting Coordinator); invitations from the
+  Assistant Clerk or Coordinator need approval; replies are in the app only (the organiser marks
+  people without a login); a meeting can be linked to a KPI.
+- `utils/specialMeetings.js` holds the model (header comment). A special meeting is stored as
+  `entityType 'congregation'`, `kind 'special'`, with `specialType`, `invitees` [{rid, key
+  u:/m:/g:, name, position, where, phone (guests only)}], `audiences`, `inviteStatus`
+  (approved/pending/declined), `rsvps` {rid: {answer, at, by}} and `kpiLink` {goalId, index,
+  counts: meetings|attendees, code, kpi}. **Roll ids:** a roster member keeps their member id;
+  logins (-userId) and guests (-(1000000+n)) are negative, so they can never match a member in
+  attendanceStats (which is entity-scoped anyway). The module also has `buildInvitees`
+  (audiencePeople keys only + guests), `contacts`, `rosterRows`, `myInvitee` (login / workspace /
+  roster member by email or phone), `rsvpSummary`, `smsText` (one SMS, title/venue trimmed to
+  fit), `notifyInvitees`, `kpiOptions` (countable KPIs only), `cleanKpiLink`, `linkedKpiValue`,
+  `pendingSpecialMeetings`, and `approveSpecialInvites` / `declineSpecialInvites` (a declined
+  meeting is cancelled; the organiser is told).
+- `routes/meetings.js` changes:
+  - `GET /special/options`; `POST /special` (requireAuth + canSendSms — not
+    meetings.manage); `POST /:id/rsvp` (own answer, or the organiser's `{rid}`; null clears).
+  - GET / hides pending/declined specials from non-managers and adds canManage, invited, myRsvp
+    and rsvpSummary; managers also get invitees with replies (phones are never sent).
+  - `resolveMeetingRoster` → invitees; `canManageMeeting` → canSendSms; `notifyMeetingAudience`
+    → `notifyInvitees` only when approved.
+  - `module.exports.resolveMeetingRoster` is exported.
+- **Approvals:** `routes/announcements.js` `/approvals` adds `meetings`;
+  `POST /meetings/:mid/approve|decline`. The waiting counts include them; the page shows
+  "🎓 Training invitations" cards with invitees, programme, KPI, and "Approve & send invitations".
+- **Reminders** (`checkMeetingReminders`): specials are skipped until approved; they go to
+  invitees minus those who said Not coming, as one SMS plus push. **Bug fixed:**
+  congregation-wide meetings used `rosterContacts('congregation', 0)` and accounts attached to
+  "congregation", so the 24h/2h reminders reached almost nobody. Now
+  `congregationMeetingContacts` uses the meeting's roster (all / leaders / chosen bodies) and the
+  accounts matched to those people by email/phone.
+- **KPI link:** `derivedKpiValue` checks `linkedKpiValue` first: once any meeting is linked, the
+  KPI is derived (count of held linked meetings in the quarter, or people present + walk-ins).
+  `GET /entry` returns `linked`, and page-entry's `derivedFor` shows it read-only ("Auto from
+  Meetings") and syncs it, like the attendance-derived KPIs.
+- **Diary:** a special meeting shows only once approved. Home uses GET /meetings (already
+  filtered).
+- **Page:** the meetings.html scope has "Special meeting…" (offered only when
+  `options.canSchedule`), with `#specialBlock` (type + Other, group chips, people list with
+  filter, guest rows, KPI select + counts, approval note). `public/js/meetings-special.js` (IIFE)
+  provides `window.SpecialMtg` {canSchedule, reset, show, body, badges} and the replies modal
+  (`#spReplies`, built by the script). page-meetings has `isSpecialScope()`, its `buildBody` /
+  `submitMeeting` (POST /meetings/special) and `applyScopeUI` hook into that, and its row badges
+  come from `SpecialMtg.badges`.
+- Not done: changing the invitee list after scheduling (people can be added as walk-ins on the
+  day); a tap-to-reply link in the SMS.
+- Tests: `scripts/test-special-meetings.js` 41/41. diary 33, derived-KPI 10, session-regression 38,
+  unlock-requests 25, approvals 38, inbox 41, way-back 73 all still green; global clashes clean.
+  Form, list row and replies box seen in Chromium at 390/1280 (the only page error came from the
+  harness's fake overview data).
 
 ### Built 6 Dec 2026 — 0.4.49: approval before anything goes out
 
@@ -1182,6 +1239,13 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 Release with `push.sh` (carries 0.4.46–0.4.47 too). Check on the iPhone: Notifications, scroll
 up and down — the tab bar stays at the bottom; type in a Quarterly Entry field — the field stays in
 view above the keyboard; open a page, scroll, open another, Back — the first is where you left it.
+
+### 0.4.50 special meetings — built, not deployed (6 Dec 2026)
+
+0.4.49 was committed by the user (365f8b1). Check: as the Coordinator, Meetings → Schedule meeting →
+Special meeting → tick Secretaries, add a guest → Schedule → "waiting for approval"; as the Clerk,
+Messages & Announcements → Approvals → Approve & send invitations; an invitee sees Coming / Not
+coming on the meeting.
 
 ### 0.4.49 approval before anything goes out — built, not deployed (6 Dec 2026)
 

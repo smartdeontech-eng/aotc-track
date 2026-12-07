@@ -1,5 +1,9 @@
 [
   [
+    "0.4.50",
+    "Special meetings: schedule a training, workshop, orientation, retreat or seminar for chosen people — tick groups (Secretaries, Chairpersons & Presidents, Coordinators…), untick anyone, and add a facilitator or guest by name and phone. Invitees get the invitation and the reminders by app and one short SMS, and answer Coming / Not coming in the app; the organiser sees who is coming and can mark answers. A special meeting can count toward a KPI (each meeting held, or the number who attended) and fills that KPI in by itself. The admin, Session Clerk, Assistant Session Clerk and Reporting Coordinator schedule them; invitations from the Assistant Clerk or Coordinator wait for the Session Clerk or an admin in Approvals. Also fixed: reminders for congregation-wide meetings now reach the people invited."
+  ],
+  [
     "0.4.49",
     "Approval before anything goes out: announcements, and chat messages sent with SMS, from the Assistant Session Clerk or the Reporting Coordinator now wait for the Session Clerk or an admin. A chat message still appears in the chat at once — only the text messages wait. The Session Clerk and admins see a new \"Approvals\" tab on Messages & Announcements (with a count, and a notification when something is waiting): Approve & send, or Decline with a reason; the sender is told either way. Announcements and texts from the Session Clerk or an admin go straight out. Automatic reminders are unchanged."
   ],

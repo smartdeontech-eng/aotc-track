@@ -16,7 +16,7 @@ router.get('/', requireAuth, (req, res) => {
   const unread = db.findAll('user_notifications', n => Number(n.userId) === Number(req.user.id) && !n.readAt && n.kind === 'announcement').length;
   const canApprove = isMessageApprover(user);
   res.json({ items: announcementsFor(user), canSend: canSendSms(user), canApprove, unread,
-    waiting: canApprove ? pendingAnnouncements().length + ChatSms.pendingChatSms().length : 0 });
+    waiting: canApprove ? pendingAnnouncements().length + ChatSms.pendingChatSms().length + require('../utils/specialMeetings').pendingSpecialMeetings().length : 0 });
 });
 
 // ---- Approval (Dec 2026): what waits for the Session Clerk or an admin ----
@@ -27,8 +27,10 @@ router.get('/approvals', requireAuth, (req, res) => {
     id: a.id, title: a.title, message: a.message, sentByName: a.sentByName, requestedAt: a.requestedAt,
     everyone: !!a.everyone, audiences: a.audiences || [], people: a.everyone ? null : (a.toKeys || []).length, sms: !!a.sms, email: !!a.email,
   }));
-  res.json({ announcements: ann, sms: ChatSms.pendingChatSms() });
+  res.json({ announcements: ann, sms: ChatSms.pendingChatSms(), meetings: require('../utils/specialMeetings').pendingSpecialMeetings() });
 });
+router.post('/meetings/:mid/approve', requireAuth, async (req, res) => { const r = await require('../utils/specialMeetings').approveSpecialInvites(me(req), req.params.mid); res.status(r.status).json(r.body); });
+router.post('/meetings/:mid/decline', requireAuth, async (req, res) => { const r = await require('../utils/specialMeetings').declineSpecialInvites(me(req), req.params.mid, (req.body || {}).reason); res.status(r.status).json(r.body); });
 router.post('/sms/:mid/approve', requireAuth, async (req, res) => { const r = await ChatSms.approveChatSms(me(req), req.params.mid); res.status(r.status).json(r.body); });
 router.post('/sms/:mid/decline', requireAuth, async (req, res) => { const r = await ChatSms.declineChatSms(me(req), req.params.mid, (req.body || {}).reason); res.status(r.status).json(r.body); });
 router.post('/:id/approve', requireAuth, async (req, res) => { const r = await approveAnnouncement(me(req), req.params.id); res.status(r.status).json(r.body); });

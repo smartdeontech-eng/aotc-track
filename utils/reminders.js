@@ -78,8 +78,24 @@ async function deliver(message, subject, { phones = [], emails = [], userIds = [
 }
 
 // ---- 1. Meeting reminders ----
+// Who a congregation-wide meeting's reminder reaches (Dec 2026 fix: it used to
+// look for a roster and accounts attached to "congregation", which is almost
+// nobody, so the 24h/2h reminders went nowhere). Now: the meeting's own
+// roster (everyone / office-holders / the chosen bodies), and the login
+// accounts that are those same people (matched by email or phone).
+function congregationMeetingContacts(m) {
+  const roster = require('../routes/meetings').resolveMeetingRoster(m);
+  const pk = s => { const d = String(s || '').replace(/\D/g, ''); return d.length >= 9 ? d.slice(-9) : ''; };
+  const phones = new Set(roster.map(x => pk(x.phone)).filter(Boolean));
+  const emails = new Set(roster.map(x => String(x.email || '').trim().toLowerCase()).filter(Boolean));
+  const userIds = activeUsers(u => !u.linkedTo && ((pk(u.phone) && phones.has(pk(u.phone))) || (u.email && emails.has(String(u.email).trim().toLowerCase())))).map(u => u.id);
+  return { phones: roster.map(x => x.phone).filter(Boolean), emails: [], userIds };
+}
+
 async function checkMeetingReminders(now = new Date()) {
-  const meetings = db.findAll('meetings', m => m.status === 'scheduled');
+  // A special meeting whose invitations still wait for approval (or were
+  // declined) has told nobody, so it reminds nobody (Dec 2026).
+  const meetings = db.findAll('meetings', m => m.status === 'scheduled' && !(m.kind === 'special' && m.inviteStatus !== 'approved'));
   for (const m of meetings) {
     const start = new Date(`${m.date}T${m.time || '09:00'}:00`);
     const hoursAway = (start - now) / 36e5;
@@ -101,9 +117,19 @@ async function checkMeetingReminders(now = new Date()) {
       if (m.conflicts && m.conflicts.memberClashes && m.conflicts.memberClashes.length) {
         msg += ' Note: this clashes with another meeting for some members.';
       }
+      if (m.kind === 'special') {
+        // Invitees only; one short text; and not those who said they are not coming.
+        const SMx = require('./specialMeetings');
+        const going = { ...m, invitees: (m.invitees || []).filter(i => !(m.rsvps && m.rsvps[i.rid] && m.rsvps[i.rid].answer === 'no')) };
+        const results = await SMx.notifyInvitees(going, `Reminder: ${m.specialType}: ${m.title}`, `Reminder (${w.when}):`);
+        logSent(key, 'meeting', `${m.entityName} ${m.date} ${m.time} (${w.tag})`, { sms: results.sms, emails: 0, pushes: results.pushes });
+        continue;
+      }
       const to = isSession
         ? sessionContacts()
-        : { phones: rosterContacts(m.entityType, m.entityId, m.kind === 'executive'), emails: [], userIds: push.userIdsForEntity(m.entityType, m.entityId) };
+        : m.entityType === 'congregation'
+          ? congregationMeetingContacts(m)
+          : { phones: rosterContacts(m.entityType, m.entityId, m.kind === 'executive'), emails: [], userIds: push.userIdsForEntity(m.entityType, m.entityId) };
       const results = await deliver(msg, `Meeting reminder: ${m.title}`, to, isSession ? '/minutes.html' : '/meetings.html');
       logSent(key, 'meeting', `${m.entityName} ${m.date} ${m.time} (${w.tag})`, results);
     }

@@ -188,6 +188,12 @@ function render() {
   //   CLN-02 — generational group meetings (a group sees its own; CLN sees all)
   //   SO-1.2 — Bible studies held in Sunday worship
   function derivedFor(g, k) {
+    // Counted from special meetings linked to this KPI (Dec 2026), once held.
+    const lk = (data.linked || {})[`${g.id}:${(g.kpis || []).indexOf(k)}`];
+    if (lk) {
+      return { quarter: lk.quarter, year: lk.year,
+        note: `Auto from Meetings — ${lk.meetings} linked meeting${lk.meetings === 1 ? '' : 's'} held this quarter${lk.counts === 'attendees' ? ' (people who attended)' : ''}` };
+    }
     if (isBibleWorship(k) && st.bibleStudies) {
       return { quarter: st.bibleStudies.quarter, year: st.bibleStudies.year, note: 'Auto from Attendance — Sunday Bible studies' };
     }

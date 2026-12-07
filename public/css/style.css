@@ -2131,3 +2131,12 @@ label.hs-corr input[type="checkbox"] { width: auto; height: auto; margin: 0; fle
 .an-tag.ok { background: rgba(46,125,50,.10); color: #2E7D32; }
 .an-card.an-pending, .an-card.an-declined { opacity: .9; }
 .ap-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+
+/* Special meetings (Dec 2026) */
+.sp-rsvp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
+.sp-sum { margin-top: 4px; font-size: 12.5px; }
+.btn-link-plain { border: none; background: none; padding: 0; color: var(--primary); font: inherit; cursor: pointer; text-decoration: underline; min-height: 0; }
+.sp-guest { align-items: flex-start; gap: 6px; }
+.sp-guest .field { margin-bottom: 6px; }
+.sp-rep-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--rule); }
+.sp-rep-ans { display: flex; gap: 6px; flex-shrink: 0; }
