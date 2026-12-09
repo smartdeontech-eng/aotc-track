@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
 const db = require('../utils/db');
+const CC = require('../utils/chairChanges');
 const { activeUsers } = require('../utils/accountStatus');
 const { toLocalDate } = require('../utils/dates');
 const { requireAuth, requirePermission, canManageAllEntities } = require('../middleware/auth');
@@ -1162,6 +1163,10 @@ function effectiveProceedings(rec, doc) {
   const out = { ...((rec.attendance && rec.attendance.proceedings) || {}) };
   const mine = (doc && doc.proceedings) || {};
   PROC_KEYS.forEach(k => { if (String(mine[k] || '').trim()) out[k] = String(mine[k]).trim(); });
+  // The chair changing hands (utils/chairChanges.js), typed on the Minutes tab only.
+  if (Array.isArray(mine.chairChanges)) out.chairChanges = mine.chairChanges;
+  if (mine.constitutedInAbsence) out.constitutedInAbsence = true;
+  if (String(mine.signedAsChair || '').trim()) out.signedAsChair = String(mine.signedAsChair).trim();
   return out;
 }
 // The roll: the recorded attendance once there is one; until then the draft
@@ -1240,15 +1245,20 @@ function minutesRows(rec, doc) {
   ];
   const auto = sec => {
     if (sec.key === 'opening') return [p.commencedAt ? `The meeting commenced at ${stop(p.commencedAt)}` : '', p.openingBy ? `${p.openingBy} led the opening prayer.` : ''].filter(Boolean).join(' ');
-    if (sec.key === 'constitution') return `${p.constitutedBy || 'The Chairperson'} duly constituted the meeting${p.constitutedAt ? ` at ${p.constitutedAt}` : ''} in the name of the Triune God.`;
+    if (sec.key === 'constitution') return `${CC.absencePrefix(p, headTitle(rec))}${p.constitutedBy || `The ${headTitle(rec)}`} duly constituted the meeting${p.constitutedAt ? ` at ${p.constitutedAt}` : ''} in the name of the Triune God.`;
     if (sec.key === 'review') return doc.previousDate ? `The minutes of the meeting held on ${mmOrdinalDate(doc.previousDate)} were read and reviewed.` : 'The minutes of the previous meeting were read and reviewed.';
     if (sec.key === 'closure') return p.closureMovedBy
       ? `${p.closureMovedBy} moved for the closure of the meeting${p.closedAt ? ` at ${p.closedAt}` : ''}${p.closureSecondedBy ? `, and this was seconded by ${p.closureSecondedBy}` : ''}.`
       : (p.closedAt ? `The meeting closed at ${stop(p.closedAt)}` : '');
     return '';
   };
-  return MIN.renderSections(sections, { meta: k => COMMITTEE_SECTIONS[k] || {}, auto });
+  const rows = MIN.renderSections(sections, { meta: k => COMMITTEE_SECTIONS[k] || {}, auto });
+  // The chair changing hands during the meeting, said where it happened.
+  if (Array.isArray(p.chairChanges) && p.chairChanges.length) CC.apply(rows, sections, p.chairChanges, { constitutedBy: p.constitutedBy, clock: MIN.minuteTime });
+  rows.sections = sections;
+  return rows;
 }
+const headTitle = rec => (rec && rec.entityType === 'group' ? 'President' : 'Chairperson');
 function minutesPrintData(rec, doc) {
   const roll = effectiveRoll(rec, doc);
   const member = id => db.findById('members', id);
@@ -1262,17 +1272,25 @@ function minutesPrintData(rec, doc) {
   let title = String(rec.title || 'Meeting');
   if (/committee/i.test(ownerName)) title = title.replace(/^committee\s+/i, '');
   const heading = new RegExp(ownerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(title) ? title : `${ownerName} ${title}`;
+  // Signs as head: the Secretary's pick if made (an emergency), or — when the
+  // chair changed hands — whoever held it at the close; otherwise the head.
+  const rows = minutesRows(rec, doc);
+  const pr = effectiveProceedings(rec, doc);
+  const headName = String(pr.signedAsChair || '').trim()
+    || ((pr.chairChanges || []).length ? CC.chairAtClose(pr, rows, rows.sections) : '')
+    || (sig.head && sig.head.name) || '';
+  delete rows.sections;
   return {
     heading, date: rec.date, venue: rec.venueName || (rec.mode === 'online' ? 'online' : ''),
     present: pick(roll.presentIds),
     inAttendance: roll.guestsPresent.map(g => ({ name: g, position: 'Guest' })),
     apologies: pick(roll.apologyIds).concat(roll.guestsApology.map(g => ({ name: g, position: 'Guest' }))),
     absent: pick(roll.absentIds),
-    rows: minutesRows(rec, doc),
+    rows,
     appendices: [],
     signatories: {
       recordedBy: { name: (sig.secretary && sig.secretary.name) || '', title: (sig.secretary && sig.secretary.title) || 'Secretary' },
-      confirmedBy: { name: (sig.head && sig.head.name) || '', title: (sig.head && sig.head.title) || (rec.entityType === 'group' ? 'President' : 'Chairperson') },
+      confirmedBy: { name: headName, title: (sig.head && sig.head.title) || headTitle(rec) },
     },
     owner: ownerName,
   };
@@ -1327,6 +1345,9 @@ router.put('/:id/write', requireAuth, requirePermission('meetings.manage'), (req
   if (b.proceedings && typeof b.proceedings === 'object') {
     patch.proceedings = {};
     PROC_KEYS.forEach(k => { patch.proceedings[k] = mmClean(b.proceedings[k], 120); });
+    patch.proceedings.chairChanges = CC.sanitize(b.proceedings.chairChanges);
+    patch.proceedings.constitutedInAbsence = !!b.proceedings.constitutedInAbsence;
+    patch.proceedings.signedAsChair = mmClean(b.proceedings.signedAsChair, 120);
   }
   // The draft roll, ticked through the meeting. Once attendance is recorded
   // (and locked) the recorded roll is the record and this is ignored.

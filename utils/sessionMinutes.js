@@ -10,6 +10,7 @@
 
 const { toLocalDate } = require('./dates');
 const MIN = require('./minutesLib');
+const CC = require('./chairChanges');
 const { BLANK, or, stop, roman, bulletise, minuteTime, parseTime, fmtTime, computeAgenda } = MIN;
 const DECISION_LINE = /^Decision:\s+\S/;
 // Visitors' paragraphs: the same file the Minutes page previews them with.
@@ -1390,7 +1391,7 @@ function constitutionSentence(p, or) {
   p = p || {};
   const ref = String(p.constitutedWordRef || '').trim();
   const on = p.constitutedOnWord ? (ref ? `, drawing on ${ref},` : ', drawing on the words shared during the devotion,') : '';
-  return `${or(p.constitutedBy)}${on} duly constituted the Session at ${or(p.constitutedAt)} in the name of the Triune God.`;
+  return `${CC.absencePrefix(p)}${or(p.constitutedBy)}${on} duly constituted the Session at ${or(p.constitutedAt)} in the name of the Triune God.`;
 }
 const TIME_KEYS = ['commencedAt', 'constitutedAt', 'closedAt', 'adjournedAt', 'endedAt'];
 
@@ -1410,6 +1411,16 @@ function prosePeople(p, members) {
 //   { no:'5.1', subject, body, action, level }
 // Sections that are switched off are skipped entirely and the numbering closes
 // up behind them.
+// Who signs as Chairman: the Clerk's choice if he made one (an emergency — the
+// chair left before the close), otherwise whoever held the chair at the close:
+// the person who constituted the meeting, or the last one handed the chair.
+function chairmanOf(doc, opts = {}) {
+  const p = (doc && doc.proceedings) || {};
+  const named = (v) => (v ? resolveName(opts.members || [], v) : '');
+  if (String(p.signedAsChair || '').trim()) return named(String(p.signedAsChair).trim());
+  const sections = Array.isArray(doc.sections) && doc.sections.length ? doc.sections : newSections();
+  return named(CC.chairAtClose(p, opts.rows, opts.rows ? sections : null));
+}
 function renderRows(doc, opts = {}) {
   const sections = Array.isArray(doc.sections) && doc.sections.length ? doc.sections : newSections();
   // Names are put into their running-text form HERE as well as when they are
@@ -1525,6 +1536,9 @@ function renderRows(doc, opts = {}) {
       .replace(/ ?⟦L:([^⟧]+)⟧/g, (m, id) => (nos[id] ? ` ${nos[id]}` : ''));
   });
   rows.forEach(r => { delete r.corrId; });
+  // Changes of chair during the meeting, each said where it happened.
+  const changes = (Array.isArray(p.chairChanges) ? p.chairChanges : []).map(c => ({ ...c, from: named(c.from), to: named(c.to) }));
+  if (changes.length) CC.apply(rows, sections, changes, { constitutedBy: p.constitutedBy, clock: VisitorsText.clock });
   // Every time in the text in the minutes' style — "6:46pm", "9:00 PM",
   // "9 a.m." typed in a box or a letter's summary print as "6:46 pm" etc.
   rows.forEach(r => {
@@ -1662,7 +1676,7 @@ module.exports = {
   MATTER_STATUSES, isMatterOpen, matterStatus, matterAge, matterFlag,
   summariseMatters, mattersFromDoc,
   SECTION_TEMPLATE, REPORT_SLOTS, NO_REPORT, NO_REPORTS, newSections, newMinutesDoc,
-  renderRows, reviewChildren, autoBody, roman,
+  renderRows, chairmanOf, reviewChildren, autoBody, roman,
   computeAgenda, seedSectionsFromAgenda, agendaNames, orphanedFromAgenda, parseTime, fmtTime,
   retitleText, eligibility, presentIdsOf, correctionChildren, reviewBlocks, bulletise, closingRite, isSameMember,
   surnameOf, mentionsOf, learnShortForms, DECISION_LINE, continuingMatter, minuteTime,

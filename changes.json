@@ -1,5 +1,9 @@
 [
   [
+    "0.4.51",
+    "The chair changing hands in the minutes. When someone else opens and constitutes the meeting and the Chairman takes over later (or the Chairman steps aside for an item and takes it back), record it under Constitution: before which item, from whom, to whom, and optionally the time and why. The minutes say it at that point — \u201cAt this point, Rev A handed over the chair to Rev Dr B, as the Chairman had arrived.\u201d — and a tick writes \u201cIn the absence of the Chairman, \u2026 duly constituted the Session\u201d. Whoever is in the chair at the close signs as Chairman; in an emergency choose someone else. The same on committee and group executive minutes."
+  ],
+  [
     "0.4.50",
     "Special meetings: schedule a training, workshop, orientation, retreat or seminar for chosen people — tick groups (Secretaries, Chairpersons & Presidents, Coordinators…), untick anyone, and add a facilitator or guest by name and phone. Invitees get the invitation and the reminders by app and one short SMS, and answer Coming / Not coming in the app; the organiser sees who is coming and can mark answers. A special meeting can count toward a KPI (each meeting held, or the number who attended) and fills that KPI in by itself. The admin, Session Clerk, Assistant Session Clerk and Reporting Coordinator schedule them; invitations from the Assistant Clerk or Coordinator wait for the Session Clerk or an admin in Approvals. Also fixed: reminders for congregation-wide meetings now reach the people invited."
   ],

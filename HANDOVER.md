@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -247,6 +247,37 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 9 Dec 2026 — 0.4.51: the chair changing hands in the minutes
+
+- The user: the person who constitutes the Session isn't always the one who chairs to the end — the
+  Chairman may not be ready, someone else starts, and the chair is handed over later. Decided: record
+  each change where it happened; the minutes say so at that point; **whoever is in the chair at the
+  close signs as Chairman** (the usual case), with a manual choice for the rare emergency.
+- `utils/chairChanges.js` (shared): `sanitize`, `locate` (a change {at: section key, sub: item
+  subject, i: its index} → the printed row: subject matched first, index if renamed, section head if
+  neither), `sentence` ("At this point / At 7:20 pm, A handed over the chair to B[, reason]." —
+  "handed the chair back to" when B chaired earlier), `apply` (opens that row's body; a change to the
+  one already in the chair is skipped), `chairAtClose`, `absencePrefix(p, title)`.
+- **Session:** `proceedings.chairChanges`, `constitutedInAbsence` (tick → "In the absence of the
+  Chairman, X duly constituted …" in `constitutionSentence`), `signedAsChair` (PUT /proceedings,
+  names resolved to the roster). `SM.renderRows` applies the changes after numbering;
+  `SM.chairmanOf(doc, {members, rows})` = signedAsChair || chair at the close; the print data's
+  "Confirmed by" uses it (minister keeps "Minister-in-Charge", anyone else "Chairman").
+- **Page** (minutes.html, Constitution pick group): the tick, a "The chair changing hands" card
+  (`#chairCard`, rows with Before / Time / Handed by / To / Why + datalist, live sentence preview,
+  never redrawn under the cursor) and "Signs the minutes as Chairman" (`#pSignedAsChair`).
+- **Committee and group executive minutes** (routes/meetings.js `minutesRows`, page-meeting-minutes.js
+  `chairBlock`): the same three fields in `meeting_minutes.proceedings` (`effectiveProceedings`
+  carries them; PUT /:id/write sanitises them). Title is Chairperson, or President for a group.
+  "Confirmed by" stays the head on record unless the chair changed hands or someone is chosen.
+- Tests: `scripts/test-chair-changes.js` 16/16 (API, rows, renamed item, signer, committee rows).
+  test-constitution-word 5/5. Browser (cloud): Session card at 1280 / 390 / dark — places list,
+  preview, saved, nothing past the card, no errors; committee page at 1280/390 — sentence, signer
+  default, saved, PDF builds, Word carries the sentence at the right item.
+- **Unrelated, noticed:** `meeting-minutes-check.js` times out on `#attCard` (the page lost it when
+  tabs were added — the check is stale); `test-elections.js` fails in the repo folder only because
+  `.env` there sends real SMS (passes from a clean export).
 
 ### Built 6 Dec 2026 — 0.4.50: special meetings (trainings for chosen people); congregation reminders fixed
 
@@ -1239,6 +1270,12 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 Release with `push.sh` (carries 0.4.46–0.4.47 too). Check on the iPhone: Notifications, scroll
 up and down — the tab bar stays at the bottom; type in a Quarterly Entry field — the field stays in
 view above the keyboard; open a page, scroll, open another, Back — the first is where you left it.
+
+### 0.4.51 the chair changing hands — built, not deployed (9 Dec 2026)
+
+Carries 0.4.49–0.4.50 too. Check after release: open a set of Session minutes → Minutes tab →
+Constitution → "+ The chair changed hands", pick the item and who took over; the sentence shows;
+download the Word — it is at that item, and "Confirmed by" is whoever was in the chair at the close.
 
 ### 0.4.50 special meetings — built, not deployed (6 Dec 2026)
 

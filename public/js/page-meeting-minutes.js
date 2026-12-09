@@ -168,7 +168,10 @@
     // ---- MINUTES ---------------------------------------------------------------------
     function currentProcs() {
       const out = { ...procs };
-      Object.entries(mdoc.proceedings || {}).forEach(([k, v]) => { if (String(v || '').trim()) out[k] = String(v).trim(); });
+      Object.entries(mdoc.proceedings || {}).forEach(([k, v]) => {
+        if (Array.isArray(v) || typeof v === 'boolean') { out[k] = v; return; }
+        if (String(v || '').trim()) out[k] = String(v).trim();
+      });
       return out;
     }
     function setProc(k, v) { mdoc.proceedings = mdoc.proceedings || {}; mdoc.proceedings[k] = v; renderMinutes(); queueSave(); }
@@ -196,7 +199,8 @@
         <textarea rows="3" placeholder="Anything else in the opening — the devotion, a welcome…" onchange="setDoc('openingNote',this.value)" ${dis}>${esc(mdoc.openingNote || '')}</textarea></div>`;
       h += `<div class="sec"><div class="sec-head"><span class="sec-no">${(p.constitutedBy || p.constitutedAt) ? no() : '—'}</span><span class="sec-title">Constitution of the Meeting</span></div>
         <div class="pfields">${personPick('constitutedBy', 'Constituted by')}${timeField('constitutedAt', 'Constituted at')}</div>
-        ${(p.constitutedBy || p.constitutedAt) ? autoBox(`${p.constitutedBy || 'The Chairperson'} duly constituted the meeting${p.constitutedAt ? ` at ${p.constitutedAt}` : ''} in the name of the Triune God.`, '') : '<p class="sub" style="font-size:12px;margin:0;">Leave empty if the meeting was not constituted — this item is then not printed.</p>'}</div>`;
+        ${(p.constitutedBy || p.constitutedAt) ? autoBox(`${p.constitutedInAbsence ? `In the absence of the ${headWord()}, ` : ''}${p.constitutedBy || `The ${headWord()}`} duly constituted the meeting${p.constitutedAt ? ` at ${p.constitutedAt}` : ''} in the name of the Triune God.`, '') : '<p class="sub" style="font-size:12px;margin:0;">Leave empty if the meeting was not constituted — this item is then not printed.</p>'}
+        ${chairBlock(p)}</div>`;
       const fixed = (mdoc.corrections || []).some(c => (c.from || '').trim() || (c.to || '').trim());
       const adopt = p.minutesMovedBy ? `${p.minutesMovedBy} moved for the adoption of the minutes${fixed ? ' as corrected' : ''}${p.minutesSecondedBy ? `, and ${p.minutesSecondedBy} seconded the motion` : ''}.` : '';
       h += `<div class="sec"><div class="sec-head"><span class="sec-no">${no()}</span><span class="sec-title">Review of Minutes</span></div>
@@ -242,6 +246,66 @@
         <textarea rows="2" placeholder="e.g. The meeting closed with a prayer led by …" onchange="setDoc('closingNote',this.value)" ${dis}>${esc(mdoc.closingNote || '')}</textarea></div>`;
       $('body').innerHTML = h;
     }
+    // ---- The chair changing hands (as on the Session minutes; utils/chairChanges.js) ----
+    function headWord() { return mtg && mtg.entityType === 'group' ? 'President' : 'Chairperson'; }
+    function ccPlaces() {
+      const out = [{ v: 'opening', label: 'Opening', at: 'opening' }, { v: 'constitution', label: 'Constitution of the Meeting', at: 'constitution' },
+        { v: 'review', label: 'Review of Minutes', at: 'review' }];
+      SECTIONS.forEach(S => {
+        out.push({ v: S.key, label: S.title, at: S.key });
+        (mdoc[S.key] || []).forEach((r, i) => { const subj = String(r.subject || '').trim(); if (subj) out.push({ v: `${S.key}|${i}`, label: `\u00a0\u00a0${S.title} — ${subj}`, at: S.key, sub: subj, i }); });
+      });
+      out.push({ v: 'closure', label: 'Closure', at: 'closure' });
+      return out;
+    }
+    function ccList() { mdoc.proceedings = mdoc.proceedings || {}; return (mdoc.proceedings.chairChanges = mdoc.proceedings.chairChanges || []); }
+    function ccSentence(c, chairs) {
+      const at = c.time ? `At ${c.time}` : 'At this point';
+      const from = c.from || chairs[chairs.length - 1] || `the ${headWord()}`;
+      const same = (a, b) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+      const back = chairs.some(x => same(x, c.to)) && !same(from, c.to);
+      return `${at}, ${from} ${back ? 'handed the chair back to' : 'handed over the chair to'} ${c.to || '______'}${c.reason ? `, ${c.reason.replace(/[.\s]+$/, '')}` : ''}.`;
+    }
+    function chairBlock(p) {
+      const dis = editable() ? '' : 'disabled';
+      const names = presentNames(); const pool = names.length ? names : roster.map(m => m.name);
+      const ppl = cur => ['<option value="">—</option>'].concat(pool.map(n => `<option ${n === cur ? 'selected' : ''}>${esc(n)}</option>`), cur && !pool.includes(cur) ? [`<option selected>${esc(cur)}</option>`] : []).join('');
+      const places = ccPlaces(); const chairs = p.constitutedBy ? [p.constitutedBy] : [];
+      const rows = ccList().map((c, k) => {
+        const val = (c.sub ? (places.find(x => x.at === c.at && x.sub === c.sub) || places.find(x => x.at === c.at && x.i === c.i)) : null)?.v || c.at;
+        const sameAsNow = c.to && chairs.length && chairs[chairs.length - 1].trim().toLowerCase() === c.to.trim().toLowerCase() && !c.from;
+        const line = sameAsNow ? `${c.to} is already in the chair here — nothing is written. Choose who took over.` : ccSentence(c, chairs); if (c.to) chairs.push(c.to);
+        return `<div class="child">
+          <div class="pfields">
+            <div><label>Before</label><select onchange="ccAt(${k},this.value)" ${dis}>${places.map(x => `<option value="${esc(x.v)}" ${x.v === val ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></div>
+            <div><label>Time (optional)</label><input type="text" value="${esc(c.time || '')}" placeholder="e.g. 6:40 pm" onchange="ccText(${k},'time',this.value)" ${dis}></div>
+            <div><label>Handed by</label><select onchange="ccSet(${k},'from',this.value)" ${dis}>${ppl(c.from).replace('<option value="">—</option>', '<option value="">Whoever had the chair</option>')}</select></div>
+            <div><label>To</label><select onchange="ccSet(${k},'to',this.value)" ${dis}>${ppl(c.to)}</select></div>
+          </div>
+          <input type="text" list="ccReasons" value="${esc(c.reason || '')}" placeholder="Why (optional) — e.g. as the ${headWord()} had arrived" onchange="ccText(${k},'reason',this.value)" ${dis}>
+          ${autoBox(line, '')}
+          ${editable() ? `<div class="tools"><button class="btn btn-danger btn-sm" onclick="ccDrop(${k})">Remove</button></div>` : ''}
+        </div>`;
+      }).join('');
+      const atClose = chairs[chairs.length - 1] || '';
+      return `<div style="margin-top:10px;">
+        <label style="font-weight:400;font-size:13px;"><input type="checkbox" ${p.constitutedInAbsence ? 'checked' : ''} onchange="setProc('constitutedInAbsence',this.checked)" ${dis}> The ${headWord()} was not here when the meeting was constituted</label>
+        <label style="font-weight:600;font-size:13px;display:block;margin-top:8px;">The chair changing hands</label>
+        ${rows || '<p class="sub" style="margin:4px 0;font-size:12px;">No change recorded — whoever constituted the meeting chaired throughout.</p>'}
+        ${editable() ? '<button class="btn btn-secondary btn-sm" onclick="ccAdd()">+ The chair changed hands</button>' : ''}
+        <div class="pfields" style="margin-top:8px;"><div><label>Signs the minutes as ${headWord()}</label><select onchange="setProc('signedAsChair',this.value)" ${dis}>
+          <option value="">${ccList().length && atClose ? `Whoever was in the chair at the close (${esc(atClose)})` : `The ${headWord()} on record`}</option>
+          ${pool.map(n => `<option ${n === p.signedAsChair ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
+        <datalist id="ccReasons"><option value="as the ${headWord()} had arrived"><option value="as the ${headWord()} had to leave the meeting"><option value="as the ${headWord()} had declared an interest in the matter"></datalist>
+      </div>`;
+    }
+    function ccAdd() { const pl = ccPlaces().find(x => x.at === 'main') || { at: 'main' }; ccList().push({ at: pl.at, sub: pl.sub || '', i: pl.i == null ? null : pl.i, from: '', to: '', time: '', reason: '' }); renderMinutes(); queueSave(); }
+    function ccSet(k, f, v) { ccList()[k][f] = v; renderMinutes(); queueSave(); }
+    // Typed fields save without redrawing, so Tab moves on; the sentence updates on the next redraw.
+    function ccText(k, f, v) { ccList()[k][f] = v; queueSave(); }
+    function ccAt(k, v) { const pl = ccPlaces().find(x => x.v === v) || { at: v }; Object.assign(ccList()[k], { at: pl.at, sub: pl.sub || '', i: pl.i == null ? null : pl.i }); renderMinutes(); queueSave(); }
+    function ccDrop(k) { ccList().splice(k, 1); renderMinutes(); queueSave(); }
+    Object.assign(window, { ccAdd, ccSet, ccText, ccAt, ccDrop });
     function setDoc(k, v) { mdoc[k] = v; queueSave(); if (k === 'previousDate') renderMinutes(); }
     function setFix(i, k, v) { mdoc.corrections[i][k] = v; renderMinutes(); queueSave(); }
     function addFix() { (mdoc.corrections = mdoc.corrections || []).push({ from: '', to: '' }); renderMinutes(); queueSave(); }

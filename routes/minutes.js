@@ -24,6 +24,7 @@ const { sendMail } = require('../utils/mailer');
 const { sendSms } = require('../utils/sms');
 const push = require('../utils/push');
 const SM = require('../utils/sessionMinutes');
+const CC = require('../utils/chairChanges');
 const OT = require('../utils/officeTerms');
 const { buildSessionMinutesDocx, buildSessionAgendaDocx } = require('../utils/sessionDocx');
 const CX = require('../utils/correspondenceExport');
@@ -2778,6 +2779,10 @@ router.put('/:id/proceedings', requireAuth, (req, res) => {
       if (k === 'graceSaid') { next[k] = !!patch[k]; return; }
       // Constituted on the word shared at the devotion (a tick), optionally a scripture.
       if (k === 'constitutedOnWord') { next[k] = !!patch[k]; return; }
+      // The chair changing hands during the meeting, and who signs as Chairman.
+      if (k === 'constitutedInAbsence') { next[k] = !!patch[k]; return; }
+      if (k === 'chairChanges') { next[k] = CC.sanitize(patch[k], x => SM.resolveName(all, x)); return; }
+      if (k === 'signedAsChair') { next[k] = SM.resolveName(all, clean(patch[k], 120)); return; }
       // Prayers are a small structure, not a line of text: who led, the points
       // in the order they were prayed, and anything else said afterwards.
       if (k === 'prayers') {
@@ -3458,7 +3463,10 @@ function docData(doc) {
   // Akyeampong's name under "Confirmed by". When the minister chaired, the
   // panel keeps his office; anyone else signs as Chairman. No chair recorded:
   // the minister, as before.
-  const chair = String((doc.proceedings || {}).constitutedBy || '').trim();
+  // When the chair changed hands during the meeting (chairChanges), it is
+  // whoever held it at the close — or the person the Clerk names (signedAsChair).
+  const printRows = SM.renderRows(doc, { correspondence: correspondenceFor(doc.id), members: membersFor(doc), clerk: clerkName, earlierLetters: earlierLettersFor(doc) });
+  const chair = String(SM.chairmanOf(doc, { members: membersFor(doc), rows: printRows }) || '').trim();
   const chairIsMinister = !chair || (ministerName && SM.isSameMember(chair, ministerName));
 
   // Minutes are signed by whoever recorded them. Normally the Session Clerk;
@@ -3477,7 +3485,7 @@ function docData(doc) {
     inAttendance,
     apologies: pick(roll.apologyIds),
     absent: pick(roll.absentIds),
-    rows: SM.renderRows(doc, { correspondence: correspondenceFor(doc.id), members: membersFor(doc), clerk: clerkName, earlierLetters: earlierLettersFor(doc) }),
+    rows: printRows,
     appendices: doc.appendices || [],
     signatories: {
       recordedBy: recorderIsClerk

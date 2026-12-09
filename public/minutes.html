@@ -169,6 +169,10 @@
     #secList .sec-title{font-weight:700; font-size:15px;}
     .sec-pick{background:var(--hover-surface); border:1px solid var(--rule); border-radius:10px; padding:10px 12px 4px; margin:0 0 12px;}
     .sec-pick .prayer-card{margin:4px 0 8px; background:transparent; border:none; padding:0;}
+    .chair-card{border:1px solid var(--rule); border-radius:10px; padding:12px; margin:10px 0 4px; background:var(--hover-surface);}
+    .chair-row{border-top:1px dashed var(--rule); padding-top:10px; margin-top:10px;}
+    .chair-row:first-child{border-top:0; padding-top:0; margin-top:0;}
+    .chair-card select, .chair-card input{min-width:0; max-width:100%;}
     .sec-pick .card{background:transparent; box-shadow:none;}
     .sec-pick .hint, #corrPrevNote{font-size:11.5px; color:var(--muted); margin:4px 0 0; line-height:1.4;}
     .sec-cap{font-size:10.5px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); margin:2px 0 6px;}
@@ -389,6 +393,31 @@
               <div class="field"><label>How this will read</label>
                 <div id="constPreview" class="preview-line">—</div>
               </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label class="tick"><input type="checkbox" id="pConstAbsence"> The Chairman was not here when the Session was constituted</label>
+              </div>
+            </div>
+            <div class="chair-card" id="chairCard">
+              <div class="section-title" style="margin:0 0 6px;">
+                <h4 style="margin:0; font-size:14px;">The chair changing hands</h4>
+                <button type="button" class="btn btn-secondary btn-sm" id="addChairBtn">+ The chair changed hands</button>
+              </div>
+              <p class="sub" style="margin:0 0 8px; font-size:11.5px;">When someone else opened and the Chairman took over later, or the Chairman stepped aside for an item. Each change is written into the minutes where it happened.</p>
+              <div id="chairChanges"></div>
+              <div class="field-row" style="margin-top:8px;">
+                <div class="field"><label>Signs the minutes as Chairman</label>
+                  <select id="pSignedAsChair"></select>
+                  <p class="sub" id="chairSignNote" style="margin:4px 0 0; font-size:11.5px;"></p>
+                </div>
+              </div>
+              <datalist id="chairReasons">
+                <option value="as the Chairman had arrived">
+                <option value="as the Chairman had to leave the meeting">
+                <option value="as the Chairman had declared an interest in the matter">
+                <option value="to allow the Chairman to present the item">
+              </datalist>
             </div>
             </div>
             <div id="grpPrayers">

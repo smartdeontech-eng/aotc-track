@@ -846,9 +846,128 @@
       const p = (doc && doc.proceedings) || {}; const or = v => (String(v || '').trim() || '______');
       const ref = String(p.constitutedWordRef || '').trim();
       const on = p.constitutedOnWord ? (ref ? `, drawing on ${ref},` : ', drawing on the words shared during the devotion,') : '';
-      el.textContent = `${or(p.constitutedBy)}${on} duly constituted the Session at ${or(p.constitutedAt)} in the name of the Triune God.`;
+      el.textContent = `${p.constitutedInAbsence ? 'In the absence of the Chairman, ' : ''}${or(p.constitutedBy)}${on} duly constituted the Session at ${or(p.constitutedAt)} in the name of the Triune God.`;
       const refBox = $('pConstWordRef'); if (refBox) refBox.style.display = p.constitutedOnWord ? '' : 'none';
+      const abs = $('pConstAbsence'); if (abs) { abs.checked = !!p.constitutedInAbsence; abs.disabled = !mayEdit; }
+      renderChairChanges();
     }
+    const absBox = $('pConstAbsence');
+    if (absBox) absBox.addEventListener('change', () => {
+      if (!mayEdit) return;
+      doc.proceedings = doc.proceedings || {};
+      doc.proceedings.constitutedInAbsence = absBox.checked;
+      note('Saving…'); commit('constitutedInAbsence'); renderSections();
+    });
+
+    // ---- The chair changing hands ---------------------------------------------
+    // Mirrors utils/chairChanges.js. Each change: where (before a section, or an
+    // item in it), from whom, to whom, the time and the reason. The minutes say
+    // it at that point, and whoever holds the chair at the close signs as
+    // Chairman unless the Clerk picks someone else (signedAsChair).
+    const CHAIR_ITEMS = ['matters', 'main', 'reports', 'other'];
+    function chairPlaces() {
+      const out = []; let n = 0;
+      (doc.sections || []).forEach(s => {
+        if (!s.enabled) return; n += 1;
+        out.push({ v: s.key, label: `${n}.0 ${s.subject || ''}`, at: s.key, sub: '', i: null });
+        if (CHAIR_ITEMS.includes(s.key)) (s.children || []).forEach((c, i) => {
+          const subj = String(c.subject || '').trim();
+          if (subj) out.push({ v: `${s.key}|${i}`, label: `\u00a0\u00a0${n}.${i + 1} ${subj}`, at: s.key, sub: subj, i });
+        });
+      });
+      return out;
+    }
+    function chairPeople(selected) {
+      const seen = new Set(), list = [];
+      [...(pools.agents || []), ...(pools.present || [])].forEach(p => { if (p && p.name && !seen.has(p.name)) { seen.add(p.name); list.push(p); } });
+      if (selected && !seen.has(selected)) list.push({ name: selected });
+      return list;
+    }
+    function chairChanges() { doc.proceedings = doc.proceedings || {}; return (doc.proceedings.chairChanges = doc.proceedings.chairChanges || []); }
+    let chairTimer = null;
+    function saveChair(now) {
+      clearTimeout(chairTimer);
+      const go = () => { note('Saving…'); commit('chairChanges'); renderSections(); };
+      if (now) go(); else chairTimer = setTimeout(go, 600);
+    }
+    function chairSentence(c, chairs) {
+      const at = c.time ? `At ${window.VisitorsText ? VisitorsText.clock(c.time) : c.time}` : 'At this point';
+      const from = c.from || chairs[chairs.length - 1] || 'the Chairman';
+      const same = (a, b) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+      const back = chairs.some(x => same(x, c.to)) && !same(from, c.to);
+      const why = c.reason ? `, ${c.reason.replace(/[.\s]+$/, '')}` : '';
+      return `${at}, ${from} ${back ? 'handed the chair back to' : 'handed over the chair to'} ${c.to || '______'}${why}.`;
+    }
+    function renderChairChanges() {
+      const box = $('chairChanges'); if (!box || !doc) return;
+      if (box.contains(document.activeElement)) return;      // never redraw under someone typing
+      const p = doc.proceedings || {}, list = chairChanges(), places = chairPlaces();
+      const chairs = p.constitutedBy ? [p.constitutedBy] : [];
+      box.innerHTML = list.map((c, k) => {
+        const val = (c.sub ? (places.find(x => x.at === c.at && x.sub === c.sub) || places.find(x => x.at === c.at && x.i === c.i)) : null)?.v || c.at;
+        const ppl = sel => chairPeople(sel).map(x => `<option value="${esc(x.name)}" ${x.name === sel ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+        const sameAsNow = c.to && chairs.length && chairs[chairs.length - 1].trim().toLowerCase() === c.to.trim().toLowerCase() && !c.from;
+        const line = sameAsNow ? `${c.to} is already in the chair here — nothing is written. Choose who took over.` : chairSentence(c, chairs); if (c.to) chairs.push(c.to);
+        return `<div class="chair-row" data-k="${k}">
+          <div class="field-row">
+            <div class="field"><label>Before</label><select data-ck="at" ${mayEdit ? '' : 'disabled'}>${places.map(x => `<option value="${esc(x.v)}" ${x.v === val ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></div>
+            <div class="field"><label>Time (optional)</label><input type="text" data-ck="time" value="${esc(c.time || '')}" placeholder="e.g. 7:20 pm" ${mayEdit ? '' : 'disabled'}></div>
+          </div>
+          <div class="field-row">
+            <div class="field"><label>Handed by</label><select data-ck="from" ${mayEdit ? '' : 'disabled'}><option value="">Whoever had the chair</option>${ppl(c.from)}</select></div>
+            <div class="field"><label>To</label><select data-ck="to" ${mayEdit ? '' : 'disabled'}><option value="">— choose —</option>${ppl(c.to)}</select></div>
+          </div>
+          <div class="field"><label>Why (optional)</label><input type="text" data-ck="reason" list="chairReasons" value="${esc(c.reason || '')}" placeholder="e.g. as the Chairman had arrived" ${mayEdit ? '' : 'disabled'}></div>
+          <div class="preview-line" style="margin-top:6px;">${esc(line)}</div>
+          ${mayEdit ? '<button type="button" class="btn btn-secondary btn-sm" data-ck-del style="margin-top:6px;">Remove</button>' : ''}
+        </div>`;
+      }).join('') || '<p class="sub" style="margin:0; font-size:12px;">No change recorded — the person who constituted the Session chaired throughout.</p>';
+      const atClose = chairs[chairs.length - 1] || p.constitutedBy || '';
+      const sign = $('pSignedAsChair');
+      if (sign) {
+        sign.innerHTML = `<option value="">Whoever was in the chair at the close${atClose ? ` (${esc(atClose)})` : ''}</option>`
+          + chairPeople(p.signedAsChair).filter(x => x.name !== atClose).map(x => `<option value="${esc(x.name)}" ${x.name === p.signedAsChair ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+        sign.disabled = !mayEdit;
+      }
+      if ($('chairSignNote')) $('chairSignNote').textContent = p.signedAsChair
+        ? 'Chosen by hand — for when the chair left before the close.'
+        : 'Normally whoever chaired to the close. Choose someone else only in an emergency.';
+      if ($('addChairBtn')) $('addChairBtn').style.display = mayEdit ? '' : 'none';
+    }
+    const chairBox = $('chairChanges');
+    if (chairBox) {
+      chairBox.addEventListener('input', e => {
+        const row = e.target.closest('.chair-row'); const key = e.target.dataset.ck;
+        if (!row || !mayEdit || !key || e.target.tagName === 'SELECT') return;
+        chairChanges()[Number(row.dataset.k)][key] = e.target.value; saveChair(false);
+      });
+      chairBox.addEventListener('change', e => {
+        const row = e.target.closest('.chair-row'); const key = e.target.dataset.ck;
+        if (!row || !mayEdit || !key) return;
+        const c = chairChanges()[Number(row.dataset.k)];
+        if (key === 'at') { const pl = chairPlaces().find(x => x.v === e.target.value) || { at: e.target.value, sub: '', i: null }; c.at = pl.at; c.sub = pl.sub; c.i = pl.i; }
+        else if (key === 'time' && window.VisitorsText) { e.target.value = VisitorsText.clock(e.target.value); c.time = e.target.value; }
+        else c[key] = e.target.value;
+        saveChair(true); e.target.blur(); renderChairChanges();
+      });
+      chairBox.addEventListener('click', e => {
+        if (!e.target.closest('[data-ck-del]') || !mayEdit) return;
+        const row = e.target.closest('.chair-row'); chairChanges().splice(Number(row.dataset.k), 1);
+        saveChair(true); renderChairChanges();
+      });
+    }
+    if ($('addChairBtn')) $('addChairBtn').addEventListener('click', () => {
+      if (!mayEdit) return;
+      const places = chairPlaces(); const main = places.find(x => x.at === 'main') || places[0] || { at: 'main', sub: '', i: null };
+      chairChanges().push({ at: main.at, sub: main.sub, i: main.i, from: '', to: '', time: '', reason: '' });
+      renderChairChanges();
+    });
+    if ($('pSignedAsChair')) $('pSignedAsChair').addEventListener('change', () => {
+      if (!mayEdit) return;
+      doc.proceedings = doc.proceedings || {};
+      doc.proceedings.signedAsChair = $('pSignedAsChair').value;
+      note('Saving…'); commit('signedAsChair'); renderChairChanges();
+    });
     const graceBox = $('pGrace');
     if (graceBox) graceBox.addEventListener('change', () => {
       if (!mayEdit) return;
