@@ -260,7 +260,7 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
 - **Tests cannot reach real people:** `server.js` drops the live SMS, email, push, AI and Pulse keys that
   come from `.env` when `AOTC_DATA_DIR` is set and it is not production.
 - **Removed:** `utils/pdf.js` and the invoice, payment, job-card, packing-list and stock emails and text
-  (about 380 lines), called by nothing.
+  (about 870 lines), called by nothing.
 - Settings beside the records in use; calendar years and quarters from the day itself; User Accounts headings.
 - **Tests:** `scripts/test-hardening.js` 13/13. All 48 suites green, the four long-standing failures
   included, plus `test/*.test.js` 16/16. Suites find the app from their own folder (no `$HOME/mnt`).
