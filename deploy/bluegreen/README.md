@@ -18,7 +18,8 @@ release stays on disk, and a rollback starts it again in about five seconds.
 
 | | |
 |---|---|
-| `/opt/aotc-track` | The **records**: `data/`, `.env`, `minutes/`, `generated/`, `backups/`, `public/uploads`, `marriage-files`, `document-files`, plus `node_modules`. They are unchanged and stay where they always were. The old single service also lives here, stopped. |
+| `/opt/aotc-track` | The **records**: `data/`, `.env`, `minutes/`, `generated/`, `backups/`, `public/uploads`, `marriage-files`, `document-files`, plus the `node_modules` the server was set up with. They are unchanged and stay where they always were. The old single service also lives here, stopped. |
+| `/opt/aotc-modules/<lock>` | The **packages**, one folder per `package-lock.json`. A release installs its own when the lock changed (since 0.4.53) and its line points there; the other line keeps the ones it was released with. |
 | `/opt/aotc-lines/blue` (port **3001**), `/opt/aotc-lines/green` (port **3002**) | Code only. Each line reaches the records through symlinks of the same names, so no path in the app changes. |
 | `/opt/aotc-lines/live` | The line the site is using. |
 | `/etc/aotc-lines/blue.env`, `green.env` | `PORT`, `AOTC_LINE`, `AOTC_LIVE_FILE`. The ports are fixed here at provisioning: 3001/3002 by default, or another pair with `sudo env AOTC_BLUE_PORT=… AOTC_GREEN_PORT=… bash provision.sh`. **On the live server, 3001 was already taken (8 Oct)**, so a different pair is needed. |

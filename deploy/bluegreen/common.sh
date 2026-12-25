@@ -12,19 +12,21 @@ BACKUPS="${AOTC_RELEASE_BACKUPS:-/var/backups/aotc-track}"
 BLUE_PORT="${AOTC_BLUE_PORT:-3001}"
 GREEN_PORT="${AOTC_GREEN_PORT:-3002}"
 LEGACY_PORT="${AOTC_LEGACY_PORT:-3000}"
+MODULES="${AOTC_MODULES_DIR:-$BASE/aotc-modules}"   # one folder of packages per package-lock.json
 LIVE_CONF="$APACHE/aotc-live.conf"
 DRAIN="${AOTC_DRAIN_SECONDS:-8}"
 
 # Every path must be absolute. (8 Oct 2026: this folder variable used to be
 # called LINES, which bash itself resets to the terminal height under ssh -t —
 # the lines were made in ./24/ and the service file got a relative path.)
-for _p in "$BASE" "$HOME_DIR" "$LINES_DIR" "$CONF" "$APACHE" "$UNIT_DIR" "$BACKUPS"; do
+for _p in "$BASE" "$HOME_DIR" "$LINES_DIR" "$CONF" "$APACHE" "$UNIT_DIR" "$BACKUPS" "$MODULES"; do
   case "$_p" in /*) ;; *) printf 'STOPPED: path "%s" is not absolute.\n' "$_p" >&2; exit 1 ;; esac
 done
 
 # The live records. Each line reaches them through a symlink of the same name,
-# so the app's own paths (data/, minutes/ …) do not change. node_modules is
-# shared too: deploys never run npm install, so both lines use the same set.
+# so the app's own paths (data/, minutes/ …) do not change. node_modules is a link
+# too: to the packages this release was built with (install_packages, below), or,
+# on a line that has not had a release since Dec 2026, to $HOME_DIR/node_modules.
 SHARED=(data .env minutes generated backups public/uploads marriage-files document-files node_modules)
 
 # A line's port: what provision.sh recorded in $CONF/<line>.env, so the pair
@@ -80,5 +82,46 @@ link_shared() {
     if [ -L "$dir/$item" ]; then continue; fi
     [ -e "$dir/$item" ] && die "$dir/$item is a real folder/file, not a link to the shared records. Nothing switched."
     ln -s "$HOME_DIR/$item" "$dir/$item"
+  done
+}
+
+# The packages this release asks for (package-lock.json), in a folder of their own
+# that the line's node_modules points to. Releases used to run on whatever was
+# installed when the server was set up, so security updates to the packages never
+# arrived. The other line keeps the packages it was released with, so a rollback
+# gets those back as well. If they cannot be fetched, the release goes on with the
+# packages already there (as every release did before) and says so: a release that
+# needs a new package then fails its health check and never goes live.
+install_packages() {
+  local dir="$1" key dest log
+  [ -f "$dir/package-lock.json" ] || return 0
+  key=$(sha256sum "$dir/package-lock.json" | cut -c1-12); dest="$MODULES/$key"
+  if [ ! -f "$dest/.complete" ]; then
+    say "packages changed: installing them for this release …"
+    rm -rf "$dest"; mkdir -p "$dest"; chmod 755 "$MODULES" "$dest"
+    cp "$dir/package.json" "$dir/package-lock.json" "$dest/"
+    [ -d "$dir/vendor" ] && cp -R "$dir/vendor" "$dest/"
+    log=$(mktemp)
+    if ( cd "$dest" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error ) > "$log" 2>&1 && [ -d "$dest/node_modules/express" ]; then
+      chmod -R a+rX "$dest"; touch "$dest/.complete"; rm -f "$log"
+    else
+      tail -n 5 "$log" || true; rm -rf "$dest" "$log"
+      say "NOTE: the packages could not be installed. This release runs on the ones already on the server."
+      return 0
+    fi
+  else
+    say "packages unchanged"
+  fi
+  ln -sfn "$dest/node_modules" "$dir/node_modules"
+}
+
+# Keep only the packages the two lines point to.
+prune_packages() {
+  local d l used
+  for d in "$MODULES"/*/; do
+    [ -d "$d" ] || continue
+    used=""
+    for l in blue green; do [ "$(readlink "$LINES_DIR/$l/node_modules" 2>/dev/null || true)" = "${d%/}/node_modules" ] && used=1; done
+    [ -n "$used" ] || rm -rf "$d"
   done
 }

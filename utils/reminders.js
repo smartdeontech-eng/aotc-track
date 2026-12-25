@@ -6,6 +6,7 @@
 //      entity submits; weekly, then daily in the last 5 days (due = 5th of
 //      the month after the quarter; District deadline is the 7th)
 //   3. Statutory deadlines   — fixed PCG dates, reminded 14 and 3 days ahead
+// None of them sends at night: utils/quietHours.js.
 // Channels: SMS (mNotify) for anyone with a phone, email (SMTP) for anyone
 // with an address, and device push notifications for any login user who has
 // enabled them — all three degrade gracefully when unconfigured.
@@ -17,6 +18,8 @@ const { esc } = require('./html');
 const push = require('./push');
 const { toLocalDate } = require('./dates');
 const { attendanceCoordinators } = require('./attendanceCoordinators');
+const { daytime, sameDayHours } = require('./quietHours');
+const { toText } = require('./textLimit');
 
 const STATUTORY = [
   { key: 'form-c', label: 'Membership Form C submission to the District', month: 0, day: 7, code: 'AHRM' },
@@ -68,7 +71,7 @@ function rosterContacts(entityType, entityId, executivesOnly) {
 
 async function deliver(message, subject, { phones = [], emails = [], userIds = [] }, url = '/') {
   let sms = 0, mails = 0, pushes = 0;
-  for (const to of phones.slice(0, 60)) {
+  for (const to of toText(phones, subject)) {
     try { const r = await sendSms({ to, message }); if (r && !r.skipped && !r.error) sms++; } catch (e) {}
   }
   for (const to of emails.slice(0, 60)) {
@@ -101,12 +104,16 @@ async function checkMeetingReminders(now = new Date()) {
     const start = new Date(`${m.date}T${m.time || '09:00'}:00`);
     const hoursAway = (start - now) / 36e5;
     if (hoursAway < 0) continue;
+    // "Today" or "tomorrow" by the calendar: a meeting arranged this morning for
+    // this afternoon is inside the first window too.
+    const when = ymd(start) === ymd(now) ? 'today' : 'tomorrow';
     const windows = [
-      { tag: 'h24', min: 2.5, max: 24, when: 'tomorrow' },
-      { tag: 'h2', min: 0, max: 2.5, when: 'today' },
+      { tag: 'h24', min: 2.5, max: 24, open: daytime },
+      { tag: 'h2', min: 0, max: 2.5, open: sameDayHours },
     ];
     for (const w of windows) {
       if (hoursAway > w.max || hoursAway < w.min) continue;
+      if (!w.open(now)) continue; // not at night: the check runs again in 15 minutes
       const key = `meeting:${m.id}:${w.tag}`;
       if (alreadySent(key)) continue;
       const where = m.mode === 'online' ? `online${m.link ? ': ' + m.link : ''}` : (m.venueName || 'venue TBA') + (m.link ? ` / online: ${m.link}` : '');
@@ -122,7 +129,7 @@ async function checkMeetingReminders(now = new Date()) {
         // Invitees only; one short text; and not those who said they are not coming.
         const SMx = require('./specialMeetings');
         const going = { ...m, invitees: (m.invitees || []).filter(i => !(m.rsvps && m.rsvps[i.rid] && m.rsvps[i.rid].answer === 'no')) };
-        const results = await SMx.notifyInvitees(going, `Reminder: ${m.specialType}: ${m.title}`, `Reminder (${w.when}):`);
+        const results = await SMx.notifyInvitees(going, `Reminder: ${m.specialType}: ${m.title}`, `Reminder (${when}):`);
         logSent(key, 'meeting', `${m.entityName} ${m.date} ${m.time} (${w.tag})`, { sms: results.sms, emails: 0, pushes: results.pushes });
         continue;
       }
@@ -146,6 +153,7 @@ function quarterInfo(now = new Date()) {
   return { q, year, qEnd, due };
 }
 async function checkQuarterReminders(now = new Date()) {
+  if (!daytime(now)) return;
   const { q, year, qEnd, due } = quarterInfo(now);
   const daysToEnd = Math.ceil((qEnd - now) / 864e5);
   const daysToDue = Math.ceil((due - now) / 864e5);
@@ -183,6 +191,7 @@ async function checkQuarterReminders(now = new Date()) {
 
 // ---- 3. Statutory deadlines ----
 async function checkStatutoryReminders(now = new Date()) {
+  if (!daytime(now)) return;
   for (const s of STATUTORY) {
     const dueThisYear = new Date(now.getFullYear(), s.month, s.day);
     const dueNext = new Date(now.getFullYear() + 1, s.month, s.day);
@@ -213,6 +222,7 @@ async function checkStatutoryReminders(now = new Date()) {
 
 // ---- 4. Stalled new-member follow-ups (weekly nudge to M&E) ----
 async function checkVisitorFollowups(now = new Date()) {
+  if (!daytime(now)) return;
   const people = db.findAll('visitors', v => v.status === 'new-member');
   const stalled = people.filter(v => {
     const created = new Date(v.createdAt || v.firstSeen);
@@ -244,6 +254,7 @@ async function checkVisitorFollowups(now = new Date()) {
 // (finance.quarterly) get push + SMS. Dedupe via reminder_log as usual.
 function mid(dateStr) { const d = toLocalDate(dateStr); return isNaN(d) ? null : d; }
 async function checkIouReminders(now = new Date()) {
+  if (!daytime(now)) return;
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const ious = db.findAll('fundraising_ious', i => i.status !== 'paid' && i.dueDate);
   const officers = activeUsers(u =>
@@ -292,6 +303,7 @@ async function checkIouReminders(now = new Date()) {
 // "missed" flag the day after if it wasn't marked published. Goes to the
 // Session Clerk (approvals.manage) — push + inbox + SMS.
 async function checkBannsReminders(now = new Date()) {
+  if (!daytime(now)) return;
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const cases = db.findAll('marriage_cases', k => k.stage === 'approved' && Array.isArray(k.banns));
   const clerks = activeUsers(u => (u.permissions || []).includes('approvals.manage'));
@@ -512,6 +524,7 @@ async function checkPendingApprovalReminders(now = new Date()) {
 // open action point's target date approaches, on the day, and weekly while
 // overdue. Deduped via reminder_log so hourly re-runs are harmless.
 async function checkActionPointReminders(now = new Date()) {
+  if (!daytime(now)) return;
   const day = 864e5;
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const opens = db.findAll('action_points', a => a.status === 'open' && a.targetDate);
@@ -641,4 +654,4 @@ function scheduleReminderJobs() {
   console.log('[reminders] jobs scheduled (meetings 15m, deadlines hourly)');
 }
 
-module.exports = { runAllReminders, scheduleReminderJobs, checkMeetingReminders, checkIouReminders, checkBannsReminders, checkServiceAttendanceReminders, serviceAttendanceOwed, checkActionPointReminders, checkFinanceWeeklyReminders };
+module.exports = { checkQuarterReminders, checkStatutoryReminders, checkVisitorFollowups, runAllReminders, scheduleReminderJobs, checkMeetingReminders, checkIouReminders, checkBannsReminders, checkServiceAttendanceReminders, serviceAttendanceOwed, checkActionPointReminders, checkFinanceWeeklyReminders };

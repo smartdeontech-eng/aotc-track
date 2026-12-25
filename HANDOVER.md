@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **25 Dec 2026** (0.4.52: a check of the whole app — built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -247,6 +247,24 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 25 Dec 2026 — 0.4.53: no texts at night, access level at once, packages updated by releases
+
+- **Reminders at night:** quarter, statutory, Harvest pledge, banns, action point and visitor follow-up
+  reminders are counted in days and checked hourly, so they were texted in the first hour after midnight.
+  `utils/quietHours.js`: those and "meeting tomorrow" 8 am–8 pm; the two-hours-before reminder 6 am–9 pm.
+  A special meeting's reminder says today/tomorrow by the calendar.
+- **Access level:** `requireAuth` takes role, name and email from the account, not the 30-day sign-in token
+  (a Local Admin made a viewer kept every administrator's power until the session ended).
+- **Meeting texts** (`utils/textLimit.js`): each number once; still at most 60 texts per notice, but the
+  activity log and Notifications now say how many numbers got none. Raising the 60 is the user's choice (cost).
+- **Backups** (`utils/backup.js toPrune`): the last of each of 14 days plus the newest 5; it was the newest
+  14, and every release or restart makes one.
+- **Packages:** releases never ran `npm install`, so security updates never reached the server.
+  `install_packages` (`deploy/bluegreen/common.sh`) gives each `package-lock.json` its own folder in
+  `/opt/aotc-modules` and points the released line at it; the other line keeps its own, for a rollback. No
+  network: it says so and uses what is there. Updated: body-parser, multer, proxy-addr, nodemailer 9.1.1, qs…
+- **Tests:** `test-hardening.js` 25/25; `rehearse.sh` 39/39 (423 requests, none failed); other suites as on 0.4.52.
 
 ### Built 25 Dec 2026 — 0.4.52: a check of the whole app
 
@@ -1277,6 +1295,11 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 ---
 
 ## 9. Outstanding
+
+### 0.4.53 no texts at night, packages updated by releases — built, not deployed (25 Dec 2026)
+
+Carries 0.4.52. Release with `push.sh`: it should print "packages changed: installing them for this release"
+the first time. If it prints a NOTE that they could not be installed, the release still works on the old ones.
 
 ### 0.4.52 a check of the whole app — built, not deployed (25 Dec 2026)
 

@@ -39,7 +39,9 @@ rsync -a --delete "${EXCL[@]}" --exclude '/public/img/logo-custom-*' --exclude '
 # A logo uploaded on Settings lives in public/img on the line that was live
 # when it was uploaded. Carry those across so the new line shows it too.
 rsync -a --ignore-existing --include 'logo-custom-*' --exclude '*' "$LINES_DIR/$LIVE/public/img/" "$LINES_DIR/$IDLE/public/img/" 2>/dev/null || true
+install_packages "$LINES_DIR/$IDLE"
 link_shared "$LINES_DIR/$IDLE"
+prune_packages
 chown -R "$OWNER:$OWNER" "$LINES_DIR/$IDLE"
 
 systemctl start "aotc-track@$IDLE"

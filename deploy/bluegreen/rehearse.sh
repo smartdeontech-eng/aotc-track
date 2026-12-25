@@ -74,6 +74,12 @@ echo "Syntax OK"
 SH
 printf '#!/usr/bin/env bash\nu=""; while [ $# -gt 0 ]; do [ "$1" = -u ] && u="$2"; shift; done; tail -n 20 "$RH/log/${u%%.service}.log" 2>/dev/null\n' > "$R/bin/journalctl"
 printf '#!/usr/bin/env bash\n:\n' > "$R/bin/chown"
+# npm stand-in: "installs" the app's own packages; \$RH/npm-fails makes it fail.
+cat > "$R/bin/npm" <<'SH'
+#!/usr/bin/env bash
+[ -f "$RH/npm-fails" ] && { echo "npm error network (rehearsal)"; exit 1; }
+echo "$(date +%T) $PWD $*" >> "$RH/log/npm.log"; mkdir -p node_modules && for m in "$RH_APP"/node_modules/* ; do ln -s "$m" node_modules/; done
+SH
 chmod +x "$R"/bin/*
 export PATH="$R/bin:$PATH"
 
@@ -165,11 +171,25 @@ out=$(bash "$S/release.sh" "$R/staging" 2>&1); echo "$out" | sed 's/^/    /' | t
 ls "$R/backups"/data-before-green-*.tar.gz >/dev/null 2>&1; ok $? "records copied before the new code ran"
 [ -L "$R/opt/aotc-lines/green/data" ] && [ -f "$R/opt/aotc-track/data/aotc.db" ] && [ -f "$R/opt/aotc-track/data/json-before-sqlite/users.json" ]; ok $? "the records were not touched by rsync --delete"
 
+M="$R/opt/aotc-modules"
+[[ "$(readlink "$R/opt/aotc-lines/green/node_modules")" == "$M"/*/node_modules ]]; ok $? "green runs on the packages of its own release"
+[ "$(readlink "$R/opt/aotc-lines/blue/node_modules")" = "$H/node_modules" ]; ok $? "blue keeps the packages it had, for a rollback"
+
 echo; echo "── rollback: switch.sh blue"
 out=$(bash "$R/opt/aotc-lines/switch.sh" blue 2>&1); echo "$out" | sed 's/^/    /' | tail -3
 [ "$(cat "$R/opt/aotc-lines/live")" = blue ]; ok $? "live line is blue again"
 [ "$(curl -s http://127.0.0.1:4399/release-marker.txt)" != release-R1 ]; ok $? "the site serves the previous release"
 [ "$(systemctl is-active aotc-track@green)" != active ]; ok $? "green stopped"
+
+echo; echo "── packages: same lock, changed lock, and no network"
+n0=$(wc -l < "$R/log/npm.log")
+out=$(bash "$S/release.sh" "$R/staging" 2>&1); echo "$out" | grep -q "packages unchanged" && [ "$(wc -l < "$R/log/npm.log")" = "$n0" ]; ok $? "the same lock is not installed again"
+bash "$R/opt/aotc-lines/switch.sh" blue >/dev/null 2>&1
+echo " " >> "$R/staging/package-lock.json"; touch "$R/npm-fails"; was=$(readlink "$R/opt/aotc-lines/green/node_modules")
+out=$(bash "$S/release.sh" "$R/staging" 2>&1); echo "$out" | grep -q "could not be installed" && [ "$(cat "$R/opt/aotc-lines/live")" = green ] && [ "$(readlink "$R/opt/aotc-lines/green/node_modules")" = "$was" ]; ok $? "no network: said so, and released on the packages already there"
+rm "$R/npm-fails"; bash "$R/opt/aotc-lines/switch.sh" blue >/dev/null 2>&1
+out=$(bash "$S/release.sh" "$R/staging" 2>&1); [ "$(readlink "$R/opt/aotc-lines/green/node_modules")" != "$was" ] && [ "$(ls "$M" | wc -l)" = 1 ]; ok $? "next time it installs them, and the folder nobody points to is gone"
+bash "$R/opt/aotc-lines/switch.sh" blue >/dev/null 2>&1
 
 echo; echo "── a broken release must never go live"
 rm -rf "$R/staging"; rsync -a --exclude data --exclude node_modules --exclude .git --exclude .env "$APP/" "$R/staging/"

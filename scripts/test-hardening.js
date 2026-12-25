@@ -1,4 +1,4 @@
-// Faults found in the 25 Dec 2026 review (0.4.52). Each check failed before its fix.
+// Faults found in the 25 Dec 2026 review (0.4.52, 0.4.53). Each check failed before its fix.
 //   node scripts/test-hardening.js      (its own throwaway records folder)
 const fs = require('fs'), os = require('os'), path = require('path');
 const root = path.join(__dirname, '..');
@@ -66,6 +66,61 @@ const liveBefore = fs.existsSync(live) ? fs.readFileSync(live, 'utf8') : null;
   ok(run({ AOTC_DATA_DIR: dir }) === 'none none', 'on a throwaway copy the live keys in .env are not loaded');
   ok(run({ AOTC_DATA_DIR: dir, SMS_API_KEY: 'stub' }).startsWith('stub'), 'a key the test sets itself is kept');
   ok(run({ NODE_ENV: 'production', AOTC_DATA_DIR: dir }) === 'live-key live.example', 'the live server is unchanged');
+
+  // ---------- 0.4.53 ----------
+  // ---- access level: as it is now, not as it was at sign-in
+  const probe = express(); probe.use(require('cookie-parser')());
+  const { requireAuth, requireRole } = require('../middleware/auth');
+  probe.get('/admin', requireAuth, requireRole('admin', 'localadmin'), (q, r) => r.json({ role: q.user.role, name: q.user.name }));
+  const ps = await new Promise(r => { const x = probe.listen(0, '127.0.0.1', () => r(x)); });
+  const was = mk('was-admin@t.com', { role: 'localadmin', mustChangePassword: false });
+  const cookie = 'token=' + require('jsonwebtoken').sign({ id: was.id, name: was.name, email: was.email, role: 'localadmin', sv: 0 }, process.env.JWT_SECRET);
+  const asAdmin = () => fetch(`http://127.0.0.1:${ps.address().port}/admin`, { headers: { cookie } }).then(r => r.status);
+  ok(await asAdmin() === 200, 'an administrator is let in');
+  db.update('users', was.id, { role: 'viewer', permissions: ['congregation.view'] });
+  ok(await asAdmin() === 403, 'made a viewer, the open session stops being an administrator at once');
+  ps.close();
+
+  // ---- nothing the app sends by itself goes out at night
+  const texts = []; const sms = require('../utils/sms'); sms.sendSms = async m => { texts.push(m); return {}; };
+  require('../utils/push').sendPushToUsers = async () => ({ sent: 0 });
+  for (const k of ['../utils/reminders', '../utils/specialMeetings']) delete require.cache[require.resolve(k)];
+  const R = require('../utils/reminders');
+  mk('clerk@t.com', { role: 'clerk', permissions: ['approvals.manage', 'fundraising.manage'], phone: '0201111111', mustChangePassword: false });
+  db.insert('committees', { code: 'ME', name: 'Mission', active: true }); const com = db.findOne('committees', c => c.code === 'ME');
+  db.insert('members', { entityType: 'committee', entityId: com.id, name: 'Secretary One', position: 'Secretary', phone: '0202222222' });
+  db.insert('fundraising_ious', { name: 'Ama', contact: '0203333333', amount: 100, status: 'open', dueDate: '2027-03-10', createdAt: '2027-03-09T10:00:00Z' });
+  db.insert('marriage_cases', { refNo: 'M1', stage: 'approved', banns: [{ no: 1, date: '2027-03-10' }], form: {}, dates: {} });
+  db.insert('visitors', { name: 'New Person', status: 'new-member', createdAt: '2027-02-01T10:00:00Z', steps: [{ key: 'call7', done: false }] });
+  db.insert('action_points', { status: 'open', targetDate: '2027-03-10', text: 'Paint', entityName: 'Mission', entityType: 'committee', entityId: com.id, responsibleMemberId: db.findOne('members', m => m.name === 'Secretary One').id });
+  const all = async at => { const b = texts.length; for (const f of ['checkQuarterReminders', 'checkStatutoryReminders', 'checkVisitorFollowups', 'checkIouReminders', 'checkBannsReminders', 'checkActionPointReminders']) await R[f](at); return texts.length - b; };
+  ok(await all(new Date(2027, 2, 10, 0, 20)) === 0, 'twenty past midnight: nobody is texted');
+  const day = await all(new Date(2027, 2, 10, 8, 20));
+  ok(day >= 5, `the same reminders go out in the morning (${day} texts)`);
+  ok(await all(new Date(2027, 2, 10, 9, 20)) === 0, 'and only once');
+  const n0 = texts.length;
+  const mtg = o => db.insert('meetings', { status: 'scheduled', kind: 'general', entityType: 'committee', entityId: com.id, entityName: 'Mission', title: 'Meeting', mode: 'physical', venueName: 'Hall', ...o });
+  mtg({ date: '2027-03-12', time: '22:00' });
+  await R.checkMeetingReminders(new Date(2027, 2, 11, 22, 30)); ok(texts.length === n0, 'a meeting reminder that falls due at 10.30 at night waits');
+  await R.checkMeetingReminders(new Date(2027, 2, 12, 8, 0)); ok(texts.length === n0 + 1, 'and goes out in the morning');
+  mtg({ date: '2027-03-14', time: '07:30', title: 'Early' });
+  await R.checkMeetingReminders(new Date(2027, 2, 13, 9, 0)); await R.checkMeetingReminders(new Date(2027, 2, 14, 6, 0));
+  ok(texts.filter(t => /Early/.test(t.message)).length === 2, 'an early meeting still gets both of its reminders');
+  mtg({ kind: 'special', inviteStatus: 'approved', specialType: 'Training', title: 'Books', date: '2027-03-16', time: '15:00', invitees: [{ rid: -1000001, key: 'g:1', name: 'Ama', phone: '0204444444' }] });
+  await R.checkMeetingReminders(new Date(2027, 2, 16, 10, 0));
+  ok(/Reminder \(today\)/.test(texts[texts.length - 1].message), 'a meeting this afternoon is "today", not "tomorrow"');
+
+  // ---- texting a whole roster
+  const { toText, MAX_TEXTS } = require('../utils/textLimit');
+  ok(toText(['0244000001', '+233 244000001', '244000001', '', null], 'x').length === 1, 'the same number is texted once, however it is written');
+  const many = Array.from({ length: MAX_TEXTS + 7 }, (_, i) => '02440' + String(10000 + i));
+  ok(toText(many, 'Big meeting').length === MAX_TEXTS && db.findOne('notifications', x => /Big meeting.*other 7 got no text/.test(x.message)), 'when a roster is longer than the limit, it says how many were left out');
+
+  // ---- backups: days, not number of releases
+  const { toPrune } = require('../utils/backup');
+  const names = []; for (let d = 1; d <= 20; d++) { const dd = String(d).padStart(2, '0'); names.push(`backup-202612${dd}-020000`); if (d === 20) for (let k = 0; k < 14; k++) names.push(`backup-202612${dd}-10${String(k).padStart(2, '0')}00`); }
+  const left2 = names.filter(x => !toPrune(names).includes(x));
+  ok(new Set(left2.map(x => x.slice(7, 15))).size === 14, 'fourteen releases in one day still leave fourteen days of backups');
 
   srv.close();
   console.log(`\n${n - fail}/${n} checks — ${fail ? fail + ' FAILED' : 'all green'}`);

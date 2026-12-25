@@ -14,7 +14,18 @@ const DATA_DIR_LINK = path.join(ROOT, 'data');
 const UPLOADS_DIR_LINK = path.join(ROOT, 'public', 'uploads');
 const BACKUPS_DIR = path.join(ROOT, 'backups');
 
-const RETENTION_COUNT = 14; // keep the most recent 14 backups, prune older ones
+// Kept: the last backup of each of the last 14 days that have one, and the newest
+// 5 whatever their day. (It was simply the newest 14, and one is made at every
+// release and every restart, so a busy week of releases left only a few days.)
+const KEEP_DAYS = 14;
+const KEEP_LATEST = 5;
+// names: 'backup-YYYYMMDD-HHMMSS', oldest first → the ones to remove.
+function toPrune(names) {
+  const lastOfDay = new Map();
+  for (const n of names) lastOfDay.set(n.slice(7, 15), n);
+  const keep = new Set([...names.slice(-KEEP_LATEST), ...[...lastOfDay.values()].slice(-KEEP_DAYS)]);
+  return names.filter(n => !keep.has(n));
+}
 
 function ensureDir(dir) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -90,8 +101,7 @@ function mirrorOffsite(name, dest) {
     fs.cpSync(dest, path.join(mirror, name), { recursive: true });
     const entries = fs.readdirSync(mirror, { withFileTypes: true })
       .filter(e => e.isDirectory() && e.name.startsWith('backup-')).map(e => e.name).sort();
-    const excess = entries.length - RETENTION_COUNT;
-    if (excess > 0) entries.slice(0, excess).forEach(n => fs.rmSync(path.join(mirror, n), { recursive: true, force: true }));
+    toPrune(entries).forEach(n => fs.rmSync(path.join(mirror, n), { recursive: true, force: true }));
     console.log(`[backup] mirrored ${name} -> ${mirror}`);
   } catch (e) {
     console.error('[backup] off-site mirror failed:', e.message);
@@ -104,12 +114,7 @@ function pruneOldBackups() {
     .filter(e => e.isDirectory() && e.name.startsWith('backup-'))
     .map(e => e.name)
     .sort(); // timestamp-prefixed names sort chronologically
-  const excess = entries.length - RETENTION_COUNT;
-  if (excess > 0) {
-    entries.slice(0, excess).forEach(name => {
-      fs.rmSync(path.join(BACKUPS_DIR, name), { recursive: true, force: true });
-    });
-  }
+  toPrune(entries).forEach(name => fs.rmSync(path.join(BACKUPS_DIR, name), { recursive: true, force: true }));
 }
 
 function listBackups() {
@@ -150,4 +155,4 @@ function scheduleAutomaticBackups(intervalMs = 24 * 60 * 60 * 1000) {
   setInterval(attempt, intervalMs);
 }
 
-module.exports = { runBackup, listBackups, streamBackupZip, scheduleAutomaticBackups, BACKUPS_DIR };
+module.exports = { toPrune, runBackup, listBackups, streamBackupZip, scheduleAutomaticBackups, BACKUPS_DIR };

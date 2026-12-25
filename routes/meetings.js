@@ -77,7 +77,7 @@ async function notifyMeetingAudience(rec, title, smsMsg, opts = {}) {
   activeUsers(u => u.entity && u.entity.type === rec.entityType && Number(u.entity.id) === Number(rec.entityId))
     .forEach(u => { if (u.email) emails.push(u.email); });
   const pushBody = opts.pushBody || smsMsg;
-  for (const p of phones.slice(0, 60)) await sendSms({ to: p, message: smsMsg }).catch(() => {});
+  for (const p of require('../utils/textLimit').toText(phones, title)) await sendSms({ to: p, message: smsMsg }).catch(() => {});
   if (opts.emailSubject && opts.emailHtml) {
     for (const e of [...new Set(emails)].slice(0, 80)) await sendMail({ to: e, subject: opts.emailSubject, html: opts.emailHtml }).catch(() => {});
   }

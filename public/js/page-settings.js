@@ -106,7 +106,7 @@ async function loadReminders() {
   } catch (e) { /* non-admin */ }
 }
 document.getElementById('runRemindersBtn').addEventListener('click', async () => {
-  try { await api('/reminders/run-now', { method: 'POST' }); toast('Reminder checks completed'); loadReminders(); }
+  try { const r = await api('/reminders/run-now', { method: 'POST' }); toast(r && r.night ? 'Checked. Deadline and pledge reminders go out between 8 am and 8 pm.' : 'Reminder checks completed'); loadReminders(); }
   catch (e) { toast(e.message, true); }
 });
 

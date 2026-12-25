@@ -191,7 +191,10 @@ function requireAuth(req, res, next) {
     if ((fresh.sessionVersion || 0) !== (payload.sv || 0)) {
       return res.status(401).json({ error: 'Your session was signed out remotely (e.g. a password reset). Please log in again.' });
     }
-    req.user = payload;
+    // Name, email and access level as they are NOW, not as they were at sign-in:
+    // a session lasts up to 30 days, and an administrator who was made a viewer
+    // used to keep an administrator's powers until it ended.
+    req.user = { ...payload, name: fresh.name, email: fresh.email, role: fresh.role };
     next();
   } catch (e) {
     return res.status(401).json({ error: 'Session expired. Please log in again.' });

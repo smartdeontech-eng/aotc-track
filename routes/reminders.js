@@ -15,7 +15,7 @@ router.get('/log', requireAuth, (req, res) => {
 router.post('/run-now', requireAuth, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'Admin only.' });
   await runAllReminders();
-  res.json({ ok: true, log: db.findAll('reminder_log').slice(-10) });
+  res.json({ ok: true, night: !require('../utils/quietHours').daytime(), log: db.findAll('reminder_log').slice(-10) });
 });
 
 module.exports = router;
