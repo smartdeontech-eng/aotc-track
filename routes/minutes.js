@@ -17,7 +17,7 @@ const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const db = require('../utils/db');
-const { toLocalDate, isSunday, toDayKey } = require('../utils/dates');
+const { toLocalDate, isSunday, toDayKey, quarterOfDay } = require('../utils/dates');
 const { requireAuth, requirePermission } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
 const { sendMail } = require('../utils/mailer');
@@ -891,7 +891,7 @@ router.get('/decisions', requireAuth, (req, res) => {
     try { rows = SM.renderRows(d, { correspondence: correspondenceFor(d.id), members: membersFor(d), earlierLetters: earlierLettersFor(d) }) || []; } catch (e) { return; }
     rows.forEach(r => {
       // Motions recorded as motions: who moved, who seconded, what became of it.
-      (r.motions || []).map(require('@deontech/minutes').normaliseMotion).forEach(m => {
+      (r.motions || []).map(require('../utils/minutesLib').normaliseMotion).forEach(m => {
         if (!m.text && !m.movedBy) return;
         out.push({ date: d.date, docId: d.id, no: r.no || '', subject: r.subject || '', text: m.text, labelled: true, kind: 'motion',
           movedBy: m.movedBy || '', secondedBy: m.secondedBy || '', result: m.result || 'pending', votes: m.votes || null, unanimous: !!m.unanimous });
@@ -1624,7 +1624,7 @@ router.post('/:id/schedule', requireAuth, async (req, res) => {
   const durationMins = Number(req.body.durationMins) || 120;
   const agendaText = SM.computeAgenda(doc.agenda || [], doc.startTime)
     .map((r, i) => `${i + 1}. ${r.item}${r.label ? ` — ${r.label}` : ''}`).join('\n');
-  const quarterOf = d => Math.floor(new Date(d).getMonth() / 3) + 1;
+  const quarterOf = d => quarterOfDay(d);
   const isPast = new Date(`${doc.date}T${time}`) < new Date();
 
   const payload = {
@@ -2668,7 +2668,7 @@ router.put('/:id/section', requireAuth, (req, res) => {
   // expanded to the roster's full form, as everywhere else in the minutes.
   const all = roster();
   function motionsOf(list) {
-    const m = require('@deontech/minutes').cleanMotions(list)
+    const m = require('../utils/minutesLib').cleanMotions(list)
       .map(x => ({ ...x, movedBy: SM.resolveName(all, x.movedBy), secondedBy: SM.resolveName(all, x.secondedBy) }));
     return m.length ? { motions: m } : {};
   }

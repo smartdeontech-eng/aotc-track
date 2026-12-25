@@ -50,9 +50,13 @@ test('remove deletes the record', () => {
   assert.strictEqual(db.findById('temp', r.id), null);
 });
 
-test('corrupt file is quarantined and read as empty', () => {
-  fs.writeFileSync(path.join(TMP, 'broken.json'), '{ not json');
-  assert.deepStrictEqual(db.findAll('broken'), []);
+// Since SQLite (Oct 2026) a damaged file stops the read and is left where it is:
+// reading it as "no records" would let the next save make that true.
+test('a corrupt file is refused and left alone, never read as empty', () => {
+  const f = path.join(TMP, 'broken.json');
+  fs.writeFileSync(f, '{ not json');
+  assert.throws(() => db.findAll('broken'), /could not be read/);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), '{ not json');
 });
 
 test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {} });

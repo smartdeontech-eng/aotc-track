@@ -13,6 +13,7 @@ const db = require('./db');
 const { activeUsers } = require('./accountStatus');
 const { sendSms } = require('./sms');
 const { sendMail } = require('./mailer');
+const { esc } = require('./html');
 const push = require('./push');
 const { toLocalDate } = require('./dates');
 const { attendanceCoordinators } = require('./attendanceCoordinators');
@@ -71,7 +72,7 @@ async function deliver(message, subject, { phones = [], emails = [], userIds = [
     try { const r = await sendSms({ to, message }); if (r && !r.skipped && !r.error) sms++; } catch (e) {}
   }
   for (const to of emails.slice(0, 60)) {
-    try { const r = await sendMail({ to, subject, html: `<p>${message}</p><p style="color:#667">— AOTC Track</p>` }); if (!r || !r.error) mails++; } catch (e) {}
+    try { const r = await sendMail({ to, subject, html: `<p>${esc(message)}</p><p style="color:#667">— AOTC Track</p>` }); if (!r || !r.error) mails++; } catch (e) {}
   }
   try { const r = await push.sendPushToUsers(userIds, { title: subject, body: message, url }); pushes = r.sent || 0; } catch (e) {}
   return { sms, emails: mails, pushes };

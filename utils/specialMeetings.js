@@ -28,6 +28,7 @@
 const db = require('./db');
 const push = require('./push');
 const { sendSms } = require('./sms');
+const { yearOfDay, quarterOfDay } = require('./dates');
 const SmsText = require('../public/js/sms-text');
 const { toLocalDate } = require('./dates');
 
@@ -143,7 +144,7 @@ function cleanKpiLink(link, year) {
   if (!k || !countable(k)) return null;
   return { goalId: g.id, index: Number(link.index), counts: link.counts === 'attendees' ? 'attendees' : 'meetings', code: g.code, kpi: k.description };
 }
-const quarterOf = d => Math.floor(new Date(d).getMonth() / 3) + 1;
+const quarterOf = d => quarterOfDay(d);
 function presentCount(m) {
   const a = m.attendance || {};
   return (a.presentMemberIds || []).length + (a.guestsPresent || []).length;
@@ -152,7 +153,7 @@ function presentCount(m) {
 function linkedKpiValue(goalId, index, year, quarter) {
   const linked = db.findAll('meetings', m => m.kpiLink && Number(m.kpiLink.goalId) === Number(goalId) && Number(m.kpiLink.index) === Number(index) && m.status !== 'cancelled');
   if (!linked.length) return null;
-  const held = linked.filter(m => m.status === 'held' && m.attendance && m.attendance.locked && Number(new Date(m.date).getFullYear()) === Number(year));
+  const held = linked.filter(m => m.status === 'held' && m.attendance && m.attendance.locked && Number(yearOfDay(m.date)) === Number(year));
   const value = list => list.reduce((s, m) => s + (m.kpiLink.counts === 'attendees' ? presentCount(m) : 1), 0);
   const inQ = held.filter(m => quarterOf(m.date) === Number(quarter));
   const ytd = held.filter(m => quarterOf(m.date) <= Number(quarter));

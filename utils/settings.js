@@ -1,11 +1,15 @@
 // Congregation details shown on report letterheads. Stored as a
 // single JSON file (not the array-based db.js store, since there's only ever
 // one settings record) so it survives restarts and is editable from the app
-// instead of being hardcoded in utils/pdf.js.
+// instead of being hardcoded.
 const fs = require('fs');
 const path = require('path');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
+// Beside the records, wherever those are (utils/db.js): a test pointed at a
+// throwaway copy with AOTC_DATA_DIR used to write THIS file into the live data/.
+const DATA_DIR = process.env.AOTC_DATA_DIR
+  ? path.resolve(process.env.AOTC_DATA_DIR)
+  : path.join(__dirname, '..', 'data');
 const SETTINGS_PATH = path.join(DATA_DIR, 'settings.json');
 
 const DEFAULTS = {

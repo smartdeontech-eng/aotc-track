@@ -3,7 +3,7 @@
 // service-worker and shell work jsdom cannot honour), so the handful of
 // globals it provides are stubbed to their real behaviour.
 process.env.AOTC_DATA_DIR = process.env.HOME + '/sbx';
-const path=require('path'), fs=require('fs'); const root=process.env.HOME+'/mnt/aotc-track';
+const path=require('path'), fs=require('fs'); const root=require('path').join(__dirname, '..');
 const { JSDOM } = require(path.join(root,'node_modules/jsdom'));
 const authPath=require.resolve(path.join(root,'middleware/auth')); const realAuth=require(authPath);
 let CURRENT={id:1,name:'Accounts Clerk',role:'accounts',permissions:['finance.weekly']};
@@ -34,6 +34,7 @@ const server=app.listen(0, async () => {
       if(!r.ok){const e=new Error((d&&d.error)||'Something went wrong.'); e.status=r.status; throw e;}
       return d;
     };
+    w.toLocalDate=v=>v instanceof w.Date?v:new w.Date(Number(String(v).slice(0,4)),Number(String(v).slice(5,7))-1,Number(String(v).slice(8,10))); // as app.js has it
     w.esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
     w.toast=()=>{}; w.reopenButtonHtml=(k,t,l)=>`<button data-reopen-kind="${k}">${l||'Request to reopen'}</button>`; w.confirmDialog=async()=>true; w.isElevated=u=>['admin','localadmin'].includes(u.role);
     w.requireAuthAndRenderShell=async()=>user;

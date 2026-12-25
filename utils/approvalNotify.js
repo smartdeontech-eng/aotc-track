@@ -5,6 +5,7 @@
 const db = require('./db');
 const { activeUsers } = require('./accountStatus');
 const { sendMail } = require('./mailer');
+const { esc } = require('./html');
 const { sendSms } = require('./sms');
 const push = require('./push');
 
@@ -28,7 +29,7 @@ function notifyUser(user, subject, text, opts = {}) {
     sendMail({
       to: user.email,
       subject: `AOTC Track — ${subject}`,
-      html: `<p>${text}</p>${link ? `<p><a href="${link}">Open in AOTC Track</a></p>` : ''}`,
+      html: `<p>${esc(text)}</p>${link ? `<p><a href="${link}">Open in AOTC Track</a></p>` : ''}`,
     }).catch(() => {});
   }
   if (sms && user.phone) {

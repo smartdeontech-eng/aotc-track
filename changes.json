@@ -1,5 +1,9 @@
 [
   [
+    "0.4.52",
+    "A check of the whole app. Safer sign-in: a one-time password's “choose your own password” step now works only once. The “forgot my login email” form can no longer put its own links or formatting into the email the administrators receive. Saving a section of the minutes, and motions, always use the app's own copy of the minutes engine. On User Accounts, the Session and Elections rights have their own headings instead of sitting under “Other”. Year and quarter are read from the calendar day whatever clock the computer keeps. About 900 lines of invoice, job-card and stock code left over from another app are gone."
+  ],
+  [
     "0.4.51",
     "The chair changing hands in the minutes. When someone else opens and constitutes the meeting and the Chairman takes over later (or the Chairman steps aside for an item and takes it back), record it under Constitution: before which item, from whom, to whom, and optionally the time and why. The minutes say it at that point — \u201cAt this point, Rev A handed over the chair to Rev Dr B, as the Chairman had arrived.\u201d — and a tick writes \u201cIn the absence of the Chairman, \u2026 duly constituted the Session\u201d. Whoever is in the chair at the close signs as Chairman; in an emergency choose someone else. The same on committee and group executive minutes."
   ],

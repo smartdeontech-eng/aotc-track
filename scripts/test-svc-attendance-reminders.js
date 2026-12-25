@@ -2,7 +2,7 @@
 // (Dec 2026). Covers the escalation reminders (utils/reminders.js) and the pushes
 // the attendance page sends (routes/attendance.js). Throwaway data in $HOME/sbx.
 process.env.AOTC_DATA_DIR = process.env.HOME + '/sbx';
-const path = require('path'); const root = process.env.HOME + '/mnt/aotc-track';
+const path = require('path'); const root = require('path').join(__dirname, '..');
 let fail = 0, n = 0; const ok = (c, m) => { n++; console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fail++; };
 const head = t => console.log('\n── ' + t);
 

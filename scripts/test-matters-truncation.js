@@ -2,7 +2,7 @@
 // "Claude did not return a usable list": the answer hit the length cap and the
 // half-written JSON would not parse. Claude is stubbed here (no API calls).
 process.env.ANTHROPIC_API_KEY = 'test-key';
-const path = require('path'); const root = process.env.HOME + '/mnt/aotc-track';
+const path = require('path'); const root = require('path').join(__dirname, '..');
 const ai = require(path.join(root, 'utils/aiAssist'));
 let fail = 0, n = 0; const ok = (c, m) => { n++; console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fail++; };
 let reply = null, lastBody = null;

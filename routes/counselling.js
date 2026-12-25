@@ -8,6 +8,7 @@ const { requireAuth, requirePermission } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
 const { sendSms } = require('../utils/sms');
 const { sendMail } = require('../utils/mailer');
+const { esc } = require('../utils/html');
 
 const { actor } = require('../utils/scope');
 function allowed(req) {
@@ -109,7 +110,7 @@ router.post('/cases/:id/assign', requireAuth, requirePermission('counselling.man
   // notify the counsellor (never includes client details in the SMS)
   const msg = `PCG-AOTC: You have been assigned a ${rec.type} counselling case. Kindly contact the CFL secretary for details. God bless you.`;
   try { if (counsellor.phone) await sendSms({ to: counsellor.phone, message: msg }); } catch (e) {}
-  try { if (counsellor.email) await sendMail({ to: counsellor.email, subject: 'Counselling case assigned', html: `<p>${msg}</p>` }); } catch (e) {}
+  try { if (counsellor.email) await sendMail({ to: counsellor.email, subject: 'Counselling case assigned', html: `<p>${esc(msg)}</p>` }); } catch (e) {}
   logActivity({ ...actor(req), action: `Assigned case to ${counsellor.name}`, entityType: 'counselling_case', entityId: rec.id, entityLabel: `${rec.type} case #${rec.id}` });
   res.json(updated);
 });

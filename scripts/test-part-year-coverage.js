@@ -1,5 +1,5 @@
 process.env.AOTC_DATA_DIR = process.env.HOME + '/sbx';
-const path=require('path'), fs=require('fs'); const root=process.env.HOME+'/mnt/aotc-track';
+const path=require('path'), fs=require('fs'); const root=require('path').join(__dirname, '..');
 const { JSDOM } = require(path.join(root,'node_modules/jsdom'));
 const authPath=require.resolve(path.join(root,'middleware/auth')); const realAuth=require(authPath);
 let CURRENT={id:1,role:'accounts',name:'Clerk',permissions:['finance.weekly','finance.quarterly']};
@@ -49,6 +49,7 @@ const server=app.listen(0, async () => {
   w.api=async(p,o={})=>{const rr=await fetch(base+p,{method:o.method||'GET',headers:{'Content-Type':'application/json'},body:o.body?JSON.stringify(o.body):undefined});
     const d=(rr.headers.get('content-type')||'').includes('application/json')?await rr.json():null;
     if(!rr.ok){const e=new Error((d&&d.error)||'err');e.status=rr.status;throw e;} return d;};
+  w.toLocalDate=v=>v instanceof w.Date?v:new w.Date(Number(String(v).slice(0,4)),Number(String(v).slice(5,7))-1,Number(String(v).slice(8,10))); // as app.js has it
   w.esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   w.toast=()=>{}; w.reopenButtonHtml=(k,t,l)=>`<button data-reopen-kind="${k}">${l||'Request to reopen'}</button>`; w.confirmDialog=async()=>true; w.isElevated=u=>['admin','localadmin'].includes(u.role);
   w.requireAuthAndRenderShell=async()=>CLERK; w.CSS={escape:s=>String(s).replace(/[^a-zA-Z0-9_-]/g,'\\$&')};

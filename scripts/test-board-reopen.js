@@ -1,5 +1,5 @@
 process.env.AOTC_DATA_DIR = process.env.HOME + '/sbx';
-const path=require('path'), fs=require('fs'); const root=process.env.HOME+'/mnt/aotc-track';
+const path=require('path'), fs=require('fs'); const root=require('path').join(__dirname, '..');
 const { JSDOM } = require(path.join(root,'node_modules/jsdom'));
 const authPath=require.resolve(path.join(root,'middleware/auth')); const realAuth=require(authPath);
 let CURRENT=null;

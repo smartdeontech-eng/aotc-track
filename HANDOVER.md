@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **25 Dec 2026** (0.4.52: a check of the whole app — built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -116,10 +116,10 @@ GitHub from 18 Nov 2026).
   A collection with no rows reads `data/<c>.json` in (once) and moves it to `data/json-before-sqlite/`.
   **Outside production it refuses to open the project's own data/** unless `AOTC_LOCAL_DB=1`; tests use
   `AOTC_DATA_DIR`. Way back: `scripts/sqlite-export.js`. Detail: `claude/sqlite-store.md`.
-- **`utils/settings.js` does NOT honour `AOTC_DATA_DIR`** — it writes to a hardcoded
-  `data/settings.json`. Anything stored through it cannot be exercised in a test
-  without touching live settings. Put new config in the ordinary db store instead.
-  (Worth fixing; left alone so far.)
+- **`utils/settings.js`** keeps `settings.json` beside the records: `AOTC_DATA_DIR` when set
+  (since 0.4.52; before, a test wrote the live file), else `data/`.
+- **The minutes engine is `utils/minutesLib.js`**, never `require('@deontech/minutes')`: a release
+  does not run `npm install`, so only the app's own copy (`lib/deontech-minutes`) is sure to be there.
 - **Frontend** — plain `<script src>` tags, no bundler. `app.js` loads first and
   defines the shell, `api()`, `esc()`, `toast()`, `confirmDialog()`, `isElevated()`,
   `requireAuthAndRenderShell()`, `money()`, the date helpers and `NAV_ITEMS`.
@@ -248,6 +248,24 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
 
+### Built 25 Dec 2026 — 0.4.52: a check of the whole app
+
+- **Sign-in:** `/login/complete-password-change` works once (it could set the password again for ten
+  minutes) and refuses a switched-off account; a password that is not text is a wrong password, not a 500.
+- **Emails:** what people type is escaped (`utils/html.js` `esc`). The public "forgot my login email" form
+  could put a stranger's link into the administrators' inbox, from the church's own address.
+- **Minutes engine:** five places loaded `@deontech/minutes` from node_modules, which a release never
+  installs; where it is missing, saving a section of the minutes answered 500. All use `minutesLib` now.
+  Whether the live server had the package was not checked.
+- **Tests cannot reach real people:** `server.js` drops the live SMS, email, push, AI and Pulse keys that
+  come from `.env` when `AOTC_DATA_DIR` is set and it is not production.
+- **Removed:** `utils/pdf.js` and the invoice, payment, job-card, packing-list and stock emails and text
+  (about 380 lines), called by nothing.
+- Settings beside the records in use; calendar years and quarters from the day itself; User Accounts headings.
+- **Tests:** `scripts/test-hardening.js` 13/13. All 48 suites green, the four long-standing failures
+  included, plus `test/*.test.js` 16/16. Suites find the app from their own folder (no `$HOME/mnt`).
+  `data/` md5-identical. Golden minutes unchanged.
+
 ### Built 9 Dec 2026 — 0.4.51: the chair changing hands in the minutes
 
 - The user: the person who constitutes the Session isn't always the one who chairs to the end — the
@@ -276,8 +294,7 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   preview, saved, nothing past the card, no errors; committee page at 1280/390 — sentence, signer
   default, saved, PDF builds, Word carries the sentence at the right item.
 - **Unrelated, noticed:** `meeting-minutes-check.js` times out on `#attCard` (the page lost it when
-  tabs were added — the check is stale); `test-elections.js` fails in the repo folder only because
-  `.env` there sends real SMS (passes from a clean export).
+  tabs were added — the check is stale).
 
 ### Built 6 Dec 2026 — 0.4.50: special meetings (trainings for chosen people); congregation reminders fixed
 
@@ -553,9 +570,8 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   Test: `scripts/test-attendance-coordinator.js` 22/22.
 - Not changed: the meeting reminders, quarter-end and finance-weekly families (finance already
   chases only whoever's turn it is).
-- Found, pre-existing, NOT fixed: `session.manage` and `elections.manage` are declared in
-  `middleware/auth.js` but missing from `PERM_GROUPS` in `page-users.js`, so nobody can be granted
-  them (trap 4 again). This is why `test-permission-pages` fails its "Other" bucket check.
+- `session.manage` and `elections.manage` were under "Other" on User Accounts (they could be granted,
+  whatever this note used to say); they have headings of their own since 0.4.52.
 
 ### Built 22 Nov 2026 — 0.4.39: statement PDF layout; target colours
 
@@ -1217,11 +1233,8 @@ must never be disturbed; "I didn't mean to write" is not evidence.
     concatenation inside those blocks, always.
 14. **`innerHTML` re-escapes attribute quotes.** A regex for `"meetingId":7` over
     serialised HTML fails on `&quot;meetingId&quot;:7`. Parse the attribute instead.
-15. **Two pre-existing `test-dates.js` source-scan failures** (`routes/meetings.js:486`
-    builds a year from `new Date(rec.date)`; `page-finance-weekly.js` hand-rolls
-    `+ 'T00:00:00'` instead of using the shared helper). Harmless while the server sits
-    in Accra at UTC+0; latent everywhere else. Neither was introduced by recent work —
-    do not assume a fresh failure when the scan goes red.
+15. **A calendar day through `new Date(day).getFullYear()`** is last year on 1 January west of Greenwich.
+    Use `yearOfDay` / `quarterOfDay` in `utils/dates.js`. (`test-dates.js` has been green since 0.4.52.)
 
 16. **An archive with no way back.** The red Archive button sat beside Edit for 30 secretaries
     and nothing could restore an archived group, so the Choir was re-created as a twin. Any
@@ -1264,6 +1277,12 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 ---
 
 ## 9. Outstanding
+
+### 0.4.52 a check of the whole app — built, not deployed (25 Dec 2026)
+
+Carries 0.4.39–0.4.51 if they are not out yet. Release with `push.sh`. Check: About shows 0.4.52; open a
+draft set of Session minutes, change a word in a section and save; User Accounts → edit someone → "The
+Session" right is under Session & Correspondence and Elections has its own heading.
 
 ### 0.4.48 phone tab bar stays at the bottom — built, not deployed (6 Dec 2026)
 

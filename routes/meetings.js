@@ -14,7 +14,7 @@ const multer = require('multer');
 const db = require('../utils/db');
 const CC = require('../utils/chairChanges');
 const { activeUsers } = require('../utils/accountStatus');
-const { toLocalDate } = require('../utils/dates');
+const { toLocalDate, yearOfDay, quarterOfDay } = require('../utils/dates');
 const { requireAuth, requirePermission, canManageAllEntities } = require('../middleware/auth');
 const { sendPushToEntityUsers, sendPushByContacts } = require('../utils/push');
 const { sendMail } = require('../utils/mailer');
@@ -166,7 +166,7 @@ function canManageMeeting(req, rec) {
   const ent = userEntity(req);
   return !!(ent && ent.type === rec.entityType && Number(ent.id) === Number(rec.entityId));
 }
-function quarterOf(dateStr) { return Math.floor(new Date(dateStr).getMonth() / 3) + 1; }
+function quarterOf(dateStr) { return quarterOfDay(dateStr); }
 function num(v) { return v === '' || v === null || v === undefined ? 0 : Number(v) || 0; }
 
 // A group holds two different kinds of meeting:
@@ -320,7 +320,7 @@ router.post('/special', requireAuth, async (req, res) => {
     invitees, audiences, rsvps: {}, kpiLink,
     inviteStatus: isPast || approver ? 'approved' : 'pending',
     ...(approver || isPast ? { inviteDecidedBy: user.name, inviteDecidedAt: new Date().toISOString() } : {}),
-    year: new Date(date).getFullYear(), quarter: quarterOf(date),
+    year: yearOfDay(date), quarter: quarterOf(date),
     status: isPast ? 'held' : 'scheduled', attendance: null, minutes: null,
     conflicts: conflicts.venueClash ? conflicts : null,
     createdBy: user.name, createdById: user.id,
@@ -427,7 +427,7 @@ router.post('/', requireAuth, requirePermission('meetings.manage'), async (req, 
       : 'general',
     audience: isCongregation ? audience : null,
     audienceEntities: isCongregation && audience === 'custom' ? audienceEntities : null,
-    year: new Date(date).getFullYear(), quarter: quarterOf(date),
+    year: yearOfDay(date), quarter: quarterOf(date),
     status: isPast ? 'held' : 'scheduled',
     attendance: null, minutes: null,
     conflicts: hasConflict ? conflicts : null,
@@ -513,7 +513,7 @@ router.put('/:id', requireAuth, requirePermission('meetings.manage'), async (req
     venueName: venue ? venue.name : (newMode === 'online' ? 'Online' : ''),
     mode: newMode, link: link !== undefined ? String(link).trim() : rec.link,
     agenda: newAgenda,
-    year: new Date(newDate).getFullYear(), quarter: quarterOf(newDate),
+    year: yearOfDay(newDate), quarter: quarterOf(newDate),
     conflicts: hasConflict ? conflicts : null,
   });
   logActivity({ ...actor(req), action: 'Edited scheduled meeting', entityType: 'meeting', entityId: rec.id, entityLabel: `${updated.entityName} ${updated.date} ${updated.time}` });
@@ -601,7 +601,7 @@ router.post('/:id/attendance', requireAuth, requirePermission('attendance.manage
     const existing = db.findOne('group_attendance', g => g.date === rec.date && Number(g.entityId) === Number(rec.entityId));
     const payload = {
       entityType: 'group', entityId: Number(rec.entityId), ownerCode: group.code, date: rec.date,
-      year: new Date(rec.date).getFullYear(), quarter: quarterOf(rec.date),
+      year: yearOfDay(rec.date), quarter: quarterOf(rec.date),
       ...counts, meetingId: rec.id, enteredBy: actor(req).userName,
     };
     const log = existing ? db.update('group_attendance', existing.id, payload) : db.insert('group_attendance', payload);
@@ -1104,7 +1104,7 @@ function canViewMeeting(req, rec) {
 }
 function mmClean(v, max) { return String(v == null ? '' : v).trim().slice(0, max); }
 function mmRows(list) {
-  const { cleanMotions } = require('@deontech/minutes');
+  const { cleanMotions } = require('../utils/minutesLib');
   return (Array.isArray(list) ? list : []).slice(0, 60).map(r => {
     const out = { subject: mmClean(r && r.subject, 200), body: mmClean(r && r.body, 20000), action: mmClean(r && r.action, 400) };
     const motions = cleanMotions(r && r.motions);
@@ -1221,7 +1221,7 @@ const COMMITTEE_SECTIONS = {
   closure: { prefix: true },
 };
 function minutesRows(rec, doc) {
-  const MIN = require('@deontech/minutes');
+  const MIN = require('../utils/minutesLib');
   // Times print as "6:30 pm", whatever form they were typed in (Oct 2026).
   const p = { ...effectiveProceedings(rec, doc) };
   ['commencedAt', 'constitutedAt', 'closedAt'].forEach(k => { if (p[k]) p[k] = MIN.minuteTime(p[k]); });

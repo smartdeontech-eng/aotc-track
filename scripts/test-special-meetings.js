@@ -6,7 +6,7 @@
 // congregation-meeting reminder fix; the KPI link. Throwaway data in $HOME/sbx.
 process.env.AOTC_DATA_DIR = process.env.HOME + '/sbx';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(48);
-const path = require('path'), fs = require('fs'); const root = process.env.HOME + '/mnt/aotc-track';
+const path = require('path'), fs = require('fs'); const root = require('path').join(__dirname, '..');
 let fail = 0, n = 0; const ok = (c, m) => { n++; console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fail++; };
 const head = t => console.log('\n── ' + t);
 const authPath = require.resolve(path.join(root, 'middleware/auth')); const realAuth = require(authPath);

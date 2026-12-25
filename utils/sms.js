@@ -90,7 +90,7 @@ async function sendSms({ to, phoneCountry, message }) {
     console.log(`[sms] sent to ${recipient}`);
     return data;
   } catch (err) {
-    // Never let an SMS failure break the business action (e.g. marking an invoice paid).
+    // Never let an SMS failure break the business action (e.g. recording attendance).
     console.error(`[sms] failed to send to ${recipient}:`, err.message);
     logNotification({
       level: 'error', source: 'sms',
@@ -100,24 +100,5 @@ async function sendSms({ to, phoneCountry, message }) {
     return { error: err.message };
   }
 }
-
-function money(n, symbol) {
-  return (symbol || '₵') + Number(n || 0).toFixed(2);
-}
-
-// Texted to the client when a service-request job generates its invoice —
-// many clients are SMS-first, and email only reaches those with an address
-// on file.
-async function sendServiceInvoiceSms(invoice) {
-  if (!invoice.customerPhone) return { skipped: 'no-customer-phone' };
-  const { getSettings } = require('./settings');
-  const currencySymbol = getSettings().currencySymbol;
-  const message = `AOTC Track: Invoice ${invoice.invoiceNumber} for ${money(invoice.total, currencySymbol)} has been prepared for your service request. Thank you!`;
-  return sendSms({ to: invoice.customerPhone, phoneCountry: invoice.customerPhoneCountry, message });
-}
-
-// `payment` is optional context about the specific payment just recorded:
-// { amount, installmentSeq, totalInstallments, balance, fullyPaid }. Omitted
-// (or fullyPaid true) reads as a plain full-payment confirmation.
 
 module.exports = { isConfigured, sendSms, toLocalGhanaFormat };

@@ -25,6 +25,11 @@ function toLocalDate(v) {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
 }
 
+// The year and the quarter a calendar day falls in. `new Date('2026-01-01')
+// .getFullYear()` is 2025 on a clock west of Greenwich, and 1 July lands in Q2.
+function yearOfDay(v) { return toLocalDate(v).getFullYear(); }
+function quarterOfDay(v) { return Math.floor(toLocalDate(v).getMonth() / 3) + 1; }
+
 function isDateOnly(v) {
   return DATE_ONLY_RE.test(String(v == null ? '' : v).trim());
 }
@@ -87,4 +92,4 @@ function reportDueDate(year, quarter) {
   return new Date(Number(year), Number(quarter) * 3, 5, 23, 59, 59, 999);
 }
 
-module.exports = { reportDueDate, toLocalDate, isDateOnly, isSunday, toDayKey, fmtDay, fmtDayLong, assertTimezone, DATE_ONLY_RE };
+module.exports = { yearOfDay, quarterOfDay, reportDueDate, toLocalDate, isDateOnly, isSunday, toDayKey, fmtDay, fmtDayLong, assertTimezone, DATE_ONLY_RE };

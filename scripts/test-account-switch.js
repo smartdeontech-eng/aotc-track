@@ -2,7 +2,7 @@
 // real login, real cookie, real requireAuth. Throwaway data in $HOME/sbx.
 process.env.AOTC_DATA_DIR = process.env.HOME + '/sbx';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(48);
-const path = require('path'), fs = require('fs'); const root = process.env.HOME + '/mnt/aotc-track';
+const path = require('path'), fs = require('fs'); const root = require('path').join(__dirname, '..');
 const bcrypt = require(path.join(root, 'node_modules/bcryptjs'));
 const express = require(path.join(root, 'node_modules/express'));
 const cookieParser = require(path.join(root, 'node_modules/cookie-parser'));

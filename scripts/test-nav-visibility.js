@@ -1,5 +1,5 @@
 const fs=require('fs'), vm=require('vm');
-const src=fs.readFileSync(process.env.HOME+'/mnt/aotc-track/public/js/app.js','utf8');
+const src=fs.readFileSync(require('path').join(__dirname, '..', 'public/js/app.js'),'utf8');
 const i=src.indexOf('const NAV_ITEMS = [');
 const navSrc=src.slice(i, src.indexOf('\n];', i)+3);
 const grab=n=>{const a=src.indexOf('function '+n+'('); let d=0; const j=src.indexOf('{',a);

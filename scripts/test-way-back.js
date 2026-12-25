@@ -3,7 +3,7 @@
 // Loads every shell page with the REAL app.js in jsdom, as a phone, and checks:
 // the bottom tab bar (with More) is drawn, a "‹ Back"/"‹ Home" button sits at
 // the top of every page but Home, and every pop-up box has a Close/Cancel.
-const path = require('path'), fs = require('fs'); const root = process.env.HOME + '/mnt/aotc-track';
+const path = require('path'), fs = require('fs'); const root = require('path').join(__dirname, '..');
 const { JSDOM } = require(path.join(root, 'node_modules/jsdom'));
 let fail = 0, n = 0; const ok = (c, m) => { n++; if (!c) { console.log('  FAIL ' + m); fail++; } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));

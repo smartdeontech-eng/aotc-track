@@ -117,7 +117,7 @@ head('The button itself (app.js)');
     const KINDS = Object.keys(require(path.join(ROOT, 'utils/unlockKinds')).KINDS);
     sites.forEach(([file, kind, field]) => {
       const src = read(file);
-      const call = (src.match(new RegExp("reopenButtonHtml\\('" + kind + "'[^\\n]*")) || [''])[0];
+      const call = (src.match(new RegExp("(?:reopenButtonHtml|askToReopen)\\('" + kind + "'[^\\n]*")) || [''])[0];
       ok(!!call, `${path.basename(file)} asks for '${kind}'`);
       ok(call.includes(field), `  └ and names ${field} in its target`);
     });

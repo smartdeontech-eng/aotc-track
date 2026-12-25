@@ -102,7 +102,7 @@
       if (hh < 1 || hh > 12 || Number(mm) > 59) return all;
       const end = off + all.length;
       // Keep a full stop that ended the sentence ("… at 9 p.m. The family …").
-      const keepStop = /\.$/.test(all) && /^\s+[A-Z]/.test(whole.slice(end)) || /\.$/.test(all) && end === whole.length;
+      const keepStop = /\.$/.test(all) && /^\s+[A-Z_]/.test(whole.slice(end)) || /\.$/.test(all) && end === whole.length;
       return `${hh}:${mm} ${ap.toLowerCase()}m${keepStop ? '.' : ''}`;
     });
   }

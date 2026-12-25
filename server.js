@@ -2,7 +2,14 @@
 // Quarterly Planning & Reporting System.
 // Built on the Smart DeonTech mainframe (Blueprint v2, Modules A–K, M).
 // server.js does wiring only — no business logic.
+const _setHere = new Set(Object.keys(process.env));
 require('dotenv').config({ quiet: true });
+// A run on a throwaway copy of the records (AOTC_DATA_DIR: every test) must not
+// be able to text, email or notify real people. test-elections.js run from this
+// folder did, because .env holds the live keys. Keys a test sets itself stay.
+if (process.env.AOTC_DATA_DIR && process.env.NODE_ENV !== 'production') {
+  for (const k of ['SMS_API_KEY', 'SMTP_HOST', 'VAPID_PRIVATE_KEY', 'ANTHROPIC_API_KEY', 'PULSE_APP_TOKEN']) if (!_setHere.has(k)) delete process.env[k];
+}
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const helmet = require('helmet');

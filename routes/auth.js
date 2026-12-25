@@ -12,6 +12,7 @@ const {
   SESSION_ROLE_PRESETS, resolveSessionPreset,
 } = require('../middleware/auth');
 const { sendPasswordResetEmail, sendForgotEmailRequest, sendMail } = require('../utils/mailer');
+const { esc } = require('../utils/html');
 const { sendSms } = require('../utils/sms');
 const { notifyApprovers, notifyUser } = require('../utils/approvalNotify');
 const { logNotification } = require('../utils/notifications');
@@ -273,7 +274,11 @@ function chooseOtpChannel(user, identifier) {
 }
 
 router.post('/login', (req, res) => {
-  const { email, password, remember } = req.body; // `email` field carries email OR phone
+  const { remember } = req.body; // `email` field carries email OR phone
+  // Text only: a number or a list here made the password check throw (a 500)
+  // instead of being a wrong password.
+  const email = typeof req.body.email === 'string' ? req.body.email : '';
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
   const ip = clientIp(req);
   const userAgent = req.get('user-agent') || '';
 
@@ -337,7 +342,10 @@ router.post('/login/complete-password-change', (req, res) => {
   }
 
   const user = db.findById('users', payload.id);
-  if (!user) return res.status(401).json({ error: 'Please log in again.' });
+  // Once only: the step stays valid for ten minutes, and must not be able to
+  // set the password a second time once the person has chosen their own.
+  if (!user || !user.mustChangePassword) return res.status(401).json({ error: 'This step was already used. Please log in again.' });
+  if (isDisabled(user)) return res.status(403).json({ error: DISABLED_MESSAGE, disabled: true });
 
   const result = validatePassword(newPassword, { email: user.email, name: user.name });
   if (!result.valid) {
@@ -551,7 +559,7 @@ function applyProfileChange(req, res, user, patch, emailChanged, oldEmail) {
     sendMail({
       to: oldEmail,
       subject: 'Your AOTC Track login email was changed',
-      html: `<p>The login email on your AOTC Track account (${user.name}) was just changed from this address to <strong>${updated.email}</strong>.</p><p>If this was you, no action is needed. If it wasn't, contact another administrator immediately — password resets and account recovery will go to the new address from now on.</p>`,
+      html: `<p>The login email on your AOTC Track account (${esc(user.name)}) was just changed from this address to <strong>${esc(updated.email)}</strong>.</p><p>If this was you, no action is needed. If it wasn't, contact another administrator immediately — password resets and account recovery will go to the new address from now on.</p>`,
     }).catch(err => console.error('[profile-email-change-notice]', err.message));
     logNotification({
       level: 'warning', source: 'security',
@@ -1535,8 +1543,8 @@ router.post('/access-requests/:id/approve', ...accessApprover, async (req, res) 
     if (rec.email) await sendMail({
       to: rec.email,
       subject: 'AOTC Track — your account is ready',
-      html: `<p>Hello ${rec.name},</p><p>An account has been created for you on AOTC Track.</p>`
-        + `<p><b>Sign in:</b> <a href="${loginUrl}">${loginUrl}</a><br><b>Email:</b> ${rec.email}<br><b>Temporary password:</b> '${password}'</p>`
+      html: `<p>Hello ${esc(rec.name)},</p><p>An account has been created for you on AOTC Track.</p>`
+        + `<p><b>Sign in:</b> <a href="${loginUrl}">${loginUrl}</a><br><b>Email:</b> ${esc(rec.email)}<br><b>Temporary password:</b> '${esc(password)}'</p>`
         + `<p>For your security you'll be asked to set your own password the first time you log in.</p>`,
     });
   } catch (e) {}

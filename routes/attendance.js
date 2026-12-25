@@ -18,7 +18,7 @@ const { requireAuth, requirePermission } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
 const push = require('../utils/push');
 const { attendanceCoordinatorIds } = require('../utils/attendanceCoordinators');
-const { toLocalDate } = require('../utils/dates');
+const { toLocalDate, yearOfDay, quarterOfDay } = require('../utils/dates');
 const { sortGroups } = require('../utils/groupOrder');
 
 const SECTIONS = ['cs', 'jy', 'adult'];
@@ -72,12 +72,12 @@ function mergeSectionCounts(date, service, section, values) {
   });
   counts[section] = clean;
   return db.insert('service_attendance', {
-    date, service, year: new Date(date).getFullYear(), quarter: quarterOf(date), counts, enteredBy: '',
+    date, service, year: yearOfDay(date), quarter: quarterOf(date), counts, enteredBy: '',
   });
 }
 
 const { actor, userEntity, isAdmin, isClerkOrAdmin } = require('../utils/scope');
-function quarterOf(d) { return Math.floor(new Date(d).getMonth() / 3) + 1; }
+function quarterOf(d) { return quarterOfDay(d); }
 function n(v) { return v === '' || v === null || v === undefined ? 0 : Number(v) || 0; }
 
 // ============ Sectioned Sunday flow ============
@@ -142,7 +142,7 @@ router.post('/days', requireAuth, (req, res) => {
   }
   const payload = {
     date, shape,
-    year: new Date(date).getFullYear(), quarter: quarterOf(date),
+    year: yearOfDay(date), quarter: quarterOf(date),
     status: 'open',
     sections: existing ? existing.sections : emptySectionState(),
     setBy: actor(req).userName,
@@ -210,7 +210,7 @@ router.post('/bible-study', requireAuth, (req, res) => {
       if (s === 'jy') { counts[s].leadersMale = 0; counts[s].leadersFemale = 0; }
     });
     rec = db.insert('service_attendance', {
-      date, service, year: new Date(date).getFullYear(), quarter: quarterOf(date),
+      date, service, year: yearOfDay(date), quarter: quarterOf(date),
       counts, bibleStudy: !!held, enteredBy: actor(req).userName,
     });
   }
@@ -368,7 +368,7 @@ router.put('/services', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'This date already has a joint-service entry. Delete it first if the day actually had two services.' });
   }
   const existing = db.findOne('service_attendance', s => s.date === date && s.service === service);
-  const payload = { date, service, year: new Date(date).getFullYear(), quarter: quarterOf(date), counts, enteredBy: actor(req).userName };
+  const payload = { date, service, year: yearOfDay(date), quarter: quarterOf(date), counts, enteredBy: actor(req).userName };
   const rec = existing ? db.update('service_attendance', existing.id, payload) : db.insert('service_attendance', payload);
   logActivity({ ...actor(req), action: 'Recorded service attendance', entityType: 'service_attendance', entityId: rec.id, entityLabel: `${date} ${service}` });
   res.json(rec);
@@ -416,7 +416,7 @@ router.put('/groups', requireAuth, requirePermission('attendance.manage'), (req,
   const existing = db.findOne('group_attendance', g => g.date === date && Number(g.entityId) === entId);
   const payload = {
     entityType: 'group', entityId: entId, ownerCode: group.code, date,
-    year: new Date(date).getFullYear(), quarter: quarterOf(date),
+    year: yearOfDay(date), quarter: quarterOf(date),
     membersMale: n(req.body.membersMale), membersFemale: n(req.body.membersFemale),
     onlineMale: n(req.body.onlineMale), onlineFemale: n(req.body.onlineFemale),
     enteredBy: actor(req).userName,

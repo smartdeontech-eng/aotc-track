@@ -34,13 +34,13 @@ function ymd(d) {
 // Snap any date to the Sunday of its week. The return is kept per Sunday, and
 // silently correcting beats an error message for someone who tapped Monday.
 function sundayOf(dateStr) {
-  const d = dateStr ? new Date(dateStr + 'T00:00:00') : new Date();
+  const d = dateStr ? toLocalDate(dateStr) : new Date();
   if (isNaN(d)) return ymd(new Date());
   d.setDate(d.getDate() - d.getDay());
   return ymd(d);
 }
-const shortDay = s => new Date(s + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-const longDay = s => new Date(s + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const shortDay = s => toLocalDate(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const longDay = s => toLocalDate(s).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 const STATUS = {
   draft: { label: 'Draft', cls: 'badge-idle' },

@@ -2,7 +2,7 @@
 // Runs against a throwaway copy of data/ (AOTC_DATA_DIR), never the real one.
 process.env.AOTC_DATA_DIR = process.env.HOME + '/sbx';
 const path = require('path'), fs = require('fs'), vm = require('vm');
-const root = process.env.HOME + '/mnt/aotc-track';
+const root = require('path').join(__dirname, '..');
 const authPath = require.resolve(path.join(root, 'middleware/auth'));
 const realAuth = require(authPath);
 let CURRENT = null;

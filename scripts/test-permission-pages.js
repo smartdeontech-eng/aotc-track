@@ -2,7 +2,7 @@
 // (sensitive marking, "vs role" badge, Who-can-do-what, own-account lock) and
 // the Goals page (secretaries get "Propose change" on their own goals only).
 // app.js is not loaded; its globals are stubbed. No server — the API is faked.
-const path = require('path'), fs = require('fs'); const root = process.env.HOME + '/mnt/aotc-track';
+const path = require('path'), fs = require('fs'); const root = require('path').join(__dirname, '..');
 const { JSDOM } = require(path.join(root, 'node_modules/jsdom'));
 const { PERMISSIONS, ROLE_DEFAULT_PERMISSIONS, SENSITIVE_PERMISSIONS } = (() => { process.env.JWT_SECRET = 'x'.repeat(48); return require(path.join(root, 'middleware/auth')); })();
 let fail = 0, n = 0; const ok = (c, m) => { n++; console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fail++; };
