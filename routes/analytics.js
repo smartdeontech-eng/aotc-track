@@ -6,6 +6,7 @@ const { requireAuth } = require('../middleware/auth');
 
 const { userEntity, canViewAll } = require('../utils/scope');
 const { sortGroups } = require('../utils/groupOrder');
+const serviceDays = require('../utils/serviceDays');
 
 router.get('/dashboard', requireAuth, (req, res) => {
   const now = new Date();
@@ -27,7 +28,10 @@ router.get('/dashboard', requireAuth, (req, res) => {
     byDate[s.date] = (byDate[s.date] || 0) + t;
     (splitByDate[s.date] = splitByDate[s.date] || []).push({ service: s.service, total: t });
   });
-  const attendanceTrend = Object.entries(byDate).slice(-8).map(([date, total]) => ({ date, total }));
+  // The Sunday trend is Sundays: Christmas Day is in the table, not the chart.
+  const special = serviceDays.lookup();
+  const inAverage = serviceDays.averageFilter();
+  const attendanceTrend = Object.entries(byDate).filter(([date]) => inAverage(date)).slice(-8).map(([date, total]) => ({ date, total }));
 
   if (!canViewAll(req)) {
     // ---- entity view ----
@@ -166,7 +170,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
   // eight, but "View details" underneath should account for all of them, not
   // just the ones that happened to fit on the chart.
   const attendanceRecent = Object.entries(byDate)
-    .map(([date, total]) => ({ date, total, services: (splitByDate[date] || []).slice().sort((a, b) => String(a.service).localeCompare(String(b.service))) }))
+    .map(([date, total]) => ({ date, name: (special(date) || {}).name || '', total, services: (splitByDate[date] || []).slice().sort((a, b) => String(a.service).localeCompare(String(b.service))) }))
     .reverse();
 
   res.json({

@@ -20,6 +20,7 @@
 // screen and the figure in the report cannot drift apart.
 const db = require('./db');
 const { sortGroups } = require('./groupOrder');
+const { averageFilter } = require('./serviceDays');
 
 // A KPI literally called "Average Attendance" - CLN-01 and CLN-02 both have
 // one, so the goal CODE is what tells them apart. "Bible Study LEADERS" must
@@ -48,9 +49,11 @@ function statsFor(entityType, entityId, year, quarter) {
       + g2('adult', 'male') + g2('adult', 'female') + g2('adult', 'online');
   };
   // Collapse every service record of a day into one Sunday.
+  // (Christmas Day and the like stay out, unless marked to count.)
+  const inAverage = averageFilter();
   const sundaysIn = list => {
     const byDate = {};
-    list.forEach(r => { byDate[r.date] = (byDate[r.date] || 0) + serviceTotal(r); });
+    list.filter(r => inAverage(r.date)).forEach(r => { byDate[r.date] = (byDate[r.date] || 0) + serviceTotal(r); });
     return Object.entries(byDate).map(([date, total]) => ({ date, total }));
   };
   const summarise = rows => {

@@ -235,6 +235,10 @@ if (require.main === module) {
     const changed = require('./utils/migrations/attendanceNotify2026').run();
     if (changed) console.log(`Attendance coordinator: ${changed.length} Coordinator account(s) given attendance.notify.`);
   } catch (e) { console.error('attendance-notify migration failed (non-fatal):', e.message); }
+  // One-time (Dec 2026): Christmas Day on the list of special service days.
+  try {
+    if (require('./utils/migrations/christmasDay2026').run()) console.log('Attendance: Christmas Day added to the special days.');
+  } catch (e) { console.error('christmas-day migration failed (non-fatal):', e.message); }
   // One-time (Dec 2026): the 0.4.43 'messages.sms' right is gone — take it off accounts.
   try {
     const changed = require('./utils/migrations/messagesSmsRemoved2026').run();

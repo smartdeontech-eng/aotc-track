@@ -52,7 +52,7 @@ function dayStatusBadge(day) {
 // boxes for Male / Female / Online, and the row's total at the end. Divs, not
 // a table, so a phone keeps the three boxes side by side instead of stacking
 // every box on its own line.
-let prevEntries = {}, prevDate = '';
+let prevEntries = {}, prevDate = '', prevName = '';
 function secGridHtml(sec, svc, locked) {
   const def = SEC_DEFS[sec];
   const box = (f, label) => `<input inputmode="numeric" data-num data-c="${sec}.${svc}.${f}" aria-label="${esc(label)}" autocomplete="off" ${locked ? 'disabled' : ''}>`;
@@ -137,6 +137,96 @@ function fill(sec, svc, counts) {
   }));
 }
 
+// ---- Special days (Dec 2026) ----
+// Christmas Day, Good Friday and the like: created here by the Clerk or an
+// admin, then they come up by themselves on their date, as Sundays do.
+let specialDays = [], specialList = [];
+const specialFor = date => specialDays.find(s => s.date === date) || null;
+const dayName = date => { const s = specialFor(date); return s ? s.name : ''; };
+async function loadSpecialDays() {
+  try { const r = await api('/attendance/special-days'); specialDays = r.days || []; specialList = r.list || []; }
+  catch (e) { toast(e.message, true); }
+}
+function addDays(date, n) { const t = toLocalDate(date); t.setDate(t.getDate() + n); return dateInputValue(t); }
+// The next service day either way: the nearest Sunday or special day.
+function stepFrom(date, dir) {
+  const dow = toLocalDate(date).getDay();
+  const sunday = addDays(date, dir > 0 ? 7 - dow : -(dow || 7));
+  const between = specialDays.map(s => s.date).filter(d => dir > 0 ? d > date && d < sunday : d < date && d > sunday).sort();
+  return (dir > 0 ? between[0] : between.pop()) || sunday;
+}
+// What the page opens on: the latest service day, today included.
+function latestServiceDay() {
+  const today = todayInputValue();
+  return [lastSundayInputValue(), ...specialDays.map(s => s.date).filter(d => d <= today)].sort().pop();
+}
+// A special day of the last two weeks that is not locked yet stays in sight,
+// so the Sunday after it does not bury it.
+function paintWaiting() {
+  const el = document.getElementById('daysWaiting');
+  const today = todayInputValue(), from = addDays(today, -14), shown = document.getElementById('sDate').value;
+  const due = specialDays.filter(s => s.date <= today && s.date >= from && s.date !== shown && s.status !== 'confirmed');
+  el.hidden = !due.length;
+  el.innerHTML = due.length ? '<span class="sub">Still to do:</span>' + due.map(s =>
+    `<button type="button" onclick="openDate('${s.date}')">${esc(s.name)} · ${esc(toLocalDate(s.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))}</button>`).join('') : '';
+}
+function openAddDay(editId) {
+  const editing = specialList.find(d => d.id === editId) || null;
+  const shown = document.getElementById('sDate').value;
+  const suggest = shown && toLocalDate(shown).getDay() !== 0 && !specialFor(shown) ? shown : '';
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay app-dialog';
+  overlay.innerHTML = `
+    <form class="modal" role="dialog" aria-modal="true" aria-labelledby="sdTitle" style="max-width:520px; max-height:90vh; overflow:auto;">
+      <h2 id="sdTitle">${editing ? `Change ${esc(editing.name)}` : 'Add a day'}</h2>
+      <p class="sub" style="margin:-8px 0 14px;">${editing ? `${esc(fmtDate(editing.date))}. For another date, remove this day and add it again.` : 'For a service that is not on an ordinary Sunday. It comes up by itself on its date, and you set it up and confirm it as you do a Sunday.'}</p>
+      <div class="field"><label for="sdName">Name</label><input id="sdName" maxlength="60" required autocomplete="off" placeholder="Good Friday" value="${esc(editing ? editing.name : '')}"></div>
+      ${editing ? '' : `<div class="field"><label for="sdDate">Date</label><input type="date" id="sdDate" required value="${suggest}"></div>`}
+      <label class="sd-tick"><input type="checkbox" id="sdYearly" ${editing && editing.yearly ? 'checked' : ''}><span>Comes every year on this date<br><span class="sub">Leave this off for days that move, such as Good Friday.</span></span></label>
+      <label class="sd-tick"><input type="checkbox" id="sdAverage" ${editing && editing.inAverage ? 'checked' : ''}><span>Count it in the average Sunday attendance</span></label>
+      <div class="modal-actions"><button type="button" class="btn btn-secondary" data-x>Cancel</button><button type="submit" class="btn btn-primary">${editing ? 'Save' : 'Add this day'}</button></div>
+      ${editing || !specialList.length ? '' : `<div class="section-title" style="margin-top:22px;"><h3>Days on the list</h3></div>${specialList.map(d => `
+        <div class="sd-row"><div class="sd-what"><b>${esc(d.name)}</b><br><span class="sub">${d.yearly ? `${esc(toLocalDate(d.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }))}, every year` : esc(fmtDate(d.date))}${d.inAverage ? ' · counts in the average' : ''}</span></div>
+          <button type="button" class="btn btn-secondary btn-sm" data-edit="${d.id}">Change</button>
+          <button type="button" class="btn btn-danger btn-sm" data-del="${d.id}">Remove</button></div>`).join('')}`}
+    </form>`;
+  document.body.appendChild(overlay);
+  const form = overlay.querySelector('form'), $ = id => overlay.querySelector('#' + id);
+  const close = () => { document.removeEventListener('keydown', onKey); overlay.remove(); };
+  const onKey = e => { if (e.key === 'Escape' && document.body.lastElementChild === overlay) close(); };
+  document.addEventListener('keydown', onKey);
+  overlay.addEventListener('mousedown', e => { if (e.target === overlay) close(); });
+  overlay.querySelector('[data-x]').onclick = close;
+  overlay.querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => { close(); openAddDay(Number(b.dataset.edit)); }; });
+  overlay.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
+    const d = specialList.find(x => x.id === Number(b.dataset.del));
+    if (!await confirmDialog(`Remove ${d.name}? It will not come up any more. Figures already recorded for it are kept.`, { title: 'Remove this day', okText: 'Remove', danger: true })) return;
+    try { await api('/attendance/special-days/' + d.id, { method: 'DELETE' }); close(); toast(`${d.name} removed.`); await refreshAfterDays(); }
+    catch (e) { toast(e.message, true); }
+  }; });
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]'); btn.disabled = true;
+    const body = { name: $('sdName').value, yearly: $('sdYearly').checked, inAverage: $('sdAverage').checked };
+    if (!editing) body.date = $('sdDate').value;
+    try {
+      const rec = await api('/attendance/special-days' + (editing ? '/' + editing.id : ''), { method: editing ? 'PUT' : 'POST', body });
+      close();
+      const later = !editing && rec.date > todayInputValue();
+      toast(editing ? `${rec.name} saved.` : later ? `${rec.name} added. It comes up by itself on ${fmtDate(rec.date)}.` : `${rec.name} added.`);
+      await refreshAfterDays(!editing && !later ? rec.date : '');
+    } catch (err) { btn.disabled = false; toast(err.message, true); }
+  };
+  $('sdName').focus();
+}
+// Unsaved figures on the open day are left alone: only a day with none is redrawn.
+async function refreshAfterDays(goTo) {
+  await loadSpecialDays();
+  if (goTo) document.getElementById('sDate').value = goTo;
+  if (goTo || !dirtySecs.size) await loadDay();
+  paintDateLabel(); paintWaiting(); loadRecent(); loadOverview();
+}
+
 // ---- Day rendering ----
 function paintDateLabel() {
   const v = document.getElementById('sDate').value;
@@ -146,8 +236,9 @@ function paintDateLabel() {
   const d = toLocalDate(v);
   const today = lastSundayInputValue();
   // Sunday itself is "today"; Monday to Saturday it is "last Sunday".
-  const tag = v === today ? (v === dateInputValue(new Date()) ? ' · today' : ' · last Sunday') : '';
-  el.innerHTML = `<span class="long">${esc(d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + tag)}</span><span class="short">${esc(d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', '') + tag)}</span>`;
+  const name = dayName(v);
+  const tag = v === dateInputValue(new Date()) ? ' · today' : v === today ? ' · last Sunday' : '';
+  el.innerHTML = `<span class="long">${esc((name ? name + ' · ' : '') + d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + tag)}</span><span class="short">${esc((name ? name + ' · ' : '') + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', '') + tag)}</span>`;
 }
 let shownDate = '';
 async function loadDay() {
@@ -155,7 +246,7 @@ async function loadDay() {
   const date = input.value;
   if (!date) return;
   if (dirtySecs.size && shownDate && date !== shownDate
-    && !await confirmDialog('You have figures that are not saved yet. Leave this Sunday without saving them?', { title: 'Unsaved figures', okText: 'Leave without saving', cancelText: 'Stay' })) {
+    && !await confirmDialog('You have figures that are not saved yet. Leave this day without saving them?', { title: 'Unsaved figures', okText: 'Leave without saving', cancelText: 'Stay' })) {
     input.value = shownDate; paintDateLabel(); return;
   }
   shownDate = date;
@@ -163,8 +254,11 @@ async function loadDay() {
   const r = await api('/attendance/days?date=' + encodeURIComponent(date));
   currentDay = r.day; currentEntries = r.entries || {}; currentBible = r.bible || {};
   prevEntries = (r.prev && r.prev.entries) || {}; prevDate = (r.prev && r.prev.date) || '';
+  prevName = (r.prev && r.prev.name) || '';
+  const known = specialFor(date); if (known) known.status = currentDay ? currentDay.status : null;
   dirtySecs.clear();
   renderDay();
+  paintWaiting();
 }
 
 function renderDay() {
@@ -190,7 +284,7 @@ function renderDay() {
     progress.innerHTML = '';
     hint.style.display = '';
     hint.innerHTML = myAccess.clerk
-      ? `<b>How did ${esc(fmtDate(date))} run?</b><p class="sub" style="margin:6px 0 0;">Choose <b>Joint service</b> or <b>1st + 2nd services</b> above. The section recorders are told, and can then enter their figures.</p>`
+      ? `<b>How did ${dayName(date) ? `${esc(dayName(date))}, ` : ''}${esc(fmtDate(date))} run?</b><p class="sub" style="margin:6px 0 0;">Choose <b>Joint service</b> or <b>1st + 2nd services</b> above. The section recorders are told, and can then enter their figures.</p>`
       : `<b>This day has not been set up yet.</b>
         <p class="sub" style="margin:6px 0 10px;">The Session Clerk needs to set ${esc(fmtDate(date))} as joint or 1st + 2nd services before you can enter your section.</p>
         <button class="btn btn-secondary btn-sm" type="button" onclick="requestSetup()">Notify the Session Clerk</button>`;
@@ -255,7 +349,7 @@ function renderDay() {
         <div class="sv-sectot"><b data-secall="${sec}">0</b><span>${services.length > 1 ? 'both services' : 'total'}</span></div>
       </div>
       <div class="sv-svcs">${grids}</div>
-      ${prevDate && !lockedForMe ? `<div class="sv-prevnote">Faint figures are last Sunday’s (${esc(fmtDate(prevDate))}), to check against.</div>` : ''}
+      ${prevDate && !lockedForMe ? `<div class="sv-prevnote">Faint figures are ${prevName ? `from ${esc(prevName)}` : 'last Sunday’s'} (${esc(fmtDate(prevDate))}), to check against.</div>` : ''}
       <div class="sv-foot">${buttons}${reopen}</div>
     </div>`;
   }).join('');
@@ -387,7 +481,7 @@ async function loadServices() {
   // reachable, not only the last six.
   const dates = Object.keys(byDate).sort().reverse();
   // The latest Sunday's sentence first (the one you paste); the rest folded.
-  const sumHtml = d => `<div class="sv-sum"><p>${esc(svcSummary(d, byDate[d]))}</p>
+  const sumHtml = d => `<div class="sv-sum"><p>${esc(svcSummary(d, byDate[d]).replace(/^Sunday/, () => dayName(d) || 'Sunday'))}</p>
       <button class="btn btn-secondary btn-sm" onclick="navigator.clipboard.writeText(this.previousElementSibling.textContent).then(()=>toast('Copied'))">Copy</button></div>`;
   document.getElementById('svcSummaries').innerHTML = dates.length
     ? sumHtml(dates[0]) + (dates.length > 1 ? `<details><summary class="sv-sumtoggle">Earlier Sundays (${dates.length - 1})</summary>${dates.slice(1).map(sumHtml).join('')}</details>` : '')
@@ -430,7 +524,7 @@ async function loadServices() {
     const older = di >= RECENT_SHOWN ? ' sv-older' : '';
 
     const main = `<tr class="${older}">
-      <td>${toLocalDate(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+      <td>${toLocalDate(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}${dayName(date) ? `<br><span class="sub">${esc(dayName(date))}</span>` : ''}</td>
       <td>${dual
         ? `<button class="btn btn-secondary btn-sm" onclick="toggleSvcDetail('${rid}', this)" aria-expanded="false" title="${esc(shape)}">▸ 1st + 2nd</button>`
         : `<span class="sub">${esc(shape)}</span>`}</td>
@@ -481,7 +575,7 @@ async function loadMyRecent() {
   document.getElementById('myRecentRows').innerHTML = (r.days || []).slice(0, 12).map(d => {
     const st = ((d.sections || {})[mySec] || {}).status || 'pending';
     return `<tr>
-      <td>${toLocalDate(d.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+      <td>${toLocalDate(d.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}${d.name ? `<br><span class="sub">${esc(d.name)}</span>` : ''}</td>
       <td>${d.shape === 'dual' ? '1st + 2nd' : 'Joint'}</td>
       <td>${statusBadge(st)}</td>
       <td>${d.status === 'confirmed' ? '<span class="badge badge-done">Confirmed</span>' : '<span class="badge badge-idle">Open</span>'}</td>
@@ -642,16 +736,18 @@ requireAuthAndRenderShell().then(async u => {
       ? 'Set the day up, watch the three sections come in, then confirm and lock.'
       : `You record the ${myAccess.sections.map(s => SEC_DEFS[s].label).join(' and ')} section. Save as often as you like, then submit when the figures are final.`;
     const d = document.getElementById('sDate');
-    // Default to the most recent Sunday. Assigned as a 'YYYY-MM-DD' string:
+    await loadSpecialDays();
+    if (myAccess.clerk) { const add = document.getElementById('addDayBtn'); add.style.display = ''; add.onclick = () => openAddDay(); }
+    // Default to the most recent service day. Assigned as a 'YYYY-MM-DD' string:
     // `valueAsDate` reads the Date's UTC parts, so at UTC-4 a Sunday evening
     // set-up offered Monday and the section figures were filed under it.
-    d.value = lastSundayInputValue();
+    d.value = latestServiceDay();
     d.addEventListener('change', loadDay);
     document.getElementById('setupBtn').addEventListener('click', setupDay);
-    // Step a week at a time; the date box opens the calendar for anything else.
-    const step = days => { const t = toLocalDate(d.value || lastSundayInputValue()); t.setDate(t.getDate() + days); d.value = dateInputValue(t); loadDay(); };
-    document.getElementById('sPrev').onclick = () => step(-7);
-    document.getElementById('sNext').onclick = () => step(7);
+    // Step to the next service day; the date box opens the calendar for anything else.
+    const step = dir => { d.value = stepFrom(d.value || lastSundayInputValue(), dir); loadDay(); };
+    document.getElementById('sPrev').onclick = () => step(-1);
+    document.getElementById('sNext').onclick = () => step(1);
     document.querySelectorAll('#shapeField [data-shape]').forEach(b => {
       b.onclick = () => { if (currentDay && currentDay.shape === b.dataset.shape) return; document.getElementById('sShape').value = b.dataset.shape; setupDay(); };
     });
@@ -721,9 +817,10 @@ function tile(label, value, note) {
 // Horizontal bars for a single measure. `rows` = [{label, value, title}].
 function barList(rows) {
   const max = Math.max(1, ...rows.map(r => r.value || 0));
+  const wide = rows.some(r => r.label.length > 8);
   return `<div style="display:flex; flex-direction:column; gap:10px;">` + rows.map(r => `
-    <div style="display:grid; grid-template-columns:86px 1fr auto; align-items:center; gap:10px;">
-      <span class="sub" style="white-space:nowrap;">${esc(r.label)}</span>
+    <div style="display:grid; grid-template-columns:${wide ? 124 : 86}px 1fr auto; align-items:center; gap:10px;">
+      <span class="sub" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.label)}</span>
       <span style="display:block; background:var(--rule); border-radius:4px; height:10px;" title="${esc(r.title || '')}">
         <span style="display:block; width:${Math.round(((r.value || 0) / max) * 100)}%; height:100%; background:var(--primary-light); border-radius:4px;"></span>
       </span>
@@ -751,7 +848,7 @@ async function loadOverview() {
   const tiles = [];
   if (o.sunday) {
     const l = o.sunday.latest;
-    tiles.push(tile('Last Sunday', l ? l.total.toLocaleString() : '—',
+    tiles.push(tile(l && l.name ? l.name : 'Last Sunday', l ? l.total.toLocaleString() : '—',
       l ? `${shortDay(l.date)} · ${l.adults} adults · ${l.jy} JY · ${l.cs} children${l.online ? ` · ${l.online} online` : ''}` : 'No service recorded yet'));
     tiles.push(tile(`Q${o.quarter} average`, o.sunday.quarterAvg === null ? '—' : o.sunday.quarterAvg.toLocaleString(),
       `across ${o.sunday.quarterSundays} Sunday${o.sunday.quarterSundays === 1 ? '' : 's'}`));
@@ -769,18 +866,18 @@ async function loadOverview() {
   if (o.sunday && o.sunday.weeks.length) {
     sundayCard.style.display = '';
     document.getElementById('attTrend').innerHTML = barList(o.sunday.weeks.map(w => ({
-      label: shortDay(w.date),
+      label: w.name || shortDay(w.date),
       value: w.total,
-      title: `${shortDay(w.date)} — ${w.total} total: ${w.adults} adults, ${w.jy} JY, ${w.cs} children${w.online ? `, ${w.online} online` : ''}`,
+      title: `${w.name ? w.name + ', ' : ''}${shortDay(w.date)} — ${w.total} total: ${w.adults} adults, ${w.jy} JY, ${w.cs} children${w.online ? `, ${w.online} online` : ''}`,
     })));
     const aw = o.sunday.awaiting;
     document.getElementById('attAwaiting').innerHTML = aw.length
       ? `<div class="section-title" style="margin-bottom:8px;"><h3 style="font-size:14px;">Not yet locked</h3></div>` +
-        aw.map(a => `<div class="sub" style="margin-bottom:4px;">${esc(shortDay(a.date))} — ${a.readyToConfirm
+        aw.map(a => `<div class="sub" style="margin-bottom:4px;">${a.name ? `${esc(a.name)}, ` : ''}${esc(shortDay(a.date))} — ${a.readyToConfirm
             ? '<b>all sections in</b>, waiting to be confirmed &amp; locked'
             : `waiting on ${a.missing.map(esc).join(', ')}`}
           <button class="btn btn-secondary btn-sm" style="margin-left:6px;" onclick="showTab('sunday'); openDate('${a.date}')">Open</button></div>`).join('')
-      : '<p class="sub" style="margin:0;">Every Sunday set up so far is confirmed and locked.</p>';
+      : '<p class="sub" style="margin:0;">Every day set up so far is confirmed and locked.</p>';
   } else if (sundayCard) {
     sundayCard.style.display = 'none';
   }

@@ -339,7 +339,7 @@
     const SVC = { joint: 'Joint service', '1st': '1st service', '2nd': '2nd service' };
     const rows = (an.attendanceRecent || []).map(s => {
       const parts = s.services || [];
-      return `<tr><td>${esc(fmtShort(toLocalDate(s.date)))}</td><td class="sub">${esc(parts.map(p => `${SVC[p.service] || p.service}${parts.length > 1 ? ` ${num(p.total)}` : ''}`).join(' · ') || '—')}</td><td class="mono" style="text-align:right;"><b>${num(s.total)}</b></td></tr>`;
+      return `<tr><td>${esc(fmtShort(toLocalDate(s.date)))}${s.name ? `<br><span class="sub">${esc(s.name)}</span>` : ''}</td><td class="sub">${esc(parts.map(p => `${SVC[p.service] || p.service}${parts.length > 1 ? ` ${num(p.total)}` : ''}`).join(' · ') || '—')}</td><td class="mono" style="text-align:right;"><b>${num(s.total)}</b></td></tr>`;
     }).join('') || '<tr><td colspan="3" class="sub">No services recorded yet.</td></tr>';
     const byGroup = an.meetingAttendanceByGroup || [];
     $('hmAnalytics').innerHTML = `

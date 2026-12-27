@@ -18,6 +18,7 @@ const { esc } = require('./html');
 const push = require('./push');
 const { toLocalDate } = require('./dates');
 const { attendanceCoordinators } = require('./attendanceCoordinators');
+const { specialsBetween, attendanceTitle } = require('./serviceDays');
 const { daytime, sameDayHours } = require('./quietHours');
 const { toText } = require('./textLimit');
 
@@ -411,24 +412,32 @@ function serviceAttendanceOwed(day) {
   });
   return owes;
 }
+// The latest Sunday, then any special day (Christmas Day…) of the last week:
+// a Sunday is chased until the next one takes over, a special day as long.
 async function checkServiceAttendanceReminders(now = new Date()) {
-  const sunday = mostRecentSunday(now);
-  const sundayStr = ymd(sunday);
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const ageDays = Math.floor((today - sunday) / 864e5);
-  if (ageDays > 14) return; // give up after two weeks
+  const weekAgo = new Date(today); weekAgo.setDate(weekAgo.getDate() - 6);
+  const sunday = ymd(mostRecentSunday(now));
+  const specials = specialsBetween(ymd(weekAgo), ymd(today)).map(s => s.date).filter(d => d !== sunday);
+  for (const date of [sunday, ...specials]) await chaseServiceDay(date, now);
+}
+async function chaseServiceDay(dateStr, now) {
+  const date = toLocalDate(dateStr);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const ageDays = Math.round((today - date) / 864e5);
+  const title = attendanceTitle(dateStr);
 
-  const day = db.findOne('service_days', d => d.date === sundayStr);
+  const day = db.findOne('service_days', d => d.date === dateStr);
   if (day && day.status === 'confirmed') return; // fully done
 
-  // Sunday uses the 1/4/6pm escalation; later days spread evenly (9am/1pm/6pm).
+  // The day itself uses the 1/4/6pm escalation; later days spread evenly (9am/1pm/6pm).
   const slots = ageDays === 0 ? SVC_SLOTS_SUNDAY : SVC_SLOTS_AFTER;
   // Only the current (most-recent passed) slot fires each run — no backfilling
   // a burst if the server was down across several slot times.
   const passed = slots.filter(s => now.getHours() >= s.hour);
   if (!passed.length) return; // before ~1pm today
   const slot = passed[passed.length - 1];
-  const key = `svcatt:${sundayStr}:${ymd(today)}:${slot.tag}`;
+  const key = `svcatt:${dateStr}:${ymd(today)}:${slot.tag}`;
   if (alreadySent(key)) return;
 
   const owes = serviceAttendanceOwed(day);
@@ -438,13 +447,13 @@ async function checkServiceAttendanceReminders(now = new Date()) {
   const coords = attendanceCoordinators();
   coords.forEach(u => owes.delete(u.id));
 
-  const dayLabel = sunday.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  const subject = `Sunday attendance outstanding — ${dayLabel}`;
+  const dayLabel = date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const subject = `${title} outstanding — ${dayLabel}`;
   // One message per distinct "what you owe", so a JY recorder is never told
   // about the Main Church figures and vice versa.
   const groups = new Map(); // message -> users
   for (const { user, items } of owes.values()) {
-    const msg = `PCG-AOTC: Sunday attendance for ${dayLabel} — still to do: ${items.join('; ')}. Please do this on AOTC Track.`;
+    const msg = `PCG-AOTC: ${title} for ${dayLabel} — still to do: ${items.join('; ')}. Please do this on AOTC Track.`;
     if (!groups.has(msg)) groups.set(msg, []);
     groups.get(msg).push(user);
   }
@@ -456,7 +465,7 @@ async function checkServiceAttendanceReminders(now = new Date()) {
       const t = /saved but not yet submitted/.test(items[i]) ? `${w} (saved, not submitted)` : w;
       if (!parts.includes(t)) parts.push(t);
     });
-    const msg = `PCG-AOTC: Sunday attendance for ${dayLabel} is not complete — outstanding: ${parts.join(', ')}. (Sent to you as attendance coordinator.)`;
+    const msg = `PCG-AOTC: ${title} for ${dayLabel} is not complete — outstanding: ${parts.join(', ')}. (Sent to you as attendance coordinator.)`;
     groups.set(msg, coords);
   }
 
@@ -479,7 +488,7 @@ async function checkServiceAttendanceReminders(now = new Date()) {
     results.sms += r.sms || 0; results.emails += r.emails || 0; results.pushes += r.pushes || 0;
   }
   const outStr = [...new Set([...serviceAttendanceOwed(day).values()].flatMap(o => o.what))].join(', ');
-  logSent(key, 'svc-attendance', `${sundayStr} ${slot.tag} — ${outStr} — to ${owes.size} + ${coords.length} coordinator(s)`, results);
+  logSent(key, 'svc-attendance', `${dateStr} ${slot.tag} — ${outStr} — to ${owes.size} + ${coords.length} coordinator(s)`, results);
 }
 
 // ---- 8. Close-of-day approval escalation ----

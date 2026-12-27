@@ -16,6 +16,7 @@
 // `open` below does exactly what that module's existing admin unlock does, so
 // an approved request and an admin acting by hand leave identical records.
 const db = require('./db');
+const { specialOn } = require('./serviceDays');
 const { reportDueDate } = require('./dates');
 
 // Admins can always approve. Beyond that, a kind is judged by whoever is
@@ -44,7 +45,7 @@ const KINDS = {
   'service-day': {
     label: 'Sunday attendance',
     approvers: ['approvals.manage'],
-    describe: t => `Sunday ${t.date}`,
+    describe: t => { const s = specialOn(t.date); return `${s ? s.name : 'Sunday'} ${t.date}`; },
     find: t => db.findOne('service_days', d => d.date === t.date),
     isLocked: rec => !!rec && rec.status === 'confirmed',
     timed: false,

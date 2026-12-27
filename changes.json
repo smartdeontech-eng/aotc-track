@@ -1,5 +1,9 @@
 [
   [
+    "0.4.54",
+    "Service days that are not Sundays. On Attendance, Sunday services, \u201c+ Add a day\u201d creates a day such as Good Friday, with its own name and date, once or every year. On its date it comes up by itself, as Sundays do: it is set up, filled in, confirmed and reminded about in the same way, under its own name. Christmas Day is already there and comes every year. The arrows beside the date now stop at these days too, and one still to do stays in sight after the next Sunday. Each day says whether it counts in the average Sunday attendance; Christmas Day does not, unless you tick it."
+  ],
+  [
     "0.4.53",
     "Nothing the app sends by itself goes out at night any more: report deadlines, statutory dates, Harvest pledges, banns, action points and new-member follow-ups were texted just after midnight, and now wait for 8 am (until 8 pm); meeting reminders keep to the day as well, and say \u201ctoday\u201d or \u201ctomorrow\u201d by the calendar. When someone\u2019s access level is changed it takes effect at once, not at their next sign-in. A meeting notice texts each number once, and when a roster is longer than 60 numbers the app now says how many got no text. Backups: the last one of each of the last 14 days is kept, however many releases there were in between. Releases now also bring security updates to the packages the app is built on."
   ],

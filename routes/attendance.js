@@ -18,8 +18,10 @@ const { requireAuth, requirePermission } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
 const push = require('../utils/push');
 const { attendanceCoordinatorIds } = require('../utils/attendanceCoordinators');
-const { toLocalDate, yearOfDay, quarterOfDay } = require('../utils/dates');
+const { toLocalDate, yearOfDay, quarterOfDay, isSunday } = require('../utils/dates');
 const { sortGroups } = require('../utils/groupOrder');
+const serviceDays = require('../utils/serviceDays');
+const { attendanceTitle } = serviceDays;
 
 const SECTIONS = ['cs', 'jy', 'adult'];
 const SECTION_PERM = { cs: 'attendance.cs', jy: 'attendance.jy', adult: 'attendance.main' };
@@ -109,10 +111,12 @@ router.get('/days', requireAuth, (req, res) => {
     });
     // The Sunday before, for the recorder to check against (Oct 2026): the same
     // sections only, shown faintly beside each box — never filled in.
-    const before = db.findAll('service_attendance', s => s.date < date).map(s => s.date).sort().pop();
+    // A Sunday is checked against a Sunday, never against Christmas Day.
+    const special = serviceDays.lookup();
+    const before = db.findAll('service_attendance', s => s.date < date && (special(date) || !special(s.date))).map(s => s.date).sort().pop();
     let prev = null;
     if (before) {
-      prev = { date: before, entries: {} };
+      prev = { date: before, name: (special(before) || {}).name || '', entries: {} };
       db.findAll('service_attendance', s => s.date === before).forEach(s => {
         const filtered = {};
         mine.forEach(sec => { if (s.counts[sec]) filtered[sec] = s.counts[sec]; });
@@ -129,6 +133,7 @@ router.get('/days', requireAuth, (req, res) => {
 router.post('/days', requireAuth, (req, res) => {
   if (!isClerkOrAdmin(req)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can set up the day.' });
   const { date, shape } = req.body;
+  const special = date ? serviceDays.specialOn(date) : null;
   if (!date || !['joint', 'dual'].includes(shape)) return res.status(400).json({ error: 'Date and shape (joint/dual) are required.' });
   const existing = dayMeta(date);
   if (existing && existing.status === 'confirmed') return res.status(400).json({ error: 'This day is confirmed and locked. An admin must unlock it first.' });
@@ -146,6 +151,7 @@ router.post('/days', requireAuth, (req, res) => {
     status: 'open',
     sections: existing ? existing.sections : emptySectionState(),
     setBy: actor(req).userName,
+    ...(special ? { name: special.name, inAverage: special.inAverage } : {}),
   };
   const day = existing ? db.update('service_days', existing.id, payload) : db.insert('service_days', payload);
   logActivity({ ...actor(req), action: 'Set up service day', entityType: 'service_day', entityId: day.id, entityLabel: `${date} (${shape})` });
@@ -155,16 +161,90 @@ router.post('/days', requireAuth, (req, res) => {
   const shapeTxt = shape === 'dual' ? '1st + 2nd service' : 'joint service';
   const coordsOnly = attendanceCoordinatorIds().filter(id => id !== req.user.id && !recorders.includes(id));
   push.sendPushToUsers(recorders, {
-    title: 'Sunday attendance open',
+    title: `${attendanceTitle(date)} open`,
     body: `${fmtDay(date)} is set up as a ${shapeTxt} day — you can now enter your section.`,
     url: '/attendance.html', tag: `day-setup-${date}`,
   }).catch(() => {});
   push.sendPushToUsers(coordsOnly, {
-    title: 'Sunday attendance open',
+    title: `${attendanceTitle(date)} open`,
     body: `${fmtDay(date)} is set up as a ${shapeTxt} day by ${actor(req).userName} — the recorders can now enter their sections.`,
     url: '/attendance.html', tag: `day-setup-${date}`,
   }).catch(() => {});
   res.json(day);
+});
+
+// ---- Special days: Christmas Day, Good Friday… (utils/serviceDays.js) ----
+// Everyone who records sees them; the Clerk or an admin creates and removes them.
+router.get('/special-days', requireAuth, (req, res) => {
+  if (!sectionsForUser(req).length) return res.status(403).json({ error: 'You have no Sunday attendance access.' });
+  const y = new Date().getFullYear();
+  const status = {};
+  db.findAll('service_days').forEach(d => { status[d.date] = d.status; });
+  res.json({
+    days: serviceDays.specialsBetween(`${y - 2}-01-01`, `${y + 1}-12-31`).map(d => ({ ...d, status: status[d.date] || null })),
+    list: isClerkOrAdmin(req) ? db.findAll('special_days').sort((a, b) => a.date.localeCompare(b.date)) : [],
+  });
+});
+
+function specialInput(body) {
+  const name = String(body.name || '').replace(/\s+/g, ' ').trim();
+  if (!name) return { error: 'Give the day a name, such as Good Friday.' };
+  if (name.length > 60) return { error: 'Keep the name under 60 letters.' };
+  return { name, yearly: !!body.yearly, inAverage: !!body.inAverage };
+}
+// The days already set up that take their name from this entry, still open.
+function openDaysOf(def) {
+  return db.findAll('service_days', d => d.status !== 'confirmed' && serviceDays.fallsOn(def, d.date));
+}
+function clash(def, exceptId) {
+  return db.findAll('special_days', d => d.id !== exceptId)
+    .find(d => serviceDays.fallsOn(d, def.date) || serviceDays.fallsOn(def, d.date));
+}
+
+router.post('/special-days', requireAuth, (req, res) => {
+  if (!isClerkOrAdmin(req)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can add a day.' });
+  const input = specialInput(req.body);
+  if (input.error) return res.status(400).json({ error: input.error });
+  const { date } = req.body;
+  if (!serviceDays.isDay(date)) return res.status(400).json({ error: 'Choose the date.' });
+  const def = { ...input, date };
+  const other = clash(def);
+  if (other) return res.status(400).json({ error: `${other.name} is already on that date.` });
+  const held = dayMeta(date);
+  if (held && held.status === 'confirmed') return res.status(400).json({ error: `${fmtDay(date)} is confirmed and locked. An admin must unlock it before it is given a name.` });
+  const rec = db.insert('special_days', { ...def, createdBy: actor(req).userName });
+  // Already set up through the calendar: it takes the name now.
+  openDaysOf(rec).forEach(d => db.update('service_days', d.id, { name: rec.name, inAverage: rec.inAverage }));
+  logActivity({ ...actor(req), action: 'Added a service day', entityType: 'special_day', entityId: rec.id, entityLabel: `${rec.name} (${date}${rec.yearly ? ', every year' : ''})` });
+  res.json(rec);
+});
+
+router.put('/special-days/:id', requireAuth, (req, res) => {
+  if (!isClerkOrAdmin(req)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can change a day.' });
+  const def = db.findById('special_days', Number(req.params.id));
+  if (!def) return res.status(404).json({ error: 'That day is no longer on the list.' });
+  const input = specialInput(req.body);
+  if (input.error) return res.status(400).json({ error: input.error });
+  const other = clash({ ...def, ...input }, def.id);
+  if (other) return res.status(400).json({ error: `${other.name} is already on that date.` });
+  const open = openDaysOf(def);
+  const rec = db.update('special_days', def.id, input);
+  open.forEach(d => db.update('service_days', d.id, { name: rec.name, inAverage: rec.inAverage }));
+  logActivity({ ...actor(req), action: 'Changed a service day', entityType: 'special_day', entityId: rec.id, entityLabel: `${rec.name} (${rec.date}${rec.yearly ? ', every year' : ''})` });
+  res.json(rec);
+});
+
+// Taking a day off the list. A day already held keeps its name and figures;
+// one set up but still empty goes too, or it would be chased for ever.
+router.delete('/special-days/:id', requireAuth, (req, res) => {
+  if (!isClerkOrAdmin(req)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can remove a day.' });
+  const def = db.findById('special_days', Number(req.params.id));
+  if (!def) return res.status(404).json({ error: 'That day is no longer on the list.' });
+  const empty = openDaysOf(def).filter(d => !isSunday(d.date) && !db.findOne('service_attendance', s => s.date === d.date));
+  empty.forEach(d => db.remove('service_days', d.id));
+  db.remove('special_days', def.id);
+  logActivity({ ...actor(req), action: 'Removed a service day', entityType: 'special_day', entityId: def.id, entityLabel: `${def.name} (${def.date})`, snapshot: def });
+  res.json({ ok: true });
 });
 
 // A section recorder asking the Clerk to set the day up.
@@ -262,7 +342,7 @@ router.post('/sections/submit', requireAuth, (req, res) => {
   const allIn = SECTIONS.every(s => (sections[s] || {}).status === 'submitted');
   const clerks = withCoordinators(clerkIds()).filter(id => id !== req.user.id);
   push.sendPushToUsers(clerks, {
-    title: allIn ? 'Sunday attendance — all sections in' : 'Attendance section submitted',
+    title: allIn ? `${attendanceTitle(date)} — all sections in` : 'Attendance section submitted',
     body: allIn
       ? `All three sections for ${fmtDay(date)} are submitted — ready to confirm and lock.`
       : `${SECTION_LABEL[section]} submitted for ${fmtDay(date)} by ${actor(req).userName}.`,
@@ -318,7 +398,7 @@ router.post('/days/confirm', requireAuth, (req, res) => {
   const ids = withCoordinators([...push.userIdsHolding(...Object.values(SECTION_PERM)), ...clerkIds()])
     .filter(id => id !== req.user.id);
   push.sendPushToUsers(ids, {
-    title: 'Sunday attendance confirmed',
+    title: `${attendanceTitle(date)} confirmed`,
     body: `${fmtDay(date)} attendance has been confirmed and locked by ${actor(req).userName}. Thank you!`,
     url: '/attendance.html', tag: `confirm-${date}`,
   }).catch(() => {});
@@ -477,10 +557,13 @@ router.get('/overview', requireAuth, (req, res) => {
       d.total += t.total; d.cs += t.cs; d.jy += t.jy; d.adults += t.adults; d.online += t.online; d.services++;
     });
     const dates = Object.keys(byDate).sort();
-    const weeks = dates.slice(-8).map(d => byDate[d]);
+    const special = serviceDays.lookup();
+    const nameOf = d => (special(d) || {}).name || '';
+    const inAverage = serviceDays.averageFilter();
+    const weeks = dates.slice(-8).map(d => ({ ...byDate[d], name: nameOf(d) }));
     const inQuarter = dates.filter(d => {
       const rec = all.find(r => r.date === d);
-      return rec && Number(rec.year) === year && Number(rec.quarter) === quarter;
+      return rec && Number(rec.year) === year && Number(rec.quarter) === quarter && inAverage(d);
     });
     const qTotal = inQuarter.reduce((a, d) => a + byDate[d].total, 0);
     const days = db.findAll('service_days');
@@ -497,12 +580,12 @@ router.get('/overview', requireAuth, (req, res) => {
           .map(sec => SECTION_LABEL[sec]);
         // No sections outstanding = every recorder is done and the day is
         // sitting on the Clerk's desk waiting to be confirmed and locked.
-        return { date: d.date, shape: d.shape, missing, readyToConfirm: missing.length === 0 };
+        return { date: d.date, name: nameOf(d.date), shape: d.shape, missing, readyToConfirm: missing.length === 0 };
       });
     const bs = db.findAll('service_attendance', r => Number(r.year) === year && r.bibleStudy);
     const latestDate = dates[dates.length - 1] || null;
     out.sunday = {
-      latest: latestDate ? { ...byDate[latestDate], status: (dayByDate[latestDate] || {}).status || null } : null,
+      latest: latestDate ? { ...byDate[latestDate], name: nameOf(latestDate), status: (dayByDate[latestDate] || {}).status || null } : null,
       weeks,
       quarterSundays: inQuarter.length,
       quarterTotal: qTotal,

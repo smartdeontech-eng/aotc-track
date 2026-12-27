@@ -11,6 +11,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../utils/db');
+const { specialOn } = require('../utils/serviceDays');
 const { requireAuth } = require('../middleware/auth');
 const { toDayKey, fmtDay } = require('../utils/dates');
 // "Sat 24 Oct, 9:00 am" for a moment in time.
@@ -59,10 +60,14 @@ function sessionPart(req, needs, week) {
     // Sundays coming up: who is on duty.
     for (let i = 0; i <= 7; i += 1) {
       const key = dayKeyPlus(i);
-      if (new Date(`${key}T12:00:00`).getDay() !== 0) continue;
+      const special = specialOn(key);
+      if (new Date(`${key}T12:00:00`).getDay() !== 0) {
+        if (special) week.push({ kind: 'sunday', date: key, time: '', title: special.name, meta: 'Service day', href: '/attendance.html' });
+        continue;
+      }
       let names = [];
       try { names = M.onDutyFor(key) || []; } catch (e) { names = []; }
-      week.push({ kind: 'sunday', date: key, time: '', title: 'Sunday services', meta: names.length ? `Presbyters on duty: ${SM.podLabel(names)}` : '', href: '/attendance.html' });
+      week.push({ kind: 'sunday', date: key, time: '', title: special ? `Sunday services — ${special.name}` : 'Sunday services', meta: names.length ? `Presbyters on duty: ${SM.podLabel(names)}` : '', href: '/attendance.html' });
     }
   }
 
