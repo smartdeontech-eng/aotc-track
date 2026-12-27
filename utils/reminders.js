@@ -479,10 +479,10 @@ async function chaseServiceDay(dateStr, now) {
       const phones = [...new Set(users.map(u => u.phone).filter(p => p && !phonesDone.has(p)))];
       const emails = [...new Set(users.map(u => u.email).filter(e => e && !emailsDone.has(e)))];
       phones.forEach(p => phonesDone.add(p)); emails.forEach(e => emailsDone.add(e));
-      r = await deliver(msg, subject, { phones, emails, userIds }, '/attendance.html');
+      r = await deliver(msg, subject, { phones, emails, userIds }, `/attendance.html?date=${dateStr}`);
     } else {
       let pushes = 0;
-      try { const x = await push.sendPushToUsers(userIds, { title: subject, body: msg, url: '/attendance.html' }); pushes = (x && x.sent) || 0; } catch (e) {}
+      try { const x = await push.sendPushToUsers(userIds, { title: subject, body: msg, url: `/attendance.html?date=${dateStr}` }); pushes = (x && x.sent) || 0; } catch (e) {}
       r = { sms: 0, emails: 0, pushes };
     }
     results.sms += r.sms || 0; results.emails += r.emails || 0; results.pushes += r.pushes || 0;

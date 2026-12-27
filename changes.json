@@ -1,5 +1,9 @@
 [
   [
+    "0.4.55",
+    "Two attendance days open at once, such as Christmas Day and the Sunday after it, can no longer be mixed up. The open days are numbered 1 and 2 at the top of Sunday services, and the app asks which one you are entering before any box opens. The day is then named on every section and on its Save button, and the first time you save it shows the day and the total and asks if it is the right one. Submitting and locking name the day too, and a notification about a day opens that day. With only one day open, nothing extra is asked."
+  ],
+  [
     "0.4.54",
     "Service days that are not Sundays. On Attendance, Sunday services, \u201c+ Add a day\u201d creates a day such as Good Friday, with its own name and date, once or every year. On its date it comes up by itself, as Sundays do: it is set up, filled in, confirmed and reminded about in the same way, under its own name. Christmas Day is already there and comes every year. The arrows beside the date now stop at these days too, and one still to do stays in sight after the next Sunday. Each day says whether it counts in the average Sunday attendance; Christmas Day does not, unless you tick it."
   ],

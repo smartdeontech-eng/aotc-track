@@ -115,7 +115,7 @@ document.addEventListener('input', e => { if (e.target.matches('[data-c]')) refr
 document.addEventListener('change', e => { if (e.target.matches('[data-bible]')) toggleBibleStudy(e.target.dataset.bible, e.target.checked); });
 async function toggleBibleStudy(service, held) {
   try {
-    await api('/attendance/bible-study', { method: 'POST', body: { date: document.getElementById('sDate').value, service, held } });
+    await api('/attendance/bible-study', { method: 'POST', body: { date: shownDate, service, held } });
     currentBible[service] = held;
     toast(held ? 'Bible study recorded.' : 'Bible study unmarked.');
   } catch (e) { toast(e.message, true); loadDay(); }
@@ -144,7 +144,7 @@ let specialDays = [], specialList = [];
 const specialFor = date => specialDays.find(s => s.date === date) || null;
 const dayName = date => { const s = specialFor(date); return s ? s.name : ''; };
 async function loadSpecialDays() {
-  try { const r = await api('/attendance/special-days'); specialDays = r.days || []; specialList = r.list || []; }
+  try { const r = await api('/attendance/special-days'); specialDays = r.days || []; specialList = r.list || []; openDays = r.open || []; }
   catch (e) { toast(e.message, true); }
 }
 function addDays(date, n) { const t = toLocalDate(date); t.setDate(t.getDate() + n); return dateInputValue(t); }
@@ -160,15 +160,60 @@ function latestServiceDay() {
   const today = todayInputValue();
   return [lastSundayInputValue(), ...specialDays.map(s => s.date).filter(d => d <= today)].sort().pop();
 }
-// A special day of the last two weeks that is not locked yet stays in sight,
-// so the Sunday after it does not bury it.
+
+// ---- Which day am I entering? (Dec 2026) ----
+// Christmas Day on Friday and a Sunday two days later are open together, and
+// figures typed for one must not land on the other. So, whenever another day is
+// open: the days are numbered at the top, the page asks which one before any
+// box opens, the day is named on every section and Save button, and the first
+// save asks once more. With a single day open none of this shows.
+let openDays = [];       // still to do, oldest first (from the server)
+let dayChosen = false;   // the person has said which day, or arrived on one
+let saveAgreed = '';     // the day they last agreed to save figures for
+const severalOpen = () => openDays.some(d => d.date !== shownDate);
+const mustChoose = () => !dayChosen && openDays.length > 1;
+// "Christmas Day" / "Sunday 27 Dec", and the same with its full date.
+function dayShort(date) {
+  return dayName(date) || toLocalDate(date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' }).replace(',', '');
+}
+function dayFull(date) {
+  const d = toLocalDate(date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '');
+  return dayName(date) ? `${dayName(date)}, ${d}` : d;
+}
+function dayCardHtml(d, i) {
+  const on = !mustChoose() && d.date === shownDate;
+  const state = !d.setUp ? 'Not set up yet' : d.submitted === null ? 'Your figures are not in yet'
+    : d.submitted === 3 ? 'All sections in, not locked' : `${d.submitted} of 3 sections in`;
+  const today = d.date === todayInputValue() ? ' · today' : '';
+  return `<button type="button" class="sv-day${on ? ' on' : ''}" data-day="${d.date}" ${on ? 'aria-current="date"' : ''}>
+    ${openDays.length > 1 ? `<span class="sv-num">${i + 1}</span>` : ''}
+    <span class="sv-daytext"><b>${esc(dayShort(d.date))}</b><span class="sub">${d.name ? `${esc(toLocalDate(d.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', ''))}` : 'Sunday service'}${today} · ${on ? '<b>you are here</b>' : esc(state)}</span></span></button>`;
+}
 function paintWaiting() {
   const el = document.getElementById('daysWaiting');
-  const today = todayInputValue(), from = addDays(today, -14), shown = document.getElementById('sDate').value;
-  const due = specialDays.filter(s => s.date <= today && s.date >= from && s.date !== shown && s.status !== 'confirmed');
-  el.hidden = !due.length;
-  el.innerHTML = due.length ? '<span class="sub">Still to do:</span>' + due.map(s =>
-    `<button type="button" onclick="openDate('${s.date}')">${esc(s.name)} · ${esc(toLocalDate(s.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))}</button>`).join('') : '';
+  el.hidden = !(openDays.length > 1 || severalOpen());
+  el.innerHTML = el.hidden ? '' : `<div class="sub sv-daysline">${openDays.length > 1 ? `${openDays.length} days are open. Choose the one you are entering.` : 'Still to do:'}</div>${openDays.map(dayCardHtml).join('')}`;
+  el.querySelectorAll('[data-day]').forEach(b => { b.onclick = () => openDate(b.dataset.day); });
+}
+// The question itself, once, when the entry area is opened with several days
+// open. Closing it chooses nothing: the boxes stay shut until a day is picked.
+let askedDay = false;
+function askWhichDay() {
+  if (!mustChoose() || askedDay || document.getElementById('sundayPane').style.display === 'none') return;
+  askedDay = true;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay app-dialog';
+  overlay.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="wdTitle" style="max-width:460px;">
+      <h2 id="wdTitle">Which day are you entering?</h2>
+      <p class="sub" style="margin:-8px 0 14px;">${openDays.length} days are open. Your figures go only to the day you choose.</p>
+      <div class="sv-waiting" style="margin:0;">${openDays.map(dayCardHtml).join('')}</div></div>`;
+  document.body.appendChild(overlay);
+  const close = () => { document.removeEventListener('keydown', onKey); overlay.remove(); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  overlay.addEventListener('mousedown', e => { if (e.target === overlay) close(); });
+  overlay.querySelectorAll('[data-day]').forEach(b => { b.onclick = () => { close(); openDate(b.dataset.day); }; });
+  overlay.querySelector('[data-day]').focus();
 }
 function openAddDay(editId) {
   const editing = specialList.find(d => d.id === editId) || null;
@@ -221,9 +266,8 @@ function openAddDay(editId) {
 }
 // Unsaved figures on the open day are left alone: only a day with none is redrawn.
 async function refreshAfterDays(goTo) {
-  await loadSpecialDays();
-  if (goTo) document.getElementById('sDate').value = goTo;
-  if (goTo || !dirtySecs.size) await loadDay();
+  if (goTo) { dayChosen = true; document.getElementById('sDate').value = goTo; }
+  if (goTo || !dirtySecs.size) await loadDay(); else await loadSpecialDays();
   paintDateLabel(); paintWaiting(); loadRecent(); loadOverview();
 }
 
@@ -232,7 +276,7 @@ function paintDateLabel() {
   const v = document.getElementById('sDate').value;
   const el = document.getElementById('sDateLabel');
   if (!el) return;
-  if (!v) { el.textContent = 'Choose a date'; return; }
+  if (!v || mustChoose()) { el.textContent = 'Choose the day'; return; }
   const d = toLocalDate(v);
   const today = lastSundayInputValue();
   // Sunday itself is "today"; Monday to Saturday it is "last Sunday".
@@ -251,11 +295,22 @@ async function loadDay() {
   }
   shownDate = date;
   paintDateLabel();
-  const r = await api('/attendance/days?date=' + encodeURIComponent(date));
+  // Until the day arrives the old day's boxes stay shut, and an answer for a
+  // day no longer asked for is dropped.
+  document.querySelectorAll('#sectionsWrap input, #sectionsWrap button').forEach(x => { x.disabled = true; });
+  let r;
+  try { [r] = await Promise.all([api('/attendance/days?date=' + encodeURIComponent(date)), loadSpecialDays()]); }
+  catch (e) {
+    if (date !== shownDate) return;
+    dirtySecs.clear(); document.getElementById('dayProgress').innerHTML = '';
+    document.getElementById('sectionsWrap').innerHTML = `<p class="sub">This day could not be opened: ${esc(e.message)}</p>`;
+    return;
+  }
+  if (date !== shownDate) return;
+  paintDateLabel();
   currentDay = r.day; currentEntries = r.entries || {}; currentBible = r.bible || {};
   prevEntries = (r.prev && r.prev.entries) || {}; prevDate = (r.prev && r.prev.date) || '';
   prevName = (r.prev && r.prev.name) || '';
-  const known = specialFor(date); if (known) known.status = currentDay ? currentDay.status : null;
   dirtySecs.clear();
   renderDay();
   paintWaiting();
@@ -278,6 +333,15 @@ function renderDay() {
   // up; choosing again on a day already set up changes it.
   shapeField.style.display = myAccess.clerk && !confirmed ? '' : 'none';
   shapeField.querySelectorAll('[data-shape]').forEach(b => b.classList.toggle('on', !!currentDay && currentDay.shape === b.dataset.shape));
+
+  if (mustChoose()) {
+    wrap.innerHTML = ''; progress.innerHTML = ''; shapeField.style.display = 'none';
+    document.getElementById('dayBadge').innerHTML = '';
+    hint.style.display = '';
+    hint.innerHTML = '<b>Choose the day first.</b><p class="sub" style="margin:6px 0 0;">More than one day is open. Pick one above and its boxes open here.</p>';
+    askWhichDay();
+    return;
+  }
 
   if (!currentDay) {
     wrap.innerHTML = '';
@@ -336,7 +400,8 @@ function renderDay() {
       return g;
     }).join('');
     const who = st.by ? `<span class="sub">${st.status === 'submitted' ? 'submitted' : 'saved'} by ${esc(st.by)}</span>` : '';
-    const saveLabel = st.status === 'submitted' ? 'Update' : 'Save';
+    const several = severalOpen();
+    const saveLabel = (st.status === 'submitted' ? 'Update' : 'Save') + (several ? ` for ${esc(dayShort(date))}` : '');
     const buttons = lockedForMe ? '' : `
       <button class="btn btn-primary btn-sm" type="button" onclick="saveSection('${sec}')">${saveLabel}</button>
       ${st.status !== 'submitted' ? `<button class="btn btn-secondary btn-sm" type="button" onclick="submitSection('${sec}')">Submit — figures are final</button>` : ''}`;
@@ -344,7 +409,7 @@ function renderDay() {
       ? `<button class="btn btn-secondary btn-sm" type="button" onclick="reopenSection('${sec}')">Reopen for correction</button>` : '';
     return `<div class="sv-sec" data-sec="${sec}">
       <div class="sv-sechead">
-        <h3>${esc(SEC_DEFS[sec].label)}</h3>
+        <h3>${esc(SEC_DEFS[sec].label)}</h3>${several ? `<span class="sv-fortag">${esc(dayShort(date))}</span>` : ''}
         ${statusBadge(st.status || 'pending')}<span class="sv-unsaved">Not saved</span>${who}
         <div class="sv-sectot"><b data-secall="${sec}">0</b><span>${services.length > 1 ? 'both services' : 'total'}</span></div>
       </div>
@@ -360,52 +425,63 @@ function renderDay() {
 
 async function setupDay() {
   if (currentDay && currentDay.shape !== document.getElementById('sShape').value
-    && !await confirmDialog(`Change ${fmtDate(document.getElementById('sDate').value)} to ${document.getElementById('sShape').value === 'dual' ? '1st + 2nd services' : 'a joint service'}? The section recorders are told.`, { title: 'Change how the day ran', okText: 'Change it' })) { renderDay(); return; }
+    && !await confirmDialog(`Change ${dayFull(shownDate)} to ${document.getElementById('sShape').value === 'dual' ? '1st + 2nd services' : 'a joint service'}? The section recorders are told.`, { title: 'Change how the day ran', okText: 'Change it' })) { renderDay(); return; }
   try {
     await api('/attendance/days', { method: 'POST', body: {
-      date: document.getElementById('sDate').value,
+      date: shownDate,
       shape: document.getElementById('sShape').value,
     } });
-    toast('Day set up. Section recorders have been notified.');
+    toast(`${dayShort(shownDate)} set up. Section recorders have been notified.`);
     await loadDay(); loadRecent();
   } catch (e) { toast(e.message, true); }
 }
 async function requestSetup() {
   try {
-    await api('/attendance/days/request-setup', { method: 'POST', body: { date: document.getElementById('sDate').value } });
+    await api('/attendance/days/request-setup', { method: 'POST', body: { date: shownDate } });
     toast('The Session Clerk has been notified.');
   } catch (e) { toast(e.message, true); }
 }
-async function saveSection(sec) {
+// `asked`: Submit has just named the day itself.
+// Returns false when the figures were not saved.
+async function saveSection(sec, asked) {
+  const date = shownDate;
   const services = currentDay.shape === 'dual' ? ['1st', '2nd'] : ['joint'];
   const entries = {};
   services.forEach(svc => { entries[svc] = collect(sec, svc); });
+  if (!asked && severalOpen() && saveAgreed !== date) {
+    const total = document.querySelector(`[data-secall="${sec}"]`).textContent;
+    if (!await confirmDialog(`You are entering figures for:\n${dayFull(date)}\n\n${SEC_DEFS[sec].label}: ${total} in total.`, { title: 'Is this the right day?', okText: `Yes, save for ${dayShort(date)}`, cancelText: 'No, go back' })) return false;
+  }
+  saveAgreed = date;
   try {
     const wasSubmitted = (((currentDay || {}).sections || {})[sec] || {}).status === 'submitted';
-    await api('/attendance/sections', { method: 'PUT', body: { date: document.getElementById('sDate').value, section: sec, entries } });
-    toast(`${SEC_DEFS[sec].label} ${wasSubmitted ? 'updated' : 'saved'}.`);
+    await api('/attendance/sections', { method: 'PUT', body: { date, section: sec, entries } });
+    toast(`${SEC_DEFS[sec].label} ${wasSubmitted ? 'updated' : 'saved'} for ${dayShort(date)}.`);
     await loadDay(); loadRecent();
-  } catch (e) { toast(e.message, true); }
+    return true;
+  } catch (e) { toast(e.message, true); return false; }
 }
 async function submitSection(sec) {
-  if (!await confirmDialog(`Submit the ${SEC_DEFS[sec].label} figures? You won't be able to change them afterwards unless the Session Clerk reopens the section.`)) return;
+  const date = shownDate;
+  if (!await confirmDialog(`Submit the ${SEC_DEFS[sec].label} figures for ${dayFull(date)}? You won't be able to change them afterwards unless the Session Clerk reopens the section.`, { okText: `Submit for ${dayShort(date)}` })) return;
   try {
     // make sure the latest figures are saved before freezing
-    await saveSection(sec);
-    const r = await api('/attendance/sections/submit', { method: 'POST', body: { date: document.getElementById('sDate').value, section: sec } });
-    toast(r.allIn ? 'Submitted — all sections are now in.' : `${SEC_DEFS[sec].label} submitted.`);
+    if (!await saveSection(sec, true)) return;
+    const r = await api('/attendance/sections/submit', { method: 'POST', body: { date, section: sec } });
+    toast(r.allIn ? 'Submitted — all sections are now in.' : `${SEC_DEFS[sec].label} submitted for ${dayShort(date)}.`);
     await loadDay(); loadRecent();
   } catch (e) { toast(e.message, true); }
 }
 async function reopenSection(sec) {
   try {
-    await api('/attendance/sections/reopen', { method: 'POST', body: { date: document.getElementById('sDate').value, section: sec } });
+    await api('/attendance/sections/reopen', { method: 'POST', body: { date: shownDate, section: sec } });
     toast(`${SEC_DEFS[sec].label} reopened — the recorder has been notified.`);
     await loadDay();
   } catch (e) { toast(e.message, true); }
 }
 async function confirmDay() {
-  const date = document.getElementById('sDate').value;
+  const date = shownDate;
+  if (severalOpen() && !await confirmDialog(`Confirm and lock ${dayFull(date)}? The other open day is not touched.`, { title: 'Confirm this day', okText: `Lock ${dayShort(date)}` })) return;
   try {
     await api('/attendance/days/confirm', { method: 'POST', body: { date } });
     toast('Day confirmed and locked. Everyone has been notified.');
@@ -424,7 +500,7 @@ async function confirmDay() {
 async function unlockDay() {
   if (!await confirmDialog('Unlock this confirmed day? This is logged.')) return;
   try {
-    await api('/attendance/days/unlock', { method: 'POST', body: { date: document.getElementById('sDate').value } });
+    await api('/attendance/days/unlock', { method: 'POST', body: { date: shownDate } });
     toast('Day unlocked.');
     await loadDay(); loadRecent();
   } catch (e) { toast(e.message, true); }
@@ -585,6 +661,7 @@ async function loadMyRecent() {
 }
 
 function openDate(d) {
+  dayChosen = true;
   document.getElementById('sDate').value = d;
   loadDay();
   // On phones .main is the scroller; on desktop the window scrolls.
@@ -741,11 +818,14 @@ requireAuthAndRenderShell().then(async u => {
     // Default to the most recent service day. Assigned as a 'YYYY-MM-DD' string:
     // `valueAsDate` reads the Date's UTC parts, so at UTC-4 a Sunday evening
     // set-up offered Monday and the section figures were filed under it.
-    d.value = latestServiceDay();
-    d.addEventListener('change', loadDay);
+    // A notification about one day opens that day.
+    const asked = new URLSearchParams(location.search).get('date') || '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(asked) && dateInputValue(toLocalDate(asked)) === asked) { d.value = asked; dayChosen = true; showTab('sunday'); }
+    else d.value = latestServiceDay();
+    d.addEventListener('change', () => { dayChosen = true; loadDay(); });
     document.getElementById('setupBtn').addEventListener('click', setupDay);
     // Step to the next service day; the date box opens the calendar for anything else.
-    const step = dir => { d.value = stepFrom(d.value || lastSundayInputValue(), dir); loadDay(); };
+    const step = dir => { dayChosen = true; d.value = stepFrom(d.value || lastSundayInputValue(), dir); loadDay(); };
     document.getElementById('sPrev').onclick = () => step(-1);
     document.getElementById('sNext').onclick = () => step(1);
     document.querySelectorAll('#shapeField [data-shape]').forEach(b => {
@@ -915,6 +995,7 @@ function showTab(tab) {
     if (el) el.style.display = key === tab ? '' : 'none';
   });
   document.querySelectorAll('#attTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  if (tab === 'sunday') askWhichDay();
 }
 
 // A tab whose card this account never sees is a dead end — hide the button,

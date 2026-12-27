@@ -27,7 +27,7 @@ command** — not at the end of the session, which may never come. Each update:
 3. adds anything that bit to **§8**.
 
 Small fixes with no behaviour change (a typo, a comment) do not need an entry.
-Last updated: **27 Dec 2026** (0.4.54: service days that are not Sundays, built, not deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -247,6 +247,20 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 27 Dec 2026 — 0.4.55: which day am I entering? (two days open at once)
+
+- The user: with Christmas Day and a Sunday both open, "no confusion in entering"; numbered 1 and 2, a pop-up.
+- `GET /attendance/special-days` also returns `open`: the days this person still has something to do on (latest
+  Sunday; special and reopened days of the last 14 days). The Clerk's are those not locked, a recorder's those
+  whose own section is not submitted.
+- Page (`page-attendance.js`, "Which day am I entering?"): more than one open → numbered cards, and `askWhichDay()`
+  before any box or the joint / 1st + 2nd switch shows. Day named on sections and buttons; first save per day asks
+  (`saveAgreed`). Picking a date, the arrows, an Open button or `?date=` in the address count as choosing.
+- **Every write goes to `shownDate` (the day on screen), never to the date box**: the box changes before the new
+  day has loaded, so a quick Save used to file the old day's figures under the new date. Boxes are shut while loading.
+- Attendance notifications link to `/attendance.html?date=…`.
+- Tests: `scripts/test-special-days.js` 50/50 (page part: cloud sandbox); looked at in Chromium, computer and phone.
 
 ### Built 27 Dec 2026 — 0.4.54: service days that are not Sundays (Christmas Day, Good Friday…)
 
@@ -1213,7 +1227,7 @@ test-matters-truncation.js    cut-off "read with AI" lists salvaged
 test-minutes-oct2026.js       tidy-up safety + thinking, house style, decisions, chairman, carry, updates, times
 test-proofread.js             export → tracked changes/comment → upload → accept/directive/rules, undo (34)
 test-sqlite-store.js          the SQLite store: import, contract, two processes, export round trip, laptop guard
-test-special-days.js          special service days: create, set up, reminders, averages, the page (39)
+test-special-days.js          special service days: create, set up, reminders, averages, the page (50)
 test-corr-export.js           correspondence export (all scopes, access, pages) + Mrs → Madam carried into text
 scripts/proofread-ui/         the review screen in Chromium (21 checks, needs Playwright — cloud sandbox; see its README)
 ```
@@ -1316,7 +1330,11 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 ## 9. Outstanding
 
-### 0.4.54 service days that are not Sundays — built, not deployed (27 Dec 2026)
+### 0.4.55 which day am I entering — built, not deployed (27 Dec 2026)
+
+Check: About shows 0.4.55; with Christmas Day and the Sunday both open, Sunday services asks which day.
+
+### 0.4.54 service days that are not Sundays — deployed (checked 27 Dec 2026: sign-in page shows 0.4.54)
 
 Check: About shows 0.4.54; Attendance → Sunday services shows Christmas Day (still to do, or by name once
 recorded) and "+ Add a day". The Clerk is reminded about Christmas Day until it is locked, up to 31 December.

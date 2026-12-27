@@ -18,7 +18,7 @@ const { requireAuth, requirePermission } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
 const push = require('../utils/push');
 const { attendanceCoordinatorIds } = require('../utils/attendanceCoordinators');
-const { toLocalDate, yearOfDay, quarterOfDay, isSunday } = require('../utils/dates');
+const { toLocalDate, toDayKey, yearOfDay, quarterOfDay, isSunday } = require('../utils/dates');
 const { sortGroups } = require('../utils/groupOrder');
 const serviceDays = require('../utils/serviceDays');
 const { attendanceTitle } = serviceDays;
@@ -163,25 +163,44 @@ router.post('/days', requireAuth, (req, res) => {
   push.sendPushToUsers(recorders, {
     title: `${attendanceTitle(date)} open`,
     body: `${fmtDay(date)} is set up as a ${shapeTxt} day — you can now enter your section.`,
-    url: '/attendance.html', tag: `day-setup-${date}`,
+    url: `/attendance.html?date=${date}`, tag: `day-setup-${date}`,
   }).catch(() => {});
   push.sendPushToUsers(coordsOnly, {
     title: `${attendanceTitle(date)} open`,
     body: `${fmtDay(date)} is set up as a ${shapeTxt} day by ${actor(req).userName} — the recorders can now enter their sections.`,
-    url: '/attendance.html', tag: `day-setup-${date}`,
+    url: `/attendance.html?date=${date}`, tag: `day-setup-${date}`,
   }).catch(() => {});
   res.json(day);
 });
 
 // ---- Special days: Christmas Day, Good Friday… (utils/serviceDays.js) ----
 // Everyone who records sees them; the Clerk or an admin creates and removes them.
+
+// The days this person still has something to do on, oldest first: the latest
+// Sunday, and any special or reopened day of the last two weeks. More than one
+// and the page asks which before any figure goes in.
+function openDaysFor(req) {
+  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const back = n2 => { const d = new Date(today); d.setDate(d.getDate() - n2); return toDayKey(d); };
+  const from = back(14), to = back(0), sunday = back(today.getDay());
+  const held = new Map(db.findAll('service_days', d => d.date >= from && d.date <= to).map(d => [d.date, d]));
+  const special = serviceDays.lookup();
+  const dates = new Set([sunday, ...held.keys(), ...serviceDays.specialsBetween(from, to).map(d => d.date)]);
+  const mine = sectionsForUser(req), clerk = isClerkOrAdmin(req);
+  return [...dates].sort().map(date => {
+    const day = held.get(date) || null;
+    const submitted = SECTIONS.filter(s => day && ((day.sections || {})[s] || {}).status === 'submitted');
+    const done = !!day && (day.status === 'confirmed' || (!clerk && mine.every(s => submitted.includes(s))));
+    return { date, name: (special(date) || {}).name || '', setUp: !!day, submitted: clerk ? submitted.length : null, done };
+  }).filter(d => !d.done).map(({ done, ...d }) => d);
+}
+
 router.get('/special-days', requireAuth, (req, res) => {
   if (!sectionsForUser(req).length) return res.status(403).json({ error: 'You have no Sunday attendance access.' });
   const y = new Date().getFullYear();
-  const status = {};
-  db.findAll('service_days').forEach(d => { status[d.date] = d.status; });
   res.json({
-    days: serviceDays.specialsBetween(`${y - 2}-01-01`, `${y + 1}-12-31`).map(d => ({ ...d, status: status[d.date] || null })),
+    days: serviceDays.specialsBetween(`${y - 2}-01-01`, `${y + 1}-12-31`),
+    open: openDaysFor(req),
     list: isClerkOrAdmin(req) ? db.findAll('special_days').sort((a, b) => a.date.localeCompare(b.date)) : [],
   });
 });
@@ -258,7 +277,7 @@ router.post('/days/request-setup', requireAuth, (req, res) => {
   push.sendPushToUsers(clerks, {
     title: 'Day setup requested',
     body: `${actor(req).userName} is ready to enter ${fmtDay(date)} attendance — please set the day as joint or 1st + 2nd.`,
-    url: '/attendance.html', tag: `day-request-${date}`,
+    url: `/attendance.html?date=${date}`, tag: `day-request-${date}`,
   }).catch(() => {});
   res.json({ ok: true });
 });
@@ -346,7 +365,7 @@ router.post('/sections/submit', requireAuth, (req, res) => {
     body: allIn
       ? `All three sections for ${fmtDay(date)} are submitted — ready to confirm and lock.`
       : `${SECTION_LABEL[section]} submitted for ${fmtDay(date)} by ${actor(req).userName}.`,
-    url: '/attendance.html', tag: `submit-${date}-${section}`,
+    url: `/attendance.html?date=${date}`, tag: `submit-${date}-${section}`,
   }).catch(() => {});
   res.json({ ok: true, sections, allIn });
 });
@@ -365,13 +384,13 @@ router.post('/sections/reopen', requireAuth, (req, res) => {
   push.sendPushToUsers(ids, {
     title: 'Attendance section reopened',
     body: `${SECTION_LABEL[section]} for ${fmtDay(date)} was reopened for correction — please review and resubmit.`,
-    url: '/attendance.html', tag: `reopen-${date}-${section}`,
+    url: `/attendance.html?date=${date}`, tag: `reopen-${date}-${section}`,
   }).catch(() => {});
   const coordsOnly = attendanceCoordinatorIds().filter(id => id !== req.user.id && !ids.includes(id));
   push.sendPushToUsers(coordsOnly, {
     title: 'Attendance section reopened',
     body: `${SECTION_LABEL[section]} for ${fmtDay(date)} was reopened for correction by ${actor(req).userName}.`,
-    url: '/attendance.html', tag: `reopen-${date}-${section}`,
+    url: `/attendance.html?date=${date}`, tag: `reopen-${date}-${section}`,
   }).catch(() => {});
   res.json({ ok: true, sections });
 });
@@ -400,7 +419,7 @@ router.post('/days/confirm', requireAuth, (req, res) => {
   push.sendPushToUsers(ids, {
     title: `${attendanceTitle(date)} confirmed`,
     body: `${fmtDay(date)} attendance has been confirmed and locked by ${actor(req).userName}. Thank you!`,
-    url: '/attendance.html', tag: `confirm-${date}`,
+    url: `/attendance.html?date=${date}`, tag: `confirm-${date}`,
   }).catch(() => {});
   res.json(updated);
 });
@@ -522,7 +541,6 @@ router.delete('/groups/:id', requireAuth, requirePermission('attendance.manage')
 // before anyone drills into a single Sunday or a single group. Scope follows
 // the same rules as everything else here: congregation-wide accounts see the
 // whole picture, a group account sees only its own.
-const { toDayKey } = require('../utils/dates');
 
 function serviceTotals(rec) {
   const c = rec.counts || {};
