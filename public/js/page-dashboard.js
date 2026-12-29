@@ -208,7 +208,7 @@
     const needs = (home && home.needs ? home.needs : []).slice();
     const foot = [];
     const jobs = [];
-    const entity = me.entity && me.entity.type !== 'congregation';
+    const entity = me.entity && !['congregation', 'session'].includes(me.entity.type);
     const dueIn = daysTo(rpDue);
 
     // The quarter's report: for a committee or group, its own; congregation-wide, the count.

@@ -2,6 +2,7 @@
 // List of cases → full PCG-AOTC-CFL-FR01 interview form filled online →
 // PDF export for Session → phone-scan upload of the signed copy.
 let me, cases = [], current = null;
+let formTouched = false;   // something was typed in the interview form since it was last drawn or saved
 // The Session Clerk's view: the server sends names, dates, banns and the
 // approval steps only, never the interview, the counselling notes or the files.
 const clerkOnly = () => !isElevated(me) && !(me.permissions || []).includes('counselling.manage');
@@ -106,7 +107,7 @@ function peopleRows(prefix, list, n, f2label, f2options) {
 function consentBox(side) {
   const c = (current.consents || {})[side];
   const label = side === 'husband' ? "husband's" : "wife's";
-  return `<div class="field" style="border:1px solid var(--rule); border-radius:8px; padding:10px;">
+  return `<div class="field" id="consentBox-${side}" style="border:1px solid var(--rule); border-radius:8px; padding:10px;">
     <label>Parents' consent form — ${label} family (if any)</label>
     ${c ? `<p class="sub" style="margin:4px 0;">✓ On file (${c.pages ? c.pages + ' page photo(s)' : 'PDF'}, uploaded by ${esc(c.uploadedBy)})
         <a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${current.id}/consent/${side}.pdf" target="_blank">View</a></p>` : ''}
@@ -141,7 +142,9 @@ async function uploadConsent(side, files, fromCamera) {
     if (!res.ok) throw new Error(data.error || 'Upload failed.');
     current = data;
     toast('Consent form uploaded');
-    renderEditor();
+    // Only this box is redrawn: the rest of the form may hold unsaved typing.
+    const box = document.getElementById('consentBox-' + side);
+    if (box) box.outerHTML = consentBox(side);
   } catch (e) {
     if (status) status.textContent = '';
     toast(e.message, true);
@@ -158,6 +161,7 @@ async function renderCflAttendance(form) {
     const cfl = coms.find(c => c.code === 'CFL');
     if (cfl) members = await api(`/setup/members?entityType=committee&entityId=${cfl.id}`);
   } catch (e) { /* fall through */ }
+  if (!box.isConnected) return;   // the form was redrawn while the roster loaded
   if (!members.length) {
     box.innerHTML = '<span class="sub">The CFL committee roster is empty — add members on the Committees page.</span>';
     return;
@@ -312,6 +316,8 @@ function renderEditor() {
     </div>
   </div>`;
 
+  formTouched = false;
+  document.getElementById('formSections').oninput = () => { formTouched = true; };
   // Section A attendance comes from the CFL roster (async).
   renderCflAttendance(f);
   // Section G: the details box only applies when there ARE concerns.
@@ -333,7 +339,8 @@ function renderEditor() {
   document.getElementById('saveBtn').style.display = locked ? 'none' : '';
   document.getElementById('saveBtn2').style.display = locked ? 'none' : '';
   document.getElementById('sendBtn').style.display = (current.stage === 'draft' && !locked) ? '' : 'none';
-  document.getElementById('uploadBtn').style.display = ['draft', 'with-session'].includes(current.stage) ? '' : 'none';
+  document.getElementById('uploadBtn').style.display = ['draft', 'with-session', 'signed'].includes(current.stage) ? '' : 'none';
+  document.getElementById('uploadBtn').textContent = current.stage === 'signed' ? 'Replace the signed copy' : uploadLabel;
   renderPhase2();
 }
 
@@ -359,7 +366,26 @@ async function recordFinal() {
   } catch (e) { toast(e.message, true); }
 }
 
+// Redraws the counselling part, putting back anything typed there but not yet
+// saved. (Saving the form or logging a meeting redraws it as well.)
 async function renderPhase2() {
+  const box = document.getElementById('phase2');
+  const now = `${current.id} ${current.stage}`;
+  const typed = box.dataset.shows !== now ? [] : [...box.querySelectorAll('input[id], textarea[id], select[id]')]
+    .filter(el => el.type === 'checkbox' ? el.checked !== el.defaultChecked
+      : el.tagName === 'SELECT' ? el.selectedIndex > 0 : el.value !== el.defaultValue)
+    .map(el => ({ id: el.id, value: el.value, checked: el.checked }));
+  box.dataset.shows = now;
+  await drawPhase2();
+  typed.forEach(t => {
+    const el = document.getElementById(t.id);
+    if (!el) return;
+    el.value = t.value;
+    if (el.type === 'checkbox') el.checked = t.checked;
+    el.dispatchEvent(new Event('change'));
+  });
+}
+async function drawPhase2() {
   const box = document.getElementById('phase2');
   const st = current.stage;
   const sa = current.sessionApproval || {};
@@ -489,6 +515,7 @@ async function renderPhase2() {
         try {
           current = await api(`/marriage/cases/${current.id}/meetings`, { method: 'POST', body: {
             date: document.getElementById('p2MDate').value, note: document.getElementById('p2MNote').value } });
+          document.getElementById('p2MNote').value = '';
           toast('Meeting logged'); renderPhase2();
         } catch (e) { toast(e.message, true); }
       };
@@ -622,6 +649,10 @@ function collectForm() {
   const ticked = [...document.querySelectorAll('.cfl-att:checked')];
   form.attendance = { presentMemberIds: ticked.map(x => Number(x.value)) };
   form.a.committee = ticked.slice(0, 10).map(x => ({ name: x.dataset.name, role: x.dataset.role }));
+  if (!document.querySelector('.cfl-att')) {   // the roster has not loaded: keep who was recorded
+    form.attendance = (current.form || {}).attendance || form.attendance;
+    form.a.committee = ((current.form || {}).a || {}).committee || [];
+  }
   form.a.committee = (form.a.committee || []).filter(Boolean);
   form.c.husbandFamily = (form.c.husbandFamily || []).filter(Boolean);
   form.c.wifeFamily = (form.c.wifeFamily || []).filter(Boolean);
@@ -629,8 +660,12 @@ function collectForm() {
 }
 
 async function saveForm(silent) {
-  current = await api(`/marriage/cases/${current.id}/form`, { method: 'PUT', body: { form: collectForm() } });
+  const form = collectForm();
+  formTouched = false;
+  try { current = await api(`/marriage/cases/${current.id}/form`, { method: 'PUT', body: { form } }); }
+  catch (e) { formTouched = true; throw e; }
   if (!silent) toast('Interview form saved');
+  if (formTouched) return;   // typed on while it was saving: leave the form on screen as it is
   renderEditor();
 }
 
@@ -655,7 +690,7 @@ document.getElementById('backBtn').onclick = () => {
 document.getElementById('saveBtn').onclick = () => saveForm().catch(e => toast(e.message, true));
 document.getElementById('saveBtn2').onclick = () => saveForm().catch(e => toast(e.message, true));
 document.getElementById('pdfBtn').onclick = async () => {
-  try { if (!formLocked()) await saveForm(true); } catch (e) { return toast(e.message, true); }
+  try { if (formTouched && !formLocked()) await saveForm(true); } catch (e) { return toast(e.message, true); }
   window.open(`/api/marriage/cases/${current.id}/form.pdf`, '_blank');
 };
 document.getElementById('sendBtn').onclick = async () => {
@@ -750,6 +785,7 @@ document.getElementById('scanPdf').addEventListener('change', e => {
   renderPages();
 });
 
+const uploadLabel = document.getElementById('uploadBtn').textContent;
 document.getElementById('uploadBtn').onclick = () => {
   scanPages = []; scanPdfFile = null; renderPages();
   document.getElementById('uOverlay').style.display = 'flex';
@@ -760,6 +796,8 @@ document.getElementById('uSendBtn').onclick = async () => {
   btn.disabled = true;
   document.getElementById('uStatus').textContent = 'Uploading…';
   try {
+    // Filing the signed copy redraws and locks the form, so keep what was typed first.
+    if (formTouched) await saveForm(true);
     const fd = new FormData();
     if (scanPdfFile) fd.append('pages', scanPdfFile, scanPdfFile.name);
     else scanPages.forEach((p, i) => fd.append('pages', p.blob, `page-${i + 1}.jpg`));

@@ -8,6 +8,9 @@ const db = require('./db');
 const RF = require('../public/js/report-figures');
 
 const TEMPLATE = path.join(__dirname, '..', 'templates', 'tyrp-template.xlsx');
+// The District's workbook is made for one year: its dates and old figures are that
+// year's. Another year needs the District's own template for it.
+const TEMPLATE_YEAR = 2026;
 const QCOL = { 1: 4, 2: 5, 3: 6, 4: 7 }; // D,E,F,G
 
 // What a cell SAYS. Most codes and units in the template are formulas onto the
@@ -39,6 +42,7 @@ function parseDay(v, year) {
 
 async function fillDistrictExcel({ year, quarter }) {
   year = Number(year); quarter = Number(quarter);
+  if (year !== TEMPLATE_YEAR) throw Object.assign(new Error(`The District Excel template in the app is for ${TEMPLATE_YEAR}. The ${year} return needs the District's ${year} template: ask the administrator to have it added.`), { status: 400 });
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(TEMPLATE);
   const ws = wb.getWorksheet('2026 Quarterly Data Input');

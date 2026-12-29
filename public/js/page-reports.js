@@ -107,6 +107,7 @@ async function loadConference() {
     document.getElementById('cfChallenges').value = notes.challenges || '';
     document.getElementById('cfFocus').value = notes.emergingFocus || '';
     const gn = notes.goalNotes || {};
+    document.getElementById('cfUnplaced').innerHTML = unplacedNotes(notes.unplaced);
     document.getElementById('cfGoals').innerHTML = entGoals.map(g => `
       <div style="border:1px solid var(--rule); border-radius:8px; padding:10px 12px; margin-bottom:10px;">
         <p style="margin:0 0 6px;"><b class="mono">${esc(g.code)}</b> <span class="sub">${esc(g.description.slice(0, 90))}</span></p>
@@ -116,6 +117,14 @@ async function loadConference() {
   } catch (e) {
     if (seq === loadSeq) document.getElementById('cfGoals').innerHTML = `<p class="sub">The conference notes could not be shown: ${esc(e.message)}</p>`;
   }
+}
+// Notes the Session Clerk saved before 0.4.57 lost the name of their committee.
+function unplacedNotes(n) {
+  const lines = n ? [n.preamble, n.achievements, n.challenges, n.emergingFocus,
+    ...Object.values(n.goalNotes || {}).flatMap(g => [g && g.performance, g && g.wayForward])].filter(Boolean) : [];
+  return lines.length ? `<details style="margin-bottom:12px;"><summary>Notes saved earlier without a committee (${fmtDate(n.updatedAt || n.createdAt)})</summary>
+    <p class="sub">An earlier fault did not record which committee these are for. If you recognise them, copy them into that committee's notes below.</p>
+    ${lines.map(t => `<p style="white-space:pre-wrap;">${esc(t)}</p>`).join('')}</details>` : '';
 }
 document.getElementById('confSaveBtn').onclick = async () => {
   if (!notesFor) { toast('The notes are still loading. Try again in a moment.', true); return; }
@@ -163,7 +172,18 @@ requireAuthAndRenderShell().then(async u => {
     document.getElementById('congCard').style.display = '';
     document.getElementById('congPdfBtn').onclick = () => { window.open(`/api/reports/congregation/pdf?year=${year}&quarter=${quarter}`, '_blank'); setTimeout(loadHistory, 1500); };
     document.getElementById('congWordBtn').onclick = () => { window.location.href = `/api/reports/congregation/docx?year=${year}&quarter=${quarter}`; setTimeout(loadHistory, 1500); };
-    document.getElementById('congExcelBtn').onclick = () => { window.location.href = `/api/reports/district-excel?year=${year}&quarter=${quarter}`; setTimeout(loadHistory, 1500); };
+    document.getElementById('congExcelBtn').onclick = async () => {
+      // Fetched, so a refusal (no template for that year) is a message here, not a bare page.
+      try {
+        const r = await fetch(`/api/reports/district-excel?year=${year}&quarter=${quarter}`);
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The District Excel could not be made. Please try again.');
+        const name = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'District_Excel.xlsx';
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(await r.blob()); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        loadHistory();
+      } catch (e) { toast(e.message, true); }
+    };
   }
   let yearRows;
   [committees, groups, yearRows] = await Promise.all([api('/setup/committees').catch(() => []), api('/setup/groups').catch(() => []), api('/setup/years').catch(() => [])]);

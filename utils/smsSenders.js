@@ -20,6 +20,33 @@ function officeHolders() {
   return db.findAll('session_members').filter(m => m.active !== false && SMS_OFFICES.includes(SM.officeOf(m)));
 }
 
+// Does this account's phone or email belong to the listed person `m`? An email is
+// on one account only. A phone can be typed on any account, so it counts only
+// while no other person's (working) login holds it too.
+function matchesListed(m, user, main) {
+  if (m.email && [user.email, main.email].some(e => norm(e) === norm(m.email))) return true;
+  const key = phoneKey(m.phone);
+  if (!key || ![user.phone, main.phone].some(p => phoneKey(p) === key)) return false;
+  return !db.findAll('users').some(u => phoneKey(u.phone) === key && !isDisabled(u) && Number(u.linkedTo || u.id) !== Number(main.id));
+}
+
+// Rights follow the Session Composition list, so nobody may put on an account the
+// phone or email of someone ELSE who holds an office there. `patch` is what is being
+// set, `account` the account as it stands (its name as it was, not a new one).
+// Only a changed value is looked at. Returns the message to show, or null.
+function officeHolderClash(patch, account) {
+  let SM; try { SM = require('./sessionMinutes'); } catch (e) { return null; }
+  const phone = phoneKey(patch.phone) === phoneKey(account.phone) ? '' : phoneKey(patch.phone);
+  const email = norm(patch.email) === norm(account.email) ? '' : norm(patch.email);
+  if (!phone && !email) return null;
+  const same = m => (account.email && norm(m.email) === norm(account.email))
+    || (!account.nameSetByOwner && SM.isSameMember(m.name, account.name));
+  const other = db.findAll('session_members').find(m => m.active !== false && SM.officeOf(m) && !same(m)
+    && ((phone && phoneKey(m.phone) === phone) || (email && norm(m.email) === email)));
+  if (!other) return null;
+  return `That ${phone && phoneKey(other.phone) === phone ? 'phone number' : 'email address'} is listed for an office holder on Session Composition. Use your own, or ask an administrator to set it.`;
+}
+
 function canSendSms(user) {
   if (!user || isDisabled(user)) return false;
   // A linked workspace speaks for its main account.
@@ -28,9 +55,7 @@ function canSendSms(user) {
     if (['admin', 'localadmin', 'clerk', 'coordinator'].includes(u.role)) return true;
     if (/(assistant|asst\.?)\s*session\s*clerk|^session\s*clerk$/.test(norm(u.position))) return true;
   }
-  const emails = new Set([user.email, main.email].map(norm).filter(Boolean));
-  const phones = new Set([user.phone, main.phone].map(phoneKey).filter(Boolean));
-  return officeHolders().some(m => (m.email && emails.has(norm(m.email))) || (phoneKey(m.phone) && phones.has(phoneKey(m.phone))));
+  return officeHolders().some(m => matchesListed(m, user, main));
 }
 
 // Who approves what goes out (Dec 2026, the user: "anything that goes out
@@ -45,14 +70,11 @@ function isMessageApprover(user) {
     if (/^session\s*clerk$/.test(norm(u.position))) return true;
   }
   let SM; try { SM = require('./sessionMinutes'); } catch (e) { return false; }
-  const emails = new Set([user.email, main.email].map(norm).filter(Boolean));
-  const phones = new Set([user.phone, main.phone].map(phoneKey).filter(Boolean));
-  return db.findAll('session_members').some(m => m.active !== false && SM.officeOf(m) === 'session_clerk'
-    && ((m.email && emails.has(norm(m.email))) || (phoneKey(m.phone) && phones.has(phoneKey(m.phone)))));
+  return db.findAll('session_members').some(m => m.active !== false && SM.officeOf(m) === 'session_clerk' && matchesListed(m, user, main));
 }
 function messageApproverIds() {
   const { activeUsers } = require('./accountStatus');
   return activeUsers(u => !u.linkedTo && isMessageApprover(u)).map(u => u.id);
 }
 
-module.exports = { canSendSms, isMessageApprover, messageApproverIds, SMS_OFFICES };
+module.exports = { officeHolderClash, canSendSms, isMessageApprover, messageApproverIds, SMS_OFFICES };

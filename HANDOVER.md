@@ -49,7 +49,7 @@ others, so any chat must be able to stop at any moment and another carry on from
 6. **No church records** in `aotc-track-work/`, nor in any copy sent off the Mac: no `data/`, `backups/`, uploads,
    minutes, marriage or document files, or `.env`.
 
-Last updated: **29 Dec 2026** (0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both built, not deployed. 0.4.55 is live). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -269,6 +269,30 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 29 Dec 2026 — 0.4.58: the other chat's 0.4.57 joined to the released one
+
+Two chats fixed the same faults and both called the result 0.4.57. The released one is git `4ddd722`. The other
+(`aotc-track-0.4.57-files.tgz`, 55 files made from 0.4.56) was compared file by file and only what the released one lacked
+was brought in. **Never copy that archive over this folder:** it has no Session minutes rule and would undo released fixes.
+Where both had fixed a fault, the released way stays. No migration, and no existing record is rewritten.
+
+- **Backups are for administrators and local administrators only** (`routes/backups.js`, the tab in User Accounts). A log line's
+  `snapshot` (the copy of a deleted record) also goes only to them (`logsFor` in `routes/auth.js`).
+- **Session office holders' phone and email** (`officeHolderClash` in `utils/smsSenders.js`): below an administrator nobody can
+  put them on another person's account. A phone held by two people's working logins gives neither the right to text or approve.
+  `nameSetByOwner` on a user marks a name the person typed, which proves nothing about who they are.
+- **ShareHub copies on a device belong to one person** (`claimDeviceDocs`, `clearDeviceDocs` in `public/js/app.js`): cleared at sign-out
+  and when another person signs in. Copies kept before 0.4.58 have no owner and are cleared once.
+- **Marriage:** a form save without a form is refused; only a draft goes to Session; a clearer scan may replace the signed copy
+  until the Session approves; `formTouched` and `renderPhase2`/`drawPhase2` keep unsaved typing when a part is redrawn.
+- **Entry:** a figure is a number or up to 100 characters; a stored longer one may be saved again. The Session has no quarterly return.
+- **District Excel:** `TEMPLATE_YEAR = 2026` in `utils/districtExcel.js`; another year is refused with a message. Change it with the 2027 template.
+- **Rollover:** the harvest's previous-year amount is the recorded one; the usual four harvests are made only if the new year has none.
+- **Session roll:** somebody on the roll of any minutes, drafts too, is taken off, not deleted. Deleted minutes keep a snapshot in the log.
+- **Conference notes** saved before 0.4.57 without a committee are shown to the Clerk on Reports.
+- `db.transaction` may be opened inside another; it joins the outer one.
+- Tests: `scripts/test-joined-accounts.js` 66 (needs jsdom), `-marriage-minutes` 57, `-entry-reminders` 25.
 
 ### Built 29 Dec 2026 — 0.4.57: a check of the whole app, faults put right
 
@@ -1402,13 +1426,18 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 ## 9. Outstanding
 
-### 0.4.57 whole-app check, faults put right — built, not deployed (29 Dec 2026)
+### 0.4.58 the other chat's 0.4.57 joined to the released one — built, not deployed (29 Dec 2026)
+
+Check after the release: About shows 0.4.58; the deploy prints `consent forms shut: 401`; an administrator sees User Accounts → Backups.
+Replaced files are in `backups/before-0.4.58-20261229/`.
+
+### 0.4.57 whole-app check, faults put right — deployed (checked 29 Dec 2026: sign-in page shows 0.4.57, git 4ddd722)
 
 One release carries 0.4.56 and 0.4.57. Check: About shows 0.4.57; a PDF opens in ShareHub; Quarterly Entry shows the year box
 and Q4 2026; a new backup has a `document-files` folder. Replaced files are in `backups/before-0.4.57-20261229/`.
 Questions for the user and small faults left: see `PLAN.md`.
 
-### 0.4.56 harvest schedule, quarter goals and analysis — built, not deployed (29 Dec 2026)
+### 0.4.56 harvest schedule, quarter goals and analysis — deployed (checked 29 Dec 2026: sign-in page shows 0.4.57, git 4ddd722)
 
 Check: About shows 0.4.56; Harvest & Fundraising shows the four quarters and "Enter the year's harvest dates"; enter the real dates
 and targets; Quarterly Entry for the Harvest Committee shows that quarter's harvests.

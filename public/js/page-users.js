@@ -135,7 +135,7 @@
       render();
       renderWho();
       loadLogs();
-      loadBackups();
+      if (iAmAdminTier()) loadBackups();
     }
 
     function formatBytes(n) {
@@ -661,5 +661,11 @@
       currentUser = await requireAuthAndRenderShell('/users.html');
       if (!currentUser) return;
       if (!hasPermission(currentUser, 'staff.manage')) { location.href = '/index.html'; return; }
+      // Backups hold every record, so only the admin tier may see them (routes/backups.js).
+      if (!iAmAdminTier()) {
+        const open = document.querySelector('.utab.on');
+        document.querySelectorAll('[data-utab="backups"], [data-upane="backups"]').forEach(el => el.remove());
+        if (open && open.dataset.utab === 'backups') showUserTab('accounts');
+      }
       load();
     })();

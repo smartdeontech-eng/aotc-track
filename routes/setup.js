@@ -113,17 +113,28 @@ router.post('/rollover', ...yearsManage, (req, res) => {
   // worked-out and shared figures included, counts added up, averages and
   // percentages averaged over the quarters reported, the last date given.
   const F = figuresFor(fromYear);
+  // The harvest committee's "amount realised" is the money recorded for the
+  // year's harvests, once there is any, whatever was typed.
+  const HP = require('../utils/harvestPlan');
+  let raised = null;
+  const harvestRaised = (g, k) => {
+    if (g.ownerType !== 'committee' || !/^\s*(total\s+)?amount\s+(realis|realiz|rais)ed\b/i.test(k.description || '')) return null;
+    if (!HP.isHarvestCommittee('committee', db.findOne('committees', c => c.code === g.ownerCode))) return null;
+    if (raised === null) raised = HP.planFor(fromYear).realised || 0;
+    return raised > 0 ? raised : null;
+  };
   const newGoals = goals.map(g => ({
     ...g, year: newYear,
     kpis: (g.kpis || []).map((k, i) => ({
-      ...k, prevActual: RF.yearFigure(k, [1, 2, 3, 4].map(q => F.value(g, i, q))),
+      ...k, prevActual: harvestRaised(g, k) ?? RF.yearFigure(k, [1, 2, 3, 4].map(q => F.value(g, i, q))),
       target: (g.source === 'tyrp' || g.source === 'merged') ? null : k.target,
     })),
   }));
   const oldActs = req.body.copyActivities === false ? [] : db.findAll('activities', a => a.year === fromYear);
-  const missingEvents = ['Launch', '1st Fundraising', '2nd Fundraising', 'Main Harvest']
-    .map((name, i) => ({ year: newYear, name, target: null, order: i + 1 }))
-    .filter(e => !db.findOne('fundraising_events', x => x.year === newYear && x.name === e.name));
+  // The usual four, unless the committee has already set up the new year's
+  // harvests under its own names.
+  const missingEvents = db.findOne('fundraising_events', x => x.year === newYear) ? []
+    : ['Launch', '1st Fundraising', '2nd Fundraising', 'Main Harvest'].map((name, i) => ({ year: newYear, name, target: null, order: i + 1 }));
   const needMeta = !db.findOne('fundraising_meta', m => m.year === newYear);
   const needYear = !db.findOne('years', y => y.year === newYear);
 

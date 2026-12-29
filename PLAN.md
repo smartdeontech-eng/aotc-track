@@ -11,9 +11,14 @@ This file is what is to be done. Read both before starting; update both after ea
 - [x] 4. Analysis worked out inside the app, year and each quarter; can be left out of the printed report.
 - [x] 5. Tests, screens at computer and phone width, sample report.
 - [x] 6. Saved to this folder.
-- [ ] 7. The user looks at it and releases it (0.4.55 is also waiting, so one release carries both):
+- [x] 7. Released 29 Dec 2026 together with 0.4.57. The user looks at it and releases it (0.4.55 is also waiting, so one release carries both):
       `node scripts/check-version.js`; `git add -A && git commit -m "0.4.56: harvest schedule and analysis"`; `git push`; `deploy/push.sh`.
 - [ ] 8. After release: the Harvest Committee enters the real dates and targets, 2026 and 2027.
+
+## Done, waiting for the user to release: 0.4.58 (29 Dec 2026)
+
+- [x] The other chat's separate 0.4.57 compared with the released one, what was new brought in, tested, saved to this folder.
+- [ ] The user releases it. The redesign (0.5.0) then builds on 0.4.58.
 
 ## Testing and fixing the whole app (testing thread, started 29 Dec 2026)
 
@@ -30,7 +35,7 @@ Saved work: project files, `aotc-track-testing/` (report, patch, bundle; no real
 Finished 29 Dec 2026 in the "software" project at the user's choice. Report: project files, `aotc-track/whole-app-check-2026-12-29.md`.
 
 Decided by the user, 29 Dec 2026:
-- The District Excel template keeps its typed Q1 and Q2 2026 figures. (A 2027 template is still needed.)
+- The District Excel template keeps its typed Q1 and Q2 2026 figures. (A 2027 template is still needed; since 0.4.58 the app says so for 2027.)
 - Session minutes: members of the Session only. Done in 0.4.57.
 - Basket money, expenses and weekly confirmations should in the end also be blocked once a quarter is submitted. NOT now:
   bring it up again when the user goes through the app with the finance team.

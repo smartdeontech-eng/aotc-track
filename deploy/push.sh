@@ -197,6 +197,7 @@ ssh -t "$HOST" "
   echo -n '  users tabs:         '; curl -s http://127.0.0.1:\$P/users.html | grep -c 'data-utab=.logins.'
   echo -n '  unlock API:         '; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:\$P/api/unlocks
   echo -n '  harvest schedule:   '; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:\$P/js/page-fundraising-plan.js
+  echo -n '  consent forms shut: '; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:\$P/api/marriage/cases/1/consent/wife.pdf
   echo -n '  unlock page:        '; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:\$P/unlocks.html
   echo -n '  unlock nav:         '; curl -s http://127.0.0.1:\$P/js/app.js | grep -c 'unlocks.html'
   echo -n '  ask-to-reopen btn:  '; curl -s http://127.0.0.1:\$P/js/app.js | grep -c reopenButtonHtml

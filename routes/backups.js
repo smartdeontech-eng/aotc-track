@@ -1,15 +1,18 @@
 const express = require('express');
-const { requireAuth, requirePermission } = require('../middleware/auth');
+const { requireAuth, requireRole } = require('../middleware/auth');
 const { runBackup, listBackups, streamBackupZip } = require('../utils/backup');
 const { logNotification } = require('../utils/notifications');
 
 const router = express.Router();
+// A backup holds every record, counselling cases and sign-in details included,
+// so being given "Manage user accounts" is not enough.
+const adminTier = requireRole('admin', 'localadmin');
 
-router.get('/', requireAuth, requirePermission('staff.manage'), (req, res) => {
+router.get('/', requireAuth, adminTier, (req, res) => {
   res.json(listBackups());
 });
 
-router.post('/run', requireAuth, requirePermission('staff.manage'), (req, res) => {
+router.post('/run', requireAuth, adminTier, (req, res) => {
   try {
     res.status(201).json(runBackup());
   } catch (e) {
@@ -18,7 +21,7 @@ router.post('/run', requireAuth, requirePermission('staff.manage'), (req, res) =
   }
 });
 
-router.get('/:name/download', requireAuth, requirePermission('staff.manage'), (req, res) => {
+router.get('/:name/download', requireAuth, adminTier, (req, res) => {
   // Guard against path traversal — only allow the expected backup-name shape.
   if (!/^backup-\d{8}-\d{6}$/.test(req.params.name)) {
     return res.status(400).json({ error: 'Invalid backup name.' });

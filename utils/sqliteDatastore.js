@@ -133,8 +133,13 @@ function createSqliteDatastore({ dbPath, busyTimeoutMs = 5000, requireWal = true
   // so two processes cannot both read, both decide, and both write. Without
   // IMMEDIATE, SQLite would let both begin and fail the second at COMMIT —
   // which is safe, but surfaces as an error where serialising is what we want.
+  // Inside another transaction (every write below opens one) it joins that one,
+  // so a caller can wrap many writes and have all of them kept, or none.
+  let inside = false;
   function transaction(fn) {
+    if (inside) return fn();
     connection.exec('BEGIN IMMEDIATE');
+    inside = true;
     try {
       const out = fn();
       connection.exec('COMMIT');
@@ -142,6 +147,8 @@ function createSqliteDatastore({ dbPath, busyTimeoutMs = 5000, requireWal = true
     } catch (e) {
       try { connection.exec('ROLLBACK'); } catch (_) {}
       throw e;
+    } finally {
+      inside = false;
     }
   }
 

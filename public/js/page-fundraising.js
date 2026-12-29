@@ -91,7 +91,7 @@ function addRateRow(x) {
   div.style.marginTop = '4px';
   div.innerHTML = `
     <div class="field" style="max-width:120px;"><input list="curList" data-rate-cur placeholder="USD" value="${x ? esc(x.currency || '') : ''}" style="text-transform:uppercase;"></div>
-    <div class="field" style="max-width:130px;"><input inputmode="decimal" data-rate-val placeholder="GHS per 1" value="${x && x.rate ? x.rate : ''}" style="text-align:right;"></div>
+    <div class="field" style="max-width:130px;"><input inputmode="decimal" data-rate-val placeholder="GHS per 1" value="${x && x.rate ? esc(x.rate) : ''}" style="text-align:right;"></div>
     <button type="button" class="btn btn-danger btn-sm" onclick="this.parentElement.remove(); syncCurrencyPickers(); refreshEntryTotal();">✕</button>`;
   document.getElementById('rateRows').appendChild(div);
   syncCurrencyPickers();

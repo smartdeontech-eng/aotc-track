@@ -179,7 +179,7 @@ function fmtVal(v, unit, target) {
     if (ReportFigures.isPercent(unit)) return ReportFigures.percentText(v, target) + '%';
     return Number.isInteger(v) ? v.toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 1 });
   }
-  return String(v);
+  return esc(v);
 }
 
 let kpiGoalId = null;

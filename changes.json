@@ -1,5 +1,9 @@
 [
   [
+    "0.4.58",
+    "Tighter control of who sees what. Backups can be opened, made and downloaded only by administrators, and the kept copy of a deleted record shows only to them. Nobody below an administrator can put the phone number or email of a Session office holder on another person's account. ShareHub documents kept on a phone or computer are cleared when you sign out or when somebody else signs in, so keep them again after this update. In marriage cases, what you are typing stays when a consent form is uploaded or a meeting is logged, the form is saved before the signed copy is filed, and a clearer scan can replace the signed copy until the Session has approved. Somebody on the roll of any minutes is taken off the Session rather than deleted, and deleted minutes keep a copy in the activity log. Conference notes saved earlier without a committee are shown to the Session Clerk, who can copy them to the right one. The District Excel is for 2026: another year is refused with a clear message until the District's template for it is added. Starting a new year takes the harvest amount from the recorded harvests, and leaves alone any harvests already entered for that year."
+  ],
+  [
     "0.4.57",
     "A check of the whole app, and what it found put right. Nothing typed is lost or overwritten: when two people work on the same minutes or harvest schedule, the app says who changed it and keeps what you typed. Quarterly Entry keeps saved text and Finance figures, and editing a member keeps the phone number and email. Goals, Annual Plan, Quarterly Entry and Reports show one year at a time, with a year box, and the fourth quarter stays open to you in January until its report is due. Starting a new year works, and the annual, congregational and District reports carry the same figures as the quarterly ones. Adopted Session minutes can no longer be changed or deleted, and a submitted harvest quarter stays as submitted until it is reopened. Session minutes, agendas and matters open only to members of the Session, the Ministers, the Session Clerk and administrators. Changing a password signs that person out everywhere else. Backups now include ShareHub files, marriage files and minutes. PDFs open in ShareHub again, and dark mode is readable throughout. Unsubmitted quarterly reports are reminded up to the due date, the 5th."
   ],
@@ -13,11 +17,11 @@
   ],
   [
     "0.4.54",
-    "Service days that are not Sundays. On Attendance, Sunday services, \u201c+ Add a day\u201d creates a day such as Good Friday, with its own name and date, once or every year. On its date it comes up by itself, as Sundays do: it is set up, filled in, confirmed and reminded about in the same way, under its own name. Christmas Day is already there and comes every year. The arrows beside the date now stop at these days too, and one still to do stays in sight after the next Sunday. Each day says whether it counts in the average Sunday attendance; Christmas Day does not, unless you tick it."
+    "Service days that are not Sundays. On Attendance, Sunday services, “+ Add a day” creates a day such as Good Friday, with its own name and date, once or every year. On its date it comes up by itself, as Sundays do: it is set up, filled in, confirmed and reminded about in the same way, under its own name. Christmas Day is already there and comes every year. The arrows beside the date now stop at these days too, and one still to do stays in sight after the next Sunday. Each day says whether it counts in the average Sunday attendance; Christmas Day does not, unless you tick it."
   ],
   [
     "0.4.53",
-    "Nothing the app sends by itself goes out at night any more: report deadlines, statutory dates, Harvest pledges, banns, action points and new-member follow-ups were texted just after midnight, and now wait for 8 am (until 8 pm); meeting reminders keep to the day as well, and say \u201ctoday\u201d or \u201ctomorrow\u201d by the calendar. When someone\u2019s access level is changed it takes effect at once, not at their next sign-in. A meeting notice texts each number once, and when a roster is longer than 60 numbers the app now says how many got no text. Backups: the last one of each of the last 14 days is kept, however many releases there were in between. Releases now also bring security updates to the packages the app is built on."
+    "Nothing the app sends by itself goes out at night any more: report deadlines, statutory dates, Harvest pledges, banns, action points and new-member follow-ups were texted just after midnight, and now wait for 8 am (until 8 pm); meeting reminders keep to the day as well, and say “today” or “tomorrow” by the calendar. When someone’s access level is changed it takes effect at once, not at their next sign-in. A meeting notice texts each number once, and when a roster is longer than 60 numbers the app now says how many got no text. Backups: the last one of each of the last 14 days is kept, however many releases there were in between. Releases now also bring security updates to the packages the app is built on."
   ],
   [
     "0.4.52",
@@ -25,7 +29,7 @@
   ],
   [
     "0.4.51",
-    "The chair changing hands in the minutes. When someone else opens and constitutes the meeting and the Chairman takes over later (or the Chairman steps aside for an item and takes it back), record it under Constitution: before which item, from whom, to whom, and optionally the time and why. The minutes say it at that point — \u201cAt this point, Rev A handed over the chair to Rev Dr B, as the Chairman had arrived.\u201d — and a tick writes \u201cIn the absence of the Chairman, \u2026 duly constituted the Session\u201d. Whoever is in the chair at the close signs as Chairman; in an emergency choose someone else. The same on committee and group executive minutes."
+    "The chair changing hands in the minutes. When someone else opens and constitutes the meeting and the Chairman takes over later (or the Chairman steps aside for an item and takes it back), record it under Constitution: before which item, from whom, to whom, and optionally the time and why. The minutes say it at that point — “At this point, Rev A handed over the chair to Rev Dr B, as the Chairman had arrived.” — and a tick writes “In the absence of the Chairman, … duly constituted the Session”. Whoever is in the chair at the close signs as Chairman; in an emergency choose someone else. The same on committee and group executive minutes."
   ],
   [
     "0.4.50",

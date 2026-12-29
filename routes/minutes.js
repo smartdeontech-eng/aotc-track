@@ -451,11 +451,11 @@ router.delete('/roster/:id', requireAuth, (req, res) => {
   const rec = db.findById('session_members', req.params.id);
   if (!rec) return res.status(404).json({ error: 'Member not found.' });
   // His name prints from this record, so removing it would take him out of
-  // minutes already signed.
-  const sat = db.findAll('minutes_docs', d => (d.locked || d.status === 'final')
-    && ['presentIds', 'apologyIds', 'absentIds'].some(k => ((d.roll || {})[k] || []).map(Number).includes(Number(rec.id))));
-  if (sat.length) return res.status(409).json({ error: `${rec.name} is on the roll of minutes already signed or final. Use “Take off the Session” under AOTC Session → Composition instead, which keeps those minutes as they are.` });
+  // minutes already written.
+  const sat = db.findAll('minutes_docs', d => ['presentIds', 'apologyIds', 'absentIds'].some(k => ((d.roll || {})[k] || []).map(Number).includes(Number(rec.id))));
+  if (sat.length) return res.status(409).json({ error: `${rec.name} is on the roll of minutes already written. Use “Take off the Session” under AOTC Session → Composition instead, which keeps those minutes as they are.` });
   db.remove('session_members', rec.id);
+  logActivity({ ...actor(req), action: 'Removed from the Session roster', entityType: 'session_member', entityId: rec.id, entityLabel: rec.name, snapshot: rec });
   res.json({ ok: true });
 });
 
@@ -3184,7 +3184,8 @@ router.delete('/:id', requireAuth, (req, res) => {
   // A signed or final record is not deleted: reopen it first, if it can be.
   if (!openForWriting(res, doc)) return;
   let sentBack = 0;
-  correspondenceFor(doc.id).forEach(c => {
+  const letters = correspondenceFor(doc.id);
+  letters.forEach(c => {
     // A letter the office scanned in is the congregation's, not these minutes':
     // it goes back to wait for the next meeting.
     if (c.fromInbox) {
@@ -3200,7 +3201,7 @@ router.delete('/:id', requireAuth, (req, res) => {
   linkedMeetings(doc).filter(m => m.status !== 'cancelled' && !(m.attendance && m.attendance.locked))
     .forEach(m => db.update('meetings', m.id, { status: 'cancelled' }));
   db.remove('minutes_docs', doc.id);
-  logActivity({ ...actor(req), action: 'Deleted Session minutes', entityType: 'minutes', entityId: doc.id, entityLabel: doc.date });
+  logActivity({ ...actor(req), action: 'Deleted Session minutes', entityType: 'minutes', entityId: doc.id, entityLabel: doc.date, snapshot: { ...doc, correspondence: letters } });
   res.json({ ok: true, lettersSentBack: sentBack });
 });
 

@@ -33,13 +33,15 @@ function resolveEntity(req) {
   // (congregation.manage) may act on any entity via query/body;
   // scoped users are forced to their own.
   const perms = (db.findById('users', req.user.id) || {}).permissions || [];
+  const body = req.body || {}; // a GET has no body
   if (isAdmin(req) || perms.includes('approvals.manage') || perms.includes('congregation.manage')) {
-    const type = req.query.entityType || req.body.entityType;
-    const id = req.query.entityId !== undefined ? req.query.entityId : req.body.entityId;
+    const type = req.query.entityType || body.entityType;
+    const id = req.query.entityId !== undefined ? req.query.entityId : body.entityId;
     if (type !== undefined && id !== undefined) return { type, id: Number(id) };
   }
   const ent = userEntity(req);
-  return ent && ent.type !== 'congregation' ? { type: ent.type, id: Number(ent.id) } : (isAdmin(req) ? { type: 'congregation', id: 0 } : null);
+  // The Session is not a committee or group: it has no quarterly return of its own.
+  return ent && !['congregation', 'session'].includes(ent.type) ? { type: ent.type, id: Number(ent.id) } : (isAdmin(req) ? { type: 'congregation', id: 0 } : null);
 }
 function entityCode(type, id) {
   if (type === 'congregation') return 'OG';
@@ -147,6 +149,7 @@ router.get('/data', requireAuth, (req, res) => {
   res.json({ year, quarter, entity: { ...ent, code }, goals, kpiEntries, activities, activityUpdates, narrative, submission, special, stats, linked });
 });
 
+const KPI_TEXT_MAX = 100;
 // PUT /api/entry/kpi  { year, quarter, goalId, values: [] }
 router.put('/kpi', requireAuth, requirePermission('entry.manage'), (req, res) => {
   const { year, quarter, goalId, values } = req.body;
@@ -167,13 +170,25 @@ router.put('/kpi', requireAuth, requirePermission('entry.manage'), (req, res) =>
   // worked out here, and CLN-02's parent copy (shown, but made up of the
   // groups' own entries) is never stored at all, or it would count twice.
   const cache = {};
+  const was = (existing && existing.values) || [];
+  let badFigure = false;
   const vals = (goal.kpis || []).map((k, i) => {
     const a = automaticKpi(goal, i, { year: Number(year), quarter: Number(quarter), entityType: type, entityId: Number(entId), cache });
-    if (!a) return values[i] === undefined ? null : values[i];
+    if (!a) {
+      // A figure is a number, a few words (a date, "Nil") or nothing. What is
+      // already stored may be saved again as it is.
+      const v = typeof values[i] === 'string' ? values[i].trim() : values[i];
+      if (v === undefined || v === null || v === '') return null;
+      if (Number.isFinite(v) || JSON.stringify(values[i]) === JSON.stringify(was[i])) return values[i];
+      if (typeof v === 'string' && v.length <= KPI_TEXT_MAX) return v;
+      badFigure = true;
+      return null;
+    }
     if (a.displayOnly) return null;
     const kept = existing && existing.values ? existing.values[i] : null;
     return a.value !== null && a.value !== undefined ? a.value : kept === undefined ? null : kept;
   });
+  if (badFigure) return res.status(400).json({ error: `${goal.code}: a figure must be a number or a few words (up to ${KPI_TEXT_MAX} letters). Put longer notes in the narrative.` });
   let rec;
   if (existing) rec = db.update('kpi_entries', existing.id, { values: vals });
   else rec = db.insert('kpi_entries', { year: Number(year), quarter: Number(quarter), goalId: goal.id, entityType: type, entityId: Number(entId), ownerCode: goal.ownerCode, values: vals });

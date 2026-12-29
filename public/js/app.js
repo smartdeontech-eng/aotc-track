@@ -1591,6 +1591,7 @@ async function requireAuthAndRenderShell(activeHref) {
     return null;
   }
 
+  await claimDeviceDocs(user);
   const items = visibleNavItems(user);
 
   // Multi-workspace people get a switcher + per-entity nav; everyone else [] .
@@ -2205,6 +2206,30 @@ function confirmTypedDelete(opts) {
   els.input.focus();
 }
 
+// Documents kept on this device belong to the person who kept them. The owner
+// is noted beside them; anybody else signing in, or signing out, clears the
+// store. Copies kept before 0.4.58 have no owner and go the same way.
+const DOCS_OWNER_KEY = 'sharehub-owner';
+function clearDeviceDocs() {
+  return new Promise(resolve => {
+    setTimeout(resolve, 3000); // another tab may be holding it: it goes when that one lets go
+    try {
+      const r = indexedDB.deleteDatabase('sharehub-offline');
+      r.onsuccess = r.onerror = () => resolve();
+    } catch (e) { resolve(); }
+  });
+}
+async function claimDeviceDocs(user) {
+  // One person may hold several workspaces, each its own account number; the lowest stands for them all.
+  const owner = String(Math.min(user.id, ...(user.workspaces || []).map(w => w.id)));
+  window.deviceDocsOwner = owner;
+  try {
+    if (localStorage.getItem(DOCS_OWNER_KEY) === owner) return;
+    await clearDeviceDocs();
+    localStorage.setItem(DOCS_OWNER_KEY, owner);
+  } catch (e) { /* no storage on this device: nothing is kept either */ }
+}
+
 async function logout() {
   // Say which device this is, so it stops getting this person's notifications.
   // Never wait long for it: logging out has to work whatever the browser says.
@@ -2217,6 +2242,8 @@ async function logout() {
     new Promise(r => setTimeout(() => r(''), 1500)),
   ]);
   await api('/auth/logout', { method: 'POST', body: { pushEndpoint: endpoint } });
+  try { localStorage.removeItem(DOCS_OWNER_KEY); } catch (e) {}
+  await clearDeviceDocs();
   window.location.href = '/login.html';
 }
 

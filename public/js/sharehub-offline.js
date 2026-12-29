@@ -50,11 +50,19 @@
     return 'downloaded';
   };
 
+  // Whose copies this device may show: the person signed in, or on the offline
+  // page the last one who was (claimDeviceDocs in app.js). Nobody after signing out.
+  function owner() {
+    if (window.deviceDocsOwner) return window.deviceDocsOwner;
+    try { return localStorage.getItem('sharehub-owner'); } catch (e) { return null; }
+  }
+  const mine = r => !!r && !!owner() && r.owner === owner();
+
   window.shOffline = {
     // meta: {id,title,category,mimetype,size,updatedAt,originalName} + blob
     async save(meta, blob) {
       const db = await openDb();
-      await tx(db, 'readwrite', s => s.put({ ...meta, blob, savedAt: new Date().toISOString() }));
+      await tx(db, 'readwrite', s => s.put({ ...meta, blob, owner: owner(), savedAt: new Date().toISOString() }));
       db.close();
     },
     async get(id) {
@@ -65,7 +73,7 @@
         r.onerror = () => rej(r.error);
       });
       db.close();
-      return rec;
+      return mine(rec) ? rec : null;
     },
     async list() {
       const db = await openDb();
@@ -75,7 +83,7 @@
         r.onerror = () => rej(r.error);
       });
       db.close();
-      return all;
+      return all.filter(mine);
     },
     async remove(id) {
       const db = await openDb();

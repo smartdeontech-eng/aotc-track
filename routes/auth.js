@@ -19,6 +19,8 @@ const { logNotification } = require('../utils/notifications');
 const { isDisabled, DISABLED_MESSAGE } = require('../utils/accountStatus');
 const { personGroup, canReadSession } = require('../utils/scope');
 const push = require('../utils/push');
+const { officeHolderClash } = require('../utils/smsSenders');
+const { bareName } = require('../utils/sessionMinutes');
 const webauthn = require('../utils/webauthn');
 
 const router = express.Router();
@@ -679,6 +681,9 @@ function buildProfilePatch(user, { name, email, phone }) {
     const trimmed = String(name).trim();
     if (!trimmed) throw { status: 400, error: 'Name cannot be empty.' };
     patch.name = trimmed;
+    // Remembered, because a name the person chose is no proof of who they are
+    // (see officeHolderClash in utils/smsSenders.js).
+    if (bareName(trimmed) !== bareName(user.name)) patch.nameSetByOwner = true;
   }
   let emailChanged = false;
   if (email !== undefined) {
@@ -697,6 +702,10 @@ function buildProfilePatch(user, { name, email, phone }) {
     if (trimmed !== (user.phone || '')) phoneChanged = true;
     if (phoneTaken(trimmed, user)) throw { status: 409, error: PHONE_TAKEN };
     patch.phone = trimmed;
+  }
+  if (!isAdminTier(user.role)) {
+    const clash = officeHolderClash(patch, user);
+    if (clash) throw { status: 409, error: clash };
   }
   return { patch, emailChanged, phoneChanged };
 }
@@ -928,12 +937,19 @@ router.get('/my-login-logs', requireAuth, (req, res) => {
   res.json(logs.slice(0, 20));
 });
 
+// A deleted record is kept whole in its log line (`snapshot`), and may hold what
+// the reader may not open, such as a counselling case. The admin tier only.
+function logsFor(req, logs) {
+  if (['admin', 'localadmin'].includes(req.user.role)) return logs;
+  return logs.map(({ snapshot, ...rest }) => rest);
+}
+
 // ---- Account activity (business actions: invoices, customers, products, job cards) ----
 // Own activity — any logged-in user, same visibility rule as my-login-logs above.
 router.get('/my-activity', requireAuth, (req, res) => {
   let logs = db.findAll('activity_logs', l => l.userId === req.user.id);
   logs.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json(logs.slice(0, 100));
+  res.json(logsFor(req, logs.slice(0, 100)));
 });
 
 // Every staff account's activity — admin oversight, same gate as login-logs below.
@@ -942,7 +958,7 @@ router.get('/activity-logs', requireAuth, requirePermission('staff.manage'), (re
   const { userId } = req.query;
   if (userId) logs = logs.filter(l => l.userId === Number(userId));
   logs.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json(logs.slice(0, 300));
+  res.json(logsFor(req, logs.slice(0, 300)));
 });
 
 // ---- System notifications (SMS/email delivery failures, gateway account
@@ -1388,6 +1404,10 @@ router.post('/users', requireAuth, requirePermission('staff.manage'), (req, res)
     return res.status(409).json({ error: 'A user with that email already exists.' });
   }
   if (phoneTaken(phone)) return res.status(409).json({ error: PHONE_TAKEN });
+  if (!isAdminTier(req.user.role)) {
+    const clash = officeHolderClash({ phone, email }, { name });
+    if (clash) return res.status(409).json({ error: clash });
+  }
   const result = validatePassword(password, { email, name });
   if (!result.valid) {
     return res.status(400).json({ error: 'Password is not strong enough.', failedRules: result.failedRules });
@@ -1543,6 +1563,10 @@ router.post('/access-requests', requireAuth, requireAnyPermission('users.request
     return res.status(409).json({ error: 'A request for that email is already awaiting approval.' });
   }
   if (phoneTaken(phone)) return res.status(409).json({ error: PHONE_TAKEN });
+  if (!isAdminTier(req.user.role)) {
+    const clash = officeHolderClash({ phone, email }, { name });
+    if (clash) return res.status(409).json({ error: clash });
+  }
   const rec = db.insert('access_requests', {
     kind: 'new-user', name, email, phone, assignments,
     role: assignments[0].role, position: assignments[0].position, entity: assignments[0].entity,
@@ -1870,6 +1894,12 @@ router.put('/users/:id', requireAuth, requirePermission('staff.manage'), (req, r
     patch.permissions = want;
   }
   if (phone !== undefined) patch.phone = String(phone || '').trim();
+  // Below the admin tier, the same rule as My Account.
+  if (!callerIsAdminTier) {
+    const clash = officeHolderClash(patch, user);
+    if (clash) return res.status(409).json({ error: clash });
+  }
+  if (patch.name && bareName(patch.name) !== bareName(user.name)) patch.nameSetByOwner = own;
   if (position !== undefined) patch.position = String(position).trim();
   // Where login codes go: 'auto' (follow the identifier used at login),
   // or pinned to 'email' / 'sms'. Editable by staff managers at any time.

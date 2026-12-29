@@ -206,7 +206,11 @@ router.put('/cases/:id/form', ...manage, (req, res) => {
   if (!OPEN_FORM.includes(rec.stage) && !adminTier(req)) {
     return res.status(423).json({ error: 'The signed copy has been filed — the interview form is locked. Ask an admin.' });
   }
-  const form = normForm(req.body.form);
+  const sent = (req.body || {}).form;
+  if (!sent || typeof sent !== 'object' || Array.isArray(sent)) {
+    return res.status(400).json({ error: 'The interview form did not arrive, so nothing was changed. Reload the page and try again.' });
+  }
+  const form = normForm(sent);
   // Section A attendance is ticked from the CFL roster — resolve those members
   // into the committee list (name + their position as the role) so nothing is
   // typed by hand, and the printed form still shows who attended.
@@ -235,6 +239,7 @@ router.post('/cases/:id/send-to-session', ...manage, (req, res) => {
   const rec = db.findById('marriage_cases', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Case not found.' });
   if (!OPEN_FORM.includes(rec.stage)) return res.status(400).json({ error: 'Already signed and filed.' });
+  if (rec.stage !== 'draft') return res.status(400).json({ error: 'This case has already gone to Session. Reload the page to see where it stands.' });
   const g = (rec.form || {}).g || {};
   if (!g.recommendation) return res.status(400).json({ error: 'Complete Section G (recommendation to Session) first.' });
   if (g.recommendation === 'concerns' && !g.details) return res.status(400).json({ error: 'Section G: describe the concerns for Session.' });
@@ -284,8 +289,9 @@ router.post('/cases/:id/signed', ...manage, (req, res) => {
     const rec = db.findById('marriage_cases', Number(req.params.id));
     if (!rec) return res.status(404).json({ error: 'Case not found.' });
     // Filing it again later would send the case back to 'signed' and the
-    // approval after that would start the counselling record afresh.
-    if (!OPEN_FORM.includes(rec.stage)) return res.status(400).json({ error: 'The signed copy is already on file for this case.' });
+    // approval after that would start the counselling record afresh. Until the
+    // Session has approved, a clearer scan may replace the first one.
+    if (![...OPEN_FORM, 'signed'].includes(rec.stage)) return res.status(400).json({ error: 'The signed copy is already on file for this case.' });
     const files = req.files || [];
     if (!files.length) return res.status(400).json({ error: 'Attach the scanned pages (photos) or a PDF.' });
     try {

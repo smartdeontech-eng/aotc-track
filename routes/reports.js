@@ -160,6 +160,7 @@ router.get('/district-excel', requireAuth, async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buf);
   } catch (e) {
+    if (e.status === 400) return res.status(400).json({ error: e.message });
     console.error('[district-excel]', e);
     res.status(500).json({ error: 'Could not fill the District template: ' + e.message });
   }
@@ -171,7 +172,11 @@ router.get('/conference-notes', requireAuth, (req, res) => {
   if (!ent) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
   const { year, error } = yearFrom(req.query);
   if (error) return res.status(400).json({ error });
-  res.json(db.findOne('conference_notes', n => n.year === year && n.entityType === ent.type && Number(n.entityId) === Number(ent.id)) || {});
+  const notes = db.findOne('conference_notes', n => n.year === year && n.entityType === ent.type && Number(n.entityId) === Number(ent.id)) || {};
+  // Before 0.4.57 notes saved by a Session account lost the committee they were
+  // for and share one record. Shown to the clerk, who may know whose they are.
+  const lost = isClerkOrAdmin(req, db) && db.findOne('conference_notes', n => n.year === year && n.entityType === 'session');
+  res.json(lost ? { ...notes, unplaced: lost } : notes);
 });
 // Whose notes are being SAVED: the committee or group chosen on the page (sent
 // in the body), else the person's own. Seeing every report is not a right to
