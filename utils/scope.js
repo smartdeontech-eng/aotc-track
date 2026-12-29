@@ -46,6 +46,30 @@ function isClerkOrAdmin(req) {
   return ((db.findById('users', req.user.id) || {}).permissions || []).includes('approvals.manage');
 }
 
+// All of one person's accounts: their login and every linked workspace. `users`
+// may be passed in when the caller already holds the list.
+function personGroup(user, users) {
+  if (!user) return [];
+  const primaryId = Number(user.linkedTo || user.id);
+  const all = users || db.readAll('users');
+  return [...all.filter(x => Number(x.id) === primaryId), ...all.filter(x => Number(x.linkedTo) === primaryId)];
+}
+
+// May this person read the Session's papers: minutes, agendas, matters,
+// composition? Only the Session itself (the user, 29 Dec 2026): administrators,
+// the Session Clerk, whoever keeps its papers (session.manage), the Ministers,
+// and people attached to The Session in User Accounts, from any of their
+// workspaces. congregation.view is NOT enough — the Coordinator, the Treasurer,
+// Accounts and ordinary Viewers hold it. Never matched by phone or email, which
+// people can change on their own account.
+function canReadSession(user) {
+  if (!user) return false;
+  const p = user.permissions || [];
+  if (['admin', 'localadmin'].includes(user.role) || p.includes('approvals.manage') || p.includes('session.manage')) return true;
+  const { isDisabled } = require('./accountStatus');
+  return personGroup(user).some(u => !isDisabled(u) && (u.role === 'minister' || (u.entity && u.entity.type === 'session')));
+}
+
 // EVERY committee/group this person belongs to (all their portfolios), not just
 // the active one. Linked-account model (see routes/auth.js): one person is a
 // primary user record plus one linked record per extra committee/group they
@@ -56,11 +80,7 @@ function isClerkOrAdmin(req) {
 function userEntityIds(req, type) {
   const u = db.findById('users', req.user.id) || {};
   const list = [];
-  const primaryId = u.linkedTo ? Number(u.linkedTo) : Number(u.id);
-  if (primaryId) {
-    db.findAll('users', x => Number(x.id) === primaryId || Number(x.linkedTo) === primaryId)
-      .forEach(x => { if (x.entity) list.push(x.entity); });
-  }
+  if (u.id) personGroup(u).forEach(x => { if (x.entity) list.push(x.entity); });
   // Also honour any inline workspaces/entities, in case a record ever carries them.
   if (Array.isArray(u.workspaces)) u.workspaces.forEach(w => w && w.entity && list.push(w.entity));
   if (Array.isArray(u.entities)) u.entities.forEach(e => e && list.push(e));
@@ -85,5 +105,7 @@ module.exports = {
   canViewAll,
   isClerkOrAdmin,
   userEntityIds,
+  personGroup,
+  canReadSession,
   deriveOwnerType,
 };

@@ -26,10 +26,17 @@ const KINDS = {
   'quarter': {
     label: 'Quarterly entry',
     approvers: ['approvals.manage'],
-    describe: t => `Q${t.quarter} ${t.year} — ${t.ownerCode || t.entityType}`,
-    find: t => db.findOne('submissions', s => Number(s.year) === Number(t.year)
-      && Number(s.quarter) === Number(t.quarter) && s.entityType === t.entityType
-      && Number(s.entityId) === Number(t.entityId)),
+    // Named from the submission, never from what the asker sent: a request for
+    // Finance's quarter could arrive labelled "WF".
+    describe: (t, rec) => `Q${t.quarter} ${t.year} — ${rec.ownerCode || t.entityType}`,
+    // A quarter an admin unlocked and the owner submitted again has two rows,
+    // the old one 'unlocked'. The submitted one is the one that is locked.
+    find: t => {
+      const rows = db.findAll('submissions', s => Number(s.year) === Number(t.year)
+        && Number(s.quarter) === Number(t.quarter) && s.entityType === t.entityType
+        && Number(s.entityId) === Number(t.entityId));
+      return rows.find(s => s.status === 'submitted') || rows[0] || null;
+    },
     isLocked: rec => !!rec && rec.status === 'submitted'
       && !(rec.reopenedUntil && new Date(rec.reopenedUntil) > new Date()),
     // The only kind with a timed window, because it already had one and the
@@ -91,9 +98,13 @@ const KINDS = {
     isLocked: rec => !!rec && rec.status === 'confirmed',
     timed: false,
     // Mirrors POST /finance-weekly/week/:date/reopen.
-    open: (rec, { actorName, reason }) => db.update('finance_weekly', rec.id, {
-      status: 'entered', reopenedBy: actorName, reopenedAt: new Date().toISOString(), reopenReason: reason,
-    }),
+    open: (rec, { actorName, reason }) => {
+      const saved = db.update('finance_weekly', rec.id, {
+        status: 'entered', reopenedBy: actorName, reopenedAt: new Date().toISOString(), reopenReason: reason,
+      });
+      require('./financeWeekly').applyToQuarter(saved.year, saved.quarter); // the quarter must drop the figure it no longer has
+      return saved;
+    },
   },
 };
 

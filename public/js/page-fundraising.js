@@ -120,6 +120,28 @@ function seedSum(entry) {
 }
 const gh = v => (Number(v) || 0).toLocaleString(undefined, { minimumFractionDigits: 2 });
 const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+// Figures agree only to the pesewa, as on the server.
+const samePesewas = (a, b) => Math.round((Number(a) || 0) * 100) === Math.round((Number(b) || 0) * 100);
+// Money for a year's harvests is dated in that year or the next. A box showing
+// an older odd date is left open, so the day can still be corrected.
+function dateBounds(el) {
+  const min = `${data.year}-01-01`, max = `${data.year + 1}-12-31`;
+  if (el.value && (el.value < min || el.value > max)) { el.removeAttribute('min'); el.removeAttribute('max'); } else { el.min = min; el.max = max; }
+}
+// A harvest whose amount was typed as one total on another day: figures saved
+// for this day would be counted on top of it. Asked once for each day.
+const _totalWarned = new Set();
+async function otherTotalOk(eventId, date) {
+  const k = `${eventId}|${date}`;
+  const ev = data && data.plan && data.plan.events.find(e => e.id === Number(eventId));
+  const d = ev && !_totalWarned.has(k) && ev.days.find(x => x.totalOnly && x.date !== date);
+  if (!d) return true;
+  const ok = await confirmDialog(`GHS ${gh(d.total)} was already typed as one total for ${ev.name}, on ${fmtDate(d.date)}. What you save for ${fmtDate(date)} is counted as well.\n\n`
+    + `If it is the same money, choose Cancel. Then, under Inflow entries, press More beside ${fmtDate(d.date)} and use "Change the date" to make it ${fmtDate(date)}: the first basket saved takes the place of the total.`,
+  { title: 'Count both days?', okText: 'It is other money, save it' });
+  if (ok) _totalWarned.add(k);
+  return ok;
+}
 
 function canManage() {
   if (!me) return false;
@@ -173,8 +195,9 @@ function dayActionsHtml(k, list, status, editable, eventId, date) {
     : null;
   const items = [
     { label: 'Results', onClick: () => viewDay(ev, date) },
-    { label: 'Announcement PDF', href: `/api/fundraising/announcement.pdf?eventId=${ev}&date=${date}` },
+    { label: 'Announcement PDF', href: `/api/fundraising/announcement.pdf?eventId=${ev}&date=${encodeURIComponent(date)}` },
     canManage() && editable && { label: 'Edit totals', title: "Change the day's totals directly, without sheets", onClick: () => editDay(ev, date) },
+    canManage() && editable && { label: 'Change the date', title: 'The day was recorded under the wrong date', onClick: () => openMoveDay(ev, date) },
     canManage() && (status === 'pending' || status === 'declined') && next && next.label !== 'Submit' && { label: 'Submit', onClick: () => submitDay(ev, date) },
     canVerify() && (status === 'submitted' || status === 'pending' || status === 'declined') && !(next && next.label === 'Verify') && { label: 'Verify', onClick: () => verifyDay(ev, date) },
     canApprove() && (status === 'verified' || (canVerify() && status === 'submitted')) && !(next && next.label === 'Approve') && { label: 'Approve', onClick: () => approveDay(ev, date) },
@@ -191,7 +214,7 @@ function dayActionsHtml(k, list, status, editable, eventId, date) {
   while (items.length && items[items.length - 1] === 'divider') items.pop();
   _dayMenus[k] = items;
   return `<div class="fr-act-row">
-    <button class="btn btn-secondary btn-sm" onclick="openHarvestSheets(${ev},'${date}')" title="The day: its sheets, entry, tally and report">Open</button>
+    <button class="btn btn-secondary btn-sm" data-day-open="${esc(k)}" title="The day: its sheets, entry, tally and report">Open</button>
     ${next ? `<button class="btn btn-primary btn-sm" data-day-next="${esc(k)}"${next.title ? ` title="${esc(next.title)}"` : ''}>${next.label}</button>` : ''}
     <button class="btn btn-secondary btn-sm" data-day-menu="${esc(k)}" aria-haspopup="menu">More ▾</button>
   </div>`;
@@ -199,6 +222,8 @@ function dayActionsHtml(k, list, status, editable, eventId, date) {
 document.addEventListener('click', e => {
   const m = e.target.closest && e.target.closest('[data-day-menu]');
   if (m) { showActionsMenu(m, _dayMenus[m.dataset.dayMenu] || []); return; }
+  const o = e.target.closest && e.target.closest('[data-day-open]');
+  if (o) { const [ev, date] = o.dataset.dayOpen.split('|'); openHarvestSheets(Number(ev), date); return; }
   const n = e.target.closest && e.target.closest('[data-day-next]');
   if (n) {
     const [ev, date] = n.dataset.dayNext.split('|');
@@ -230,8 +255,13 @@ document.addEventListener('change', e => {
   if (typeof window.refreshHarvestTally === 'function') window.refreshHarvestTally();
 });
 
+let shownYear = null; // the fundraising year on screen; next year's schedule can be entered now
 async function load() {
-  data = await api('/fundraising/overview');
+  data = await api('/fundraising/overview' + (shownYear ? `?year=${shownYear}` : ''));
+  shownYear = data.year;
+  const yp = document.getElementById('yearPick');
+  yp.innerHTML = (data.years || [data.year]).slice().reverse().map(y => `<option${y === data.year ? ' selected' : ''}>${y}</option>`).join('');
+  yp.onchange = () => { shownYear = Number(yp.value); load().catch(e => toast(e.message, true)); };
   document.getElementById('countLabel').textContent = `${data.year} fundraising year`;
   document.getElementById('statRaised').textContent = gh(data.totalRaised);
   document.getElementById('statTarget').textContent = data.annualTarget ? gh(data.annualTarget) : '—';
@@ -240,14 +270,7 @@ async function load() {
   document.getElementById('statIou').textContent = gh(data.iouOutstanding || 0);
 
   document.getElementById('tgSwitchEvents').innerHTML = targetSwitchHtml();
-  document.getElementById('eventRows').innerHTML = data.events.map(ev => `<tr>
-    <td><b>${esc(ev.name)}</b></td>
-    <td class="mono">${ev.target ? gh(ev.target) : '—'}</td>
-    <td class="mono">${targetMark(ev.raised, ev.target, `${gh(ev.raised)}${ev.target ? ` <span class="sub">(${Math.round(ev.raised / ev.target * 100)}%)</span>` : ''}`)}</td>
-    <td class="mono">${gh(ev.spent)}</td>
-    <td class="mono"><b>${gh(ev.net)}</b></td>
-    <td style="white-space:nowrap;">${canManage() ? `<button class="btn btn-secondary btn-sm" onclick="editEvent(${ev.id}, '${esc(ev.name).replace(/'/g, "\\'")}', ${ev.target || 'null'})">Edit</button> <button class="btn btn-danger btn-sm" onclick="delEvent(${ev.id})">Del</button>` : ''}</td>
-  </tr>`).join('');
+  if (typeof window.renderHarvestPlan === 'function') window.renderHarvestPlan();
 
   // group entries per event+date (a fundraising DAY)
   const days = {};
@@ -269,7 +292,7 @@ async function load() {
         <td>${dayOnly.shape === 'dual' ? '1st + 2nd' : 'joint'}</td>
         <td class="mono">${gh(0)}</td>
         <td><span class="badge badge-progress">set up — nothing entered yet</span></td>
-        <td class="fr-act"><div class="fr-act-row"><button class="btn btn-primary btn-sm" onclick="openHarvestSheets(${eventId},'${date}')" title="Print the sheets and enter them">Open</button></div></td>
+        <td class="fr-act"><div class="fr-act-row"><button class="btn btn-primary btn-sm" data-day-open="${esc(k)}" title="Print the sheets and enter them">Open</button></div></td>
       </tr>`;
       }
       const total = list.reduce((s, e) => s + (e.total || 0), 0);
@@ -308,12 +331,13 @@ async function load() {
 
   document.getElementById('expRows').innerHTML = data.expenses.slice().reverse().map(x => `<tr>
     <td>${esc(x.eventName)}</td><td>${esc(x.description)}<div class="sub">${esc(x.date || '')}</div></td><td class="mono">${gh(x.amount)}</td>
-    <td style="white-space:nowrap;">${canManage() ? `<button class="btn btn-secondary btn-sm" onclick="editExp(${x.id}, '${esc(x.description).replace(/'/g, "\\'")}', ${x.amount || 0}, '${esc(x.date || '')}')">Edit</button> <button class="btn btn-danger btn-sm" onclick="delExp(${x.id})">Del</button>` : ''}</td>
+    <td style="white-space:nowrap;">${canManage() ? `<button class="btn btn-secondary btn-sm" onclick="editExp(${x.id})">Edit</button> <button class="btn btn-danger btn-sm" onclick="delExp(${x.id})">Del</button>` : ''}</td>
   </tr>`).join('') || '<tr><td colspan="4" class="sub">No expenses yet.</td></tr>';
 
   const evOpts = data.events.map(ev => `<option value="${ev.id}">${esc(ev.name)}</option>`).join('');
   document.getElementById('eEvent').innerHTML = evOpts;
   document.getElementById('xEvent').innerHTML = evOpts;
+  ['sDate', 'eDate', 'xDate'].forEach(id => dateBounds(document.getElementById(id)));
 
   document.getElementById('tAnnual').value = data.annualTarget ? data.annualTarget.toLocaleString() : '';
   document.getElementById('tEvents').innerHTML = data.events.map(ev => `
@@ -327,7 +351,8 @@ async function load() {
   const actCard = document.getElementById('activityCard');
   if (actCard) actCard.style.display = canManage() ? '' : 'none';
   document.getElementById('targetCard').style.display = canManage() ? '' : 'none';
-  document.getElementById('entryBtn').style.display = canManage() ? '' : 'none';
+  // Nothing can be recorded for a year that has not begun.
+  document.getElementById('entryBtn').style.display = canManage() && data.year <= new Date().getFullYear() ? '' : 'none';
 }
 
 // ---- Entry modal: streams grid ----
@@ -346,7 +371,7 @@ function renderCatGrid() {
       <input inputmode="decimal" data-num data-cat="${p}.${esc(key)}" style="width:120px; max-width:100%; text-align:right;">
     </td>
     <td style="text-align:center; ${cellShade}">
-      <button type="button" class="btn btn-secondary btn-sm" data-bdbtn="${p}.${esc(key)}" title="Break this basket down — count the cash, list cheques, transfers, MoMo, foreign notes and pledges" onclick="toggleBreakdown('${p}','${esc(key)}')">⊞</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-bdbtn="${p}.${esc(key)}" title="Break this basket down — count the cash, list cheques, transfers, MoMo, foreign notes and pledges" data-key="${esc(key)}" onclick="toggleBreakdown('${p}', this.dataset.key)">⊞</button>
     </td>`;
   const catRow = (key, label, indent, isHead) => `<tr data-catrow="${esc(key)}"${isHead ? ` style="${SHADE}"` : ''}>
       <td${indent ? ' style="padding-left:18px;"' : ''}>${isHead ? `<b>${esc(label)}</b>` : esc(label)}</td>
@@ -440,6 +465,13 @@ function attachFxRow(box, f, marker, p) {
 function addFxRow(p, f) {
   attachFxRow(document.querySelector(`[data-fx-rows="${p}"]`), f, 'data-fx', p);
 }
+// A pledge already paid is shown with the others, so the figures add up, but it
+// belongs to the register now: it cannot be changed or taken out here.
+const PAID_ROW_END = '<span class="badge badge-done" style="align-self:center;" title="Marked paid on the IOU register. It stays as it is.">paid ✓</span>';
+function lockPaidRow(div) {
+  div.setAttribute('data-paid', '');
+  div.querySelectorAll('input').forEach(el => { el.readOnly = true; el.style.background = 'var(--surface-2, #EEF1F7)'; });
+}
 function addIouRow(p, i) {
   const div = document.createElement('div');
   div.className = 'field-row';
@@ -450,7 +482,8 @@ function addIouRow(p, i) {
     <div class="field" style="max-width:140px;"><input data-iou-contact placeholder="Phone" value="${i ? esc(i.contact || '') : ''}"></div>
     <div class="field" style="max-width:120px;"><input inputmode="decimal" data-num data-iou-amt placeholder="GHS" value="${i && i.amount ? i.amount.toLocaleString() : ''}" style="text-align:right;"></div>
     <div class="field" style="max-width:160px;"><input type="date" data-iou-due title="Proposed payment date" value="${i ? esc(i.dueDate || '') : ''}"></div>
-    <button type="button" class="btn btn-danger btn-sm" onclick="this.parentElement.remove(); refreshEntryTotal();">✕</button>`;
+    ${i && i.paid ? PAID_ROW_END : '<button type="button" class="btn btn-danger btn-sm" onclick="this.parentElement.remove(); refreshEntryTotal();">✕</button>'}`;
+  if (i && i.paid) lockPaidRow(div);
   document.querySelector(`[data-iou-rows="${p}"]`).appendChild(div);
 }
 
@@ -546,8 +579,10 @@ function bdAddRow(panel, kind, v) {
   div.className = 'field-row';
   div.setAttribute(kind === 'chq' ? 'data-bdchq' : kind === 'trf' ? 'data-bdtrf' : 'data-bdiou', '');
   div.style.marginTop = '4px';
+  const paid = kind === 'iou' && v && v.paid;
   div.innerHTML = bdRowFields(kind, v)
-    + '<button type="button" class="btn btn-danger btn-sm" onclick="this.parentElement.remove(); refreshEntryTotal();">✕</button>';
+    + (paid ? PAID_ROW_END : '<button type="button" class="btn btn-danger btn-sm" onclick="this.parentElement.remove(); refreshEntryTotal();">✕</button>');
+  if (paid) lockPaidRow(div);
   box.appendChild(div);
   return div;
 }
@@ -589,8 +624,8 @@ function bdPanelHtml(p, key) {
     <div class="field-row" style="margin-top:8px; justify-content:space-between; align-items:center;">
       <span class="sub">Total for this basket: <b class="mono" data-bd-total>0.00</b></span>
       <span style="display:flex; gap:6px;">
-        <button type="button" class="btn btn-primary btn-sm" onclick="saveBasket('${p}','${esc(key)}')">Save this basket</button>
-        <button type="button" class="btn btn-danger btn-sm" onclick="clearBreakdown('${p}','${esc(key)}')">Clear breakdown</button>
+        <button type="button" class="btn btn-primary btn-sm" data-key="${esc(key)}" onclick="saveBasket('${p}', this.dataset.key)">Save this basket</button>
+        <button type="button" class="btn btn-danger btn-sm" data-key="${esc(key)}" onclick="clearBreakdown('${p}', this.dataset.key)">Clear breakdown</button>
       </span>
     </div>
     <div class="sub" data-bd-verdict style="margin-top:6px; font-size:12px;"></div>
@@ -673,6 +708,7 @@ function toggleBreakdown(p, key) {
 }
 function clearBreakdown(p, key) {
   const panel = bdPanelFor(p, key);
+  if (panel && panel.querySelector('[data-paid]')) return toast('This basket holds a pledge that has been paid, so its breakdown stays. Correct the other figures instead.', true);
   if (panel) {
     const tr = panel.closest('tr');
     panel.remove();
@@ -696,6 +732,7 @@ async function saveBasket(p, key) {
   const eventId = document.getElementById('eEvent').value;
   const date = document.getElementById('eDate').value;
   if (!eventId || !date) return toast('Pick the event and the date first.', true);
+  if (!await otherTotalOk(eventId, date)) return;
   const service = isDual() ? (p === 's1' ? '1st' : '2nd') : 'joint';
   const panel = bdPanelFor(p, key);
   const body = { eventId, date, service, key, rates: collectRates() };
@@ -771,10 +808,11 @@ function bdCollect(panel) {
     contact: (row.querySelector('[data-iou-contact]').value || '').trim(),
     amount: numVal(row.querySelector('[data-iou-amt]').value) || 0,
     dueDate: row.querySelector('[data-iou-due]').value || '',
+    ...(row.hasAttribute('data-paid') ? { paid: true } : {}),
   })).filter(i => i.name && i.amount > 0);
   const chequeTotal = r2(cheques.reduce((a, c) => a + c.amount, 0));
   const transferTotal = r2(transfers.reduce((a, t) => a + t.amount, 0));
-  const forexGhs = r2(forex.reduce((a, f) => a + f.amount * f.rate, 0));
+  const forexGhs = r2(forex.reduce((a, f) => a + r2(f.amount * f.rate), 0));
   const iouTotal = r2(ious.reduce((a, i) => a + i.amount, 0));
   return { cash, momo, cashCount, cheques, transfers, forex, ious, hasCount, counted,
     total: r2(cash + momo + chequeTotal + transferTotal + forexGhs + iouTotal) };
@@ -878,7 +916,40 @@ function collectTransfers(p) {
 }
 
 function sumPrefix(p) {
+  return basketSum(p) + specialsOf(p).reduce((s, x) => s + x.amount, 0);
+}
+function basketSum(p) {
   return [...document.querySelectorAll(`[data-cat^="${p}."]`)].reduce((s, el) => s + (numVal(el.value) || 0), 0);
+}
+// Money saved for this service that the form has no box for: a total typed as
+// one figure, and sheets added on the day. The server keeps them when the form
+// is saved, so they are shown and counted here too. As on the server, a total
+// typed as one figure gives way to the first basket.
+const TOTAL_ONLY = 'Total (not broken down)';
+function savedEntry(p) {
+  const ev = Number(document.getElementById('eEvent').value), date = document.getElementById('eDate').value;
+  const service = isDual() ? (p === 's1' ? '1st' : '2nd') : 'joint';
+  return ((data && data.entries) || []).find(e => e.eventId === ev && e.date === date && e.service === service) || null;
+}
+function specialsOf(p) {
+  const e = savedEntry(p);
+  const all = Object.entries(((e || {}).categories || {}).special || {}).map(([name, v]) => ({ name, amount: Number(v) || 0 })).filter(x => x.amount > 0);
+  const rest = all.filter(x => x.name !== TOTAL_ONLY);
+  return basketSum(p) > 0 || rest.length ? rest : all;
+}
+function specialMethods(p) {
+  const e = savedEntry(p);
+  return r2(Object.entries((e || {}).catMethods || {}).filter(([k]) => k.startsWith('special.')).reduce((s, [, bd]) => s + (Number(bd.total) || 0), 0));
+}
+function renderSpecials() {
+  const box = document.getElementById('catSpecials');
+  if (!box) return;
+  const ps = isDual() ? ['s1', 's2'] : ['s1'];
+  const per = ps.map(specialsOf);
+  const names = [...new Set(per.flatMap(l => l.map(x => x.name)))];
+  const cell = v => `<td class="mono" style="text-align:right;">${v ? gh(v) : ''}</td><td></td>`;
+  box.innerHTML = names.length ? `<tr><td colspan="${isDual() ? 5 : 3}" style="background:var(--surface-2,#EEF1F7);"><b>Already saved</b> <span class="sub">— kept when you save${names.includes(TOTAL_ONLY) ? '; a total typed as one figure gives way to the first basket you type' : ''}</span></td></tr>`
+    + names.map(nm => `<tr><td style="padding-left:18px;">${esc(nm)}</td>${per.map(l => cell((l.find(x => x.name === nm) || {}).amount)).join('')}</tr>`).join('') : '';
 }
 function readFxRows(rows) {
   return [...rows].map(row => {
@@ -895,6 +966,7 @@ function collectIous(p) {
     contact: (row.querySelector('[data-iou-contact]').value || '').trim(),
     amount: numVal(row.querySelector('[data-iou-amt]').value) || 0,
     dueDate: row.querySelector('[data-iou-due]').value || '',
+    ...(row.hasAttribute('data-paid') ? { paid: true } : {}),
   })).filter(i => i.name && i.amount > 0);
 }
 function collectMethods(p) {
@@ -908,18 +980,18 @@ function collectMethods(p) {
 }
 function methodsTotal(p) {
   const m = collectMethods(p);
-  const fx = collectForex(p).reduce((s, f) => s + f.amount * f.rate, 0);
+  const fx = collectForex(p).reduce((s, f) => s + r2(f.amount * f.rate), 0);
   const iou = collectIous(p).reduce((s, i) => s + i.amount, 0);
   // Baskets counted on their own are already their own figure in the grid, so
   // their breakdown totals belong on the methods side of the balance too.
-  return r2(m.cash + m.cheque + m.momo + m.transfer + fx + iou + catMethodsTotal(p));
+  return r2(m.cash + m.cheque + m.momo + m.transfer + fx + iou + catMethodsTotal(p) + specialMethods(p));
 }
 function anyMethods(p) {
   const m = collectMethods(p);
   return (m.cash + m.cheque + m.momo + m.transfer) > 0
     || document.querySelectorAll(`[data-fx="${p}"]`).length > 0
     || document.querySelectorAll(`[data-iou="${p}"]`).length > 0
-    || bdPanels(p).length > 0;
+    || bdPanels(p).length > 0 || specialMethods(p) > 0;
 }
 function refreshRecon(p) {
   const box = document.getElementById(`recon-${p}`);
@@ -937,7 +1009,7 @@ function refreshRecon(p) {
     const rate = rateFor(cur);
     span.textContent = cur && !rate ? '⚠ no rate set' : '= GHS ' + gh(amt * rate);
   });
-  const inBaskets = catMethodsTotal(p);
+  const inBaskets = r2(catMethodsTotal(p) + specialMethods(p));
   const roll = document.querySelector(`[data-rollup="${p}"]`);
   if (roll) {
     const here = r2(methodsTotal(p) - inBaskets);
@@ -947,13 +1019,14 @@ function refreshRecon(p) {
   const mt = methodsTotal(p);
   if (!anyMethods(p)) { box.innerHTML = '<span class="sub">No method breakdown yet — fill Cash / Cheques / MoMo / Bank transfers / Forex / IOU so the day reconciles.</span>'; return; }
   const diff = r2(streams - mt);
-  box.innerHTML = Math.abs(diff) <= 0.01
+  box.innerHTML = samePesewas(streams, mt)
     ? `<b style="color:var(--ok, #178a43);">✓ Reconciles</b> — methods GHS ${gh(mt)} = streams GHS ${gh(streams)}`
     : `<b style="color:var(--danger, #c0392b);">✗ Does not reconcile</b> — methods GHS ${gh(mt)} vs streams GHS ${gh(streams)} (${diff > 0 ? 'short' : 'over'} by GHS ${gh(Math.abs(diff))})`;
 }
 function refreshEntryTotal() {
   applyBreakdowns('s1');
   if (isDual()) applyBreakdowns('s2');
+  renderSpecials();
   const t1 = sumPrefix('s1'), t2 = isDual() ? sumPrefix('s2') : 0;
   const e1 = document.getElementById('eTotal1'); if (e1) e1.textContent = gh(t1);
   const e2 = document.getElementById('eTotal2'); if (e2) e2.textContent = gh(t2);
@@ -1000,6 +1073,7 @@ document.addEventListener('change', e => {
 });
 document.getElementById('rateAddBtn').onclick = () => { addRateRow(); refreshEntryTotal(); };
 document.getElementById('eDayType').addEventListener('change', renderCatGrid);
+['eEvent', 'eDate'].forEach(id => document.getElementById(id).addEventListener('change', refreshEntryTotal));
 // ---- Nothing typed is lost -------------------------------------------------
 // A fundraising day is a long sitting: seven day-born baskets, the Chairpersons,
 // the Gratitude offering, cash counted note by note, cheque rows, pledges. It
@@ -1158,6 +1232,7 @@ document.getElementById('entryForm').addEventListener('submit', async e => {
   const date = document.getElementById('eDate').value;
   const badIou = ['s1', ...(isDual() ? ['s2'] : [])].flatMap(p => collectIous(p)).find(i => !i.dueDate);
   if (badIou) return toast(`IOU for ${badIou.name}: set the proposed payment date (it drives the reminders).`, true);
+  if (!await otherTotalOk(eventId, date)) return;
   try {
     if (isDual()) {
       await api('/fundraising/entries', { method: 'PUT', body: { eventId, date, ...serviceBody('s1', '1st') } });
@@ -1181,7 +1256,7 @@ document.getElementById('expForm').addEventListener('submit', async e => {
     await api('/fundraising/expenses', { method: 'POST', body: {
       eventId: document.getElementById('xEvent').value,
       description: document.getElementById('xDesc').value,
-      amount: numVal(document.getElementById('xAmount').value) || 0,
+      amount: numVal(document.getElementById('xAmount').value),
       // Back-dating: blank = today (the backend default).
       date: document.getElementById('xDate').value || undefined,
     } });
@@ -1195,8 +1270,10 @@ document.getElementById('saveTargetsBtn').onclick = async () => {
   try {
     await api('/fundraising/targets', { method: 'PUT', body: {
       year: data.year,
-      annualTarget: numVal(document.getElementById('tAnnual').value),
-      eventTargets: [...document.querySelectorAll('[data-target]')].map(el => ({ id: Number(el.dataset.target), target: numVal(el.value) })),
+      // Only what was changed here, so a target somebody else has just set stays.
+      annualTarget: samePesewas(numVal(document.getElementById('tAnnual').value), data.annualTarget) ? undefined : numVal(document.getElementById('tAnnual').value),
+      eventTargets: [...document.querySelectorAll('[data-target]')].map(el => ({ id: Number(el.dataset.target), target: numVal(el.value) }))
+        .filter(t => !samePesewas(t.target, (data.events.find(e => e.id === t.id) || {}).target)),
     } });
     toast('Targets saved');
     load();
@@ -1238,10 +1315,22 @@ function fillMethods(prefix, entry) {
   else if (!entry.methodsDirect && direct.cheque) addChqRow(prefix, { number: '', bank: '', amount: direct.cheque });
   ((entry.methodsDirect ? entry.methodsDirect.transfers : entry.transfers) || []).forEach(t => addTrfRow(prefix, t));
 
-  // A pledge already marked paid stays on the register and is counted there —
-  // it must not come back as an editable row, or it would be counted twice.
-  const paidHere = (data.ious || []).filter(i => i.entryId === entry.id && i.status === 'paid');
-  const isPaid = i => paidHere.some(x => x.name === i.name && Number(x.amount) === Number(i.amount) && (x.dueDate || '') === (i.dueDate || ''));
+  // Pledges marked paid are shown in their basket, read-only, and counted once.
+  // The register says which they are, one for one: of two pledges that read the
+  // same with one paid, the other is still open. (A restored draft has no entry
+  // behind it; its rows carry the mark themselves.)
+  const paidIn = category => (data.ious || []).filter(i => entry.id && i.entryId === entry.id && i.status === 'paid' && (i.category || '') === category)
+    .map(i => ({ name: i.name, contact: i.contact || '', amount: i.amount, dueDate: i.dueDate || '', paid: true }));
+  const pledgesOf = (key, list) => {
+    // The register uses the server's basket names.
+    const paid = paidIn(key === 'gratitude' ? 'Gratitude & Thanksgiving' : catLabelOf(key));
+    const open = (list || []).slice();
+    paid.forEach(x => {
+      const at = open.findIndex(i => i.name === x.name && samePesewas(i.amount, x.amount) && (i.dueDate || '') === x.dueDate);
+      if (at >= 0) open.splice(at, 1);
+    });
+    return [...paid, ...open];
+  };
 
   // Rebuild each basket's own breakdown.
   Object.entries(entry.catMethods || {}).forEach(([key, bd]) => {
@@ -1262,12 +1351,12 @@ function fillMethods(prefix, entry) {
     (bd.cheques || []).forEach(c => bdAddRow(panel, 'chq', c));
     (bd.transfers || []).forEach(t => bdAddRow(panel, 'trf', t));
     (bd.forex || []).forEach(f => bdAddRow(panel, 'fx', f));
-    (bd.ious || []).filter(i => !isPaid(i)).forEach(i => bdAddRow(panel, 'iou', i));
+    pledgesOf(key, bd.ious).forEach(i => bdAddRow(panel, 'iou', i));
   });
   // Service-level foreign notes: rows with no basket against them.
   (entry.forex || []).filter(f => !f.category).forEach(f => addFxRow(prefix, f));
-  // Only UNPAID service-level IOUs are editable here; basket pledges were
-  // restored above, and paid ones stay on the register.
+  // Service-level pledges; basket pledges were restored above.
+  paidIn('').forEach(i => addIouRow(prefix, i));
   (data.ious || []).filter(i => i.entryId === entry.id && i.status !== 'paid' && !i.category).forEach(i => addIouRow(prefix, i));
 }
 function editDay(eventId, date) {
@@ -1277,6 +1366,7 @@ function editDay(eventId, date) {
   document.getElementById('entryForm').reset();
   document.getElementById('eEvent').value = String(eventId);
   document.getElementById('eDate').value = date;
+  dateBounds(document.getElementById('eDate'));
   document.getElementById('eDayType').value = dual ? 'dual' : 'joint';
   renderCatGrid();
   // Rates first — every currency picker below is built from them. Entries saved
@@ -1508,32 +1598,58 @@ async function delExp(id) {
 }
 
 // Correct an expense (description / amount / date).
-async function editExp(id, desc, amount, date) {
-  const description = prompt('Description:', desc || ''); if (description === null) return;
-  const amt = prompt('Amount (GHS):', amount == null ? '' : String(amount)); if (amt === null) return;
-  const d = prompt('Date (YYYY-MM-DD):', date || ''); if (d === null) return;
+let expEditing = null;
+function editExp(id) {
+  const x = data.expenses.find(e => e.id === Number(id));
+  if (!x) return;
+  expEditing = x;
+  document.getElementById('xEdDesc').value = x.description || '';
+  document.getElementById('xEdAmount').value = x.amount == null ? '' : Number(x.amount).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const d = document.getElementById('xEdDate');
+  d.value = x.date || ''; // an old date that is not a real one shows empty, to be filled in
+  d.min = `${data.year}-01-01`; d.max = `${data.year + 1}-12-31`;
+  document.getElementById('xEdErr').textContent = '';
+  document.getElementById('xOverlay').style.display = 'flex';
+  document.getElementById('xEdDesc').focus();
+}
+document.getElementById('xEdCancel').onclick = () => { document.getElementById('xOverlay').style.display = 'none'; };
+document.getElementById('xEdForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const err = document.getElementById('xEdErr');
+  const description = document.getElementById('xEdDesc').value.trim();
+  const amount = numVal(document.getElementById('xEdAmount').value);
+  const date = document.getElementById('xEdDate').value;
+  if (!description) { err.textContent = 'Describe the expense.'; return; }
+  if (amount === null || !(amount >= 0)) { err.textContent = 'Type the amount in figures, 0 or more.'; return; }
+  if (!date) { err.textContent = 'Choose the date.'; return; }
   try {
-    await api(`/fundraising/expenses/${id}`, { method: 'PUT', body: {
-      description: description.trim(),
-      amount: Number(String(amt).replace(/,/g, '')) || 0,
-      date: d.trim() || undefined,
-    } });
+    await api(`/fundraising/expenses/${expEditing.id}`, { method: 'PUT', body: { description, amount, date } });
+    document.getElementById('xOverlay').style.display = 'none';
     toast('Expense updated'); load();
-  } catch (e) { toast(e.message, true); }
-}
+  } catch (e2) { err.textContent = e2.message; }
+});
 
-// Rename a fundraising event / adjust its target.
-async function editEvent(id, name, target) {
-  const nm = prompt('Event name:', name || ''); if (nm === null) return;
-  const tg = prompt('Target (GHS, blank for none):', target == null ? '' : String(target)); if (tg === null) return;
-  try {
-    await api(`/fundraising/events/${id}`, { method: 'PUT', body: {
-      name: nm.trim(),
-      target: tg.trim() === '' ? null : Number(String(tg).replace(/,/g, '')) || null,
-    } });
-    toast('Event updated'); load();
-  } catch (e) { toast(e.message, true); }
+// A day recorded under the wrong date: everything on it moves together.
+let moving = null;
+function openMoveDay(eventId, date) {
+  moving = { eventId, from: date };
+  const ev = data.events.find(x => x.id === Number(eventId));
+  document.getElementById('mvWhich').textContent = `${ev ? ev.name : ''}, recorded for ${fmtDate(date)}`;
+  const d = document.getElementById('mvDate');
+  d.value = date; d.min = `${data.year}-01-01`; d.max = `${data.year + 1}-12-31`;
+  document.getElementById('mvErr').textContent = '';
+  document.getElementById('mvOverlay').style.display = 'flex';
+  d.focus();
 }
+document.getElementById('mvCancel').onclick = () => { document.getElementById('mvOverlay').style.display = 'none'; };
+document.getElementById('mvForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    await api('/fundraising/days/move', { method: 'POST', body: { ...moving, to: document.getElementById('mvDate').value } });
+    document.getElementById('mvOverlay').style.display = 'none';
+    toast('Date changed'); load();
+  } catch (e2) { document.getElementById('mvErr').textContent = e2.message; }
+});
 
 async function delEvent(id) {
   if (!await confirmDialog('Remove this fundraising event? Only possible while it has no figures recorded.')) return;
@@ -1608,6 +1724,7 @@ window.openTotalsForm = (eventId, date, dayType) => {
   resetRates([]);
   if (eventId) document.getElementById('eEvent').value = String(eventId);
   document.getElementById('eDate').value = date || todayInputValue();
+  dateBounds(document.getElementById('eDate'));
   if (dayType) document.getElementById('eDayType').value = dayType;
   document.getElementById('eDayType').dispatchEvent(new Event('change'));
   document.getElementById('eOverlay').style.display = 'flex';
@@ -1619,5 +1736,5 @@ document.getElementById('saveSeedBtn').onclick = saveSeedCats;
 document.getElementById('activityAddBtn').onclick = addActivity;
 document.getElementById('activityNew').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addActivity(); } });
 document.getElementById('saveActivityBtn').onclick = saveActivityCats;
-document.getElementById('statementBtn').onclick = () => window.open('/api/fundraising/statement.pdf', '_blank');
+document.getElementById('statementBtn').onclick = () => window.open(`/api/fundraising/statement.pdf?year=${data.year}`, '_blank');
 requireAuthAndRenderShell().then(u => { me = u; load(); });

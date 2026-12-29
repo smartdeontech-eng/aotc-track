@@ -45,7 +45,7 @@ async function loadMeetings(gid) {
   let list = [];
   try { list = await api(`/checkin/meetings?entityId=${gid}`); } catch (e) {}
   sel.innerHTML = list.length
-    ? list.map(m => `<option value="${m.id}" data-date="${m.date}">${esc(m.label)} — ${toLocalDate(m.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}${m.time ? ' ' + esc(m.time) : ''}</option>`).join('')
+    ? list.map(m => `<option value="${m.id}" data-date="${esc(m.date)}">${esc(m.label)} — ${toLocalDate(m.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}${m.time ? ' ' + esc(m.time) : ''}</option>`).join('')
     : '<option value="">No meetings yet — tap “New meeting”</option>';
 }
 async function refreshTally(meetingId) {
@@ -217,14 +217,9 @@ document.getElementById('ccConfirm').onclick = async () => {
   if (id) await submit('manual', { memberId: id });
   document.getElementById('numInput').focus();
 };
-document.getElementById('cardsBtn').onclick = async () => {
-  // Printable member QR card sheet (A4, 2×5 grid). The backend
-  // (/api/checkin/cards.pdf) builds it for one committee or group; here we use
-  // the current group context — a group account prints its own roster, a
-  // clerk/admin prints whichever group is selected. We fetch it (cookie auth)
-  // so a permission error or "no members" comes back as a clean toast instead
-  // of dumping raw JSON into a new tab, then open the PDF for printing (falling
-  // back to a download if the browser blocks the pop-up).
+document.getElementById('cardsBtn').onclick = () => {
+  // Printable member QR card sheet (A4, 2×5 grid), for one group: a group
+  // account prints its own roster, a clerk/admin whichever group is selected.
   const c = ctx();
   if (c.type !== 'group' || !c.entityId) {
     toast('Pick a group first — member cards are printed per group.', true);
@@ -232,29 +227,7 @@ document.getElementById('cardsBtn').onclick = async () => {
   }
   const g = isGroup() ? (window.myEntity && window.myEntity.name)
                       : (groups.find(x => Number(x.id) === Number(c.entityId)) || {}).name;
-  const btn = document.getElementById('cardsBtn');
-  btn.disabled = true;
-  try {
-    const res = await fetch(`/api/checkin/cards.pdf?entityType=group&entityId=${c.entityId}`, { credentials: 'same-origin' });
-    if (!res.ok) {
-      let msg = 'Could not generate member cards.';
-      try { msg = (await res.json()).error || msg; } catch (e) {}
-      throw new Error(msg);
-    }
-    const url = URL.createObjectURL(await res.blob());
-    const win = window.open(url, '_blank');
-    if (!win) { // pop-up blocked — download instead
-      const a = document.createElement('a');
-      a.href = url; a.download = `${(g || 'members').replace(/\s+/g, '_')}_QR_cards.pdf`;
-      document.body.appendChild(a); a.click(); a.remove();
-    }
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    toast(`QR cards ready${g ? ' for ' + g : ''}.`, false);
-  } catch (e) {
-    toast(e.message, true);
-  } finally {
-    btn.disabled = false;
-  }
+  printMemberCards('group', c.entityId, g);
 };
 ['cDate', 'cService', 'cMeeting'].forEach(id => {
   const el = document.getElementById(id);
@@ -316,6 +289,7 @@ document.getElementById('meetingForm').addEventListener('submit', async e => {
 window.addEventListener('beforeunload', stopScan);
 
 requireAuthAndRenderShell().then(async u => {
+  if (!u) return;
   me = u;
   document.getElementById('cDate').value = todayInputValue();
   document.getElementById('countLabel').textContent = window.myEntity ? window.myEntity.name : 'Church services & group meetings';

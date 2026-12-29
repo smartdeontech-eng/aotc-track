@@ -8,8 +8,9 @@ function canManage() {
   if (isElevated(me)) return true;
   const perms = me.permissions || [];
   if (!perms.includes('meetings.manage')) return false;
-  // Reporting Coordinator: congregation.manage = manage any entity's meetings.
-  if (perms.includes('congregation.manage')) return true;
+  // The Reporting Coordinator (congregation.manage) and the Session Clerk
+  // (approvals.manage) manage any committee's or group's meetings.
+  if (perms.includes('congregation.manage') || perms.includes('approvals.manage')) return true;
   return me.entity && me.entity.type !== 'congregation';
 }
 // Who may schedule a congregation-wide meeting: admins, the Reporting
@@ -19,6 +20,13 @@ function canCongregation() {
   if (isElevated(me)) return true;
   const perms = me.permissions || [];
   return perms.includes('congregation.manage') || perms.includes('approvals.manage');
+}
+
+// Only a web address becomes a link: one typed without http:// gets it, and
+// anything else (javascript:, data:) is shown as an address that goes nowhere.
+function webLink(v) {
+  const t = String(v || '').trim();
+  return /^https?:\/\//i.test(t) ? t : 'https://' + t;
 }
 
 async function load() {
@@ -61,13 +69,13 @@ async function load() {
     return `<tr>
       <td>${toLocalDate(m.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} ${esc(m.time)}</td>
       <td>${esc(m.title)}${kindBadge}${m.conflicts ? ' <span class="badge badge-attention">conflict</span>' : ''}${m.agenda ? `<details style="margin-top:5px;"><summary class="sub" style="cursor:pointer;">Agenda</summary><div class="sub" style="white-space:pre-wrap; margin-top:4px;">${esc(m.agenda)}</div></details>` : ''}</td>
-      <td>${m.mode === 'online' ? '<span class="badge badge-info">online</span>' : esc(m.venueName || '—')}${m.mode === 'hybrid' ? ' <span class="badge badge-info">hybrid</span>' : ''}${m.link ? ` <a href="${esc(m.link)}" target="_blank" class="sub">join ↗</a>` : ''}</td>
+      <td>${m.mode === 'online' ? '<span class="badge badge-info">online</span>' : esc(m.venueName || '—')}${m.mode === 'hybrid' ? ' <span class="badge badge-info">hybrid</span>' : ''}${m.link ? ` <a href="${esc(webLink(m.link))}" target="_blank" rel="noopener" class="sub">join ↗</a>` : ''}</td>
       <td>${m.status === 'held' ? '<span class="badge badge-done">held</span>' : '<span class="badge badge-progress">scheduled</span>'}</td>
       <td>${locked ? `<span class="badge badge-done" title="locked">${attLabel}</span>${isElevated(me) ? ` <button class="btn btn-secondary btn-sm" onclick="unlockAtt(${m.id})">Unlock</button>` : (rowManage ? ' ' + reopenButtonHtml('meeting-attendance', { meetingId: m.id }, 'Ask to reopen') : '')}`
         : rowManage ? `<button class="btn btn-secondary btn-sm" onclick="openAttendance(${m.id})">Record</button>` : '—'}</td>
       <td style="white-space:nowrap;">${(rowManage && writable(m) && m.status !== 'cancelled') ? `<a class="btn btn-primary btn-sm" href="/meeting-minutes.html?meeting=${m.id}" title="Roll, agenda and minutes for this meeting — Word and PDF are built from them">✍️ Minutes</a> ` : ''}${(m.status === 'held' && rowManage) ? `<button class="btn btn-secondary btn-sm" onclick="downloadMinutesTemplate(${m.id})" title="Word template with attendance + agenda headings">📄 Template</button> <button class="btn btn-secondary btn-sm" onclick="openActionPoints(${m.id})" title="Action points / tasks from this meeting">🎯 Actions</button> ` : ''}${m.minutes ? `<button class="btn btn-secondary btn-sm" onclick="viewMinutes(${m.id})">View PDF</button>${rowManage ? ` <button class="btn btn-secondary btn-sm" onclick="openMinutes(${m.id})" title="Upload a corrected file (replaces this one)">Replace</button> <button class="btn btn-danger btn-sm" onclick="removeMinutes(${m.id})">Remove</button>` : ''}`
         : rowManage ? `<button class="btn btn-secondary btn-sm" onclick="openMinutes(${m.id})">Upload</button>` : '—'}</td>
-      <td style="white-space:nowrap;">${rowManage && !locked && m.status === 'scheduled' ? `<button class="btn btn-secondary btn-sm" onclick="openEditMeeting(${m.id})">Edit</button> ` : ''}${rowManage && !locked ? `<button class="btn btn-danger btn-sm" onclick="cancelMeeting(${m.id})">Cancel</button>` : ''}</td>
+      <td style="white-space:nowrap;">${rowManage && m.sessionMinutesId && m.status === 'scheduled' ? '<a class="btn btn-secondary btn-sm" href="/minutes.html" title="The date, agenda and notice of a Session meeting are changed there">Session Meetings</a> ' : rowManage && !locked && m.status === 'scheduled' ? `<button class="btn btn-secondary btn-sm" onclick="openEditMeeting(${m.id})">Edit</button> ` : ''}${rowManage && !locked ? `<button class="btn btn-danger btn-sm" onclick="cancelMeeting(${m.id})">Cancel</button>` : ''}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="7" class="sub">No meetings yet.</td></tr>';
 
@@ -77,7 +85,7 @@ async function load() {
   if (isElevated(me) || (me.permissions || []).includes('setup.venues')) {
     document.getElementById('venueCard').style.display = '';
     document.getElementById('venueRows').innerHTML = venues.map(v =>
-      `<tr><td>${esc(v.name)}</td><td style="text-align:right; white-space:nowrap;"><button class="btn btn-secondary btn-sm" onclick="renameVenue(${v.id}, '${esc(v.name).replace(/'/g, "\\'")}')">Rename</button> <button class="btn btn-danger btn-sm" onclick="delVenue(${v.id})">Remove</button></td></tr>`).join('');
+      `<tr><td>${esc(v.name)}</td><td style="text-align:right; white-space:nowrap;"><button class="btn btn-secondary btn-sm" onclick="renameVenue(${v.id})">Rename</button> <button class="btn btn-danger btn-sm" onclick="delVenue(${v.id})">Remove</button></td></tr>`).join('');
   }
   document.getElementById('mVenue').innerHTML = '<option value="">— choose venue —</option>' +
     venues.map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join('');
@@ -87,7 +95,8 @@ async function delVenue(id) {
   if (!await confirmDialog('Remove this venue?')) return;
   try { await api(`/meetings/venues/${id}`, { method: 'DELETE' }); load(); } catch (e) { toast(e.message, true); }
 }
-async function renameVenue(id, current) {
+async function renameVenue(id) {
+  const current = (venues.find(v => Number(v.id) === Number(id)) || {}).name || '';
   const name = await promptDialog('Venue name:', { title: 'Rename venue', defaultValue: current, okText: 'Rename' });
   if (name === null || !name.trim() || name.trim() === current) return;
   try { await api(`/meetings/venues/${id}`, { method: 'PUT', body: { name: name.trim() } }); toast('Venue renamed'); load(); }
@@ -169,6 +178,7 @@ function showConflicts(c) {
   document.getElementById('conflictBox').style.display = '';
   document.getElementById('mProceedBtn').style.display = '';
 }
+const CHANGE_WAITS = 'Saved. The change waits for the Session Clerk or an admin to approve it; nobody has been told yet.';
 let editingMeetingId = null; // null = scheduling new; otherwise editing
 
 function submitMeeting(body) {
@@ -184,7 +194,7 @@ document.getElementById('mForm').addEventListener('submit', async e => {
   try {
     const wasNew = !editingMeetingId;
     const rec = await submitMeeting(pendingBody);
-    toast(editingMeetingId ? 'Meeting updated — members are being notified of the change'
+    toast(editingMeetingId ? (rec && rec.pending ? CHANGE_WAITS : 'Meeting updated — members are being notified of the change')
       : rec && rec.pending ? 'Scheduled — the invitations wait for the Session Clerk or an admin to approve them'
       : rec && rec.kind === 'special' && rec.sent ? `Scheduled — ${rec.sent.people} invited${rec.sent.sms ? `, ${rec.sent.sms} by SMS` : ''}`
       : 'Meeting scheduled');
@@ -201,7 +211,7 @@ document.getElementById('mProceedBtn').onclick = async () => {
   try {
     const wasNew = !editingMeetingId;
     const rec = await submitMeeting({ ...pendingBody, proceedAnyway: true });
-    toast(editingMeetingId ? 'Meeting updated with conflicts — members are being notified'
+    toast(editingMeetingId ? (rec && rec.pending ? CHANGE_WAITS : 'Meeting updated with conflicts — members are being notified')
       : rec && rec.pending ? 'Scheduled — the invitations wait for approval' : 'Scheduled with conflicts — affected members are being notified');
     document.getElementById('mOverlay').style.display = 'none';
     editingMeetingId = null;
@@ -915,7 +925,7 @@ async function loadMeetingsOverview() {
   document.getElementById('mtgStats').innerHTML = [
     mtgTile(`Held in Q${o.quarter}`, o.held, `${o.scheduledInQuarter} more scheduled this quarter`),
     mtgTile('Attendance not recorded', o.attendanceMissing,
-      `${o.attendanceRecorded} of ${o.held} held meeting${o.held === 1 ? '' : 's'} signed off`, o.attendanceMissing > 0),
+      `${o.attendanceRecorded} of ${o.attendanceDue} past meeting${o.attendanceDue === 1 ? '' : 's'} recorded`, o.attendanceMissing > 0),
     mtgTile('Average turnout', o.turnoutPct === null ? '—' : `${o.turnoutPct}%`,
       o.turnoutPct === null ? 'no locked attendance yet' : 'of everyone expected, across locked meetings'),
     mtgTile('Open action points', o.actionPoints.open,

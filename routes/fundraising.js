@@ -17,6 +17,8 @@ const { buildAnnouncementPdf, buildStatementPdf, buildCountingSheetPdf, buildBas
 const fs = require('fs');
 const path = require('path');
 const push = require('../utils/push');
+const HP = require('../utils/harvestPlan');
+const { toDayKey, isDateOnly, toLocalDate } = require('../utils/dates');
 
 const DAYBORN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -74,7 +76,7 @@ function activityCats(year) {
     : [];
 }
 
-const { actor } = require('../utils/scope');
+const { actor, isAdmin } = require('../utils/scope');
 function canView(req) {
   if (['admin','localadmin'].includes(req.user.role)) return true;
   const u = db.findById('users', req.user.id) || {};
@@ -103,6 +105,49 @@ function canMarkPaid(req) {
 const manage = [requireAuth, requirePermission('fundraising.manage')];
 function n(v) { return v === '' || v === null || v === undefined ? 0 : Number(v) || 0; }
 function r2(v) { return Math.round((Number(v) || 0) * 100) / 100; }
+// Figures are compared in whole pesewas: a difference of one pesewa is a difference.
+const samePesewas = (a, b) => Math.round(n(a) * 100) === Math.round(n(b) * 100);
+const gh2 = v => n(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// ---- What may be typed ----
+// Checked on what a request brings, not on what is stored, so an old record
+// with an odd date or amount can still be opened and put right.
+const AMOUNT_RULE = 'type the amount in figures, 0 or more, with at most two decimals.';
+function badAmount(v) {
+  if (v === '' || v === null || v === undefined) return false;
+  const x = Number(v);
+  return !Number.isFinite(x) || x < 0 || Math.abs(x * 100 - Math.round(x * 100)) > 1e-4;
+}
+function realDay(date) { return isDateOnly(date) && toDayKey(toLocalDate(date)) === date; }
+// Money for a year's harvests comes in during that year, or late, in the next.
+function dateError(year, date) {
+  if (!realDay(date)) return 'Choose a real date.';
+  const y = toLocalDate(date).getFullYear();
+  return y === Number(year) || y === Number(year) + 1 ? null : `The date must be in ${year}, or in ${Number(year) + 1} for money that came in late.`;
+}
+function lineAmountError(m, where) {
+  const list = v => (Array.isArray(v) ? v : []);
+  const lines = [
+    ...(Array.isArray(m.momo) ? m.momo.map(x => ['MoMo', x && x.amount]) : [['MoMo', m.momo]]), ['Cash', m.cash],
+    ...list(m.cheques).map(x => [`Cheque ${(x && x.number) || ''}`.trim(), x && x.amount]),
+    ...list(m.transfers).map(x => ['Bank transfer', x && x.amount]),
+    ...list(m.forex).map(x => [`Foreign notes ${(x && x.currency) || ''}`.trim(), x && x.amount]),
+    ...list(m.ious).map(x => [`Pledge ${(x && x.name) || ''}`.trim(), x && x.amount]),
+  ];
+  const bad = lines.find(([, v]) => badAmount(v));
+  return bad ? `${where ? where + ', ' : ''}${bad[0]}: ${AMOUNT_RULE}` : null;
+}
+function amountsError(body) {
+  const c = body.categories || {};
+  const figures = [['gratitude', c.gratitude], ['chairpersons', c.chairpersons],
+    ...[['seed', 'seed.'], ['dayborn', 'dayborn.'], ['activities', 'activity.'], ['special', 'special.']]
+      .flatMap(([k, p]) => Object.entries(c[k] || {}).map(([name, v]) => [p + name, v]))];
+  const bad = figures.find(([, v]) => badAmount(v));
+  if (bad) return `${catLabel(bad[0])}: ${AMOUNT_RULE}`;
+  return lineAmountError({ ...(body.methods || {}), cheques: body.cheques, transfers: body.transfers, forex: body.forex, ious: body.ious }, '')
+    || Object.entries(body.catMethods || {}).reduce((err, [k, v]) => err || lineAmountError(v || {}, catLabel(k)), null);
+}
+
 function seedTotal(cats) {
   return Object.values((cats || {}).seed || {}).reduce((s, v) => s + n(v), 0);
 }
@@ -271,6 +316,26 @@ function normIous(list) {
     .filter(i => i.name && i.amount > 0);
 }
 
+// Pledges already paid on an entry, from the register.
+function paidPledges(entry) {
+  return entry ? db.findAll('fundraising_ious', x => x.entryId === entry.id && x.status === 'paid') : [];
+}
+const samePledge = (a, b) => String(a.name || '').trim() === String(b.name || '').trim() && samePesewas(a.amount, b.amount)
+  && String(a.dueDate || '').slice(0, 10) === String(b.dueDate || '').slice(0, 10);
+// A list of pledges with the paid ones taken out, one for one: of two pledges
+// that read the same with one paid, one is left. Rows the page marks as paid
+// are taken first.
+function withoutPaid(list, paid) {
+  const left = (Array.isArray(list) ? list : []).filter(Boolean).slice();
+  paid.forEach(p => {
+    let at = left.findIndex(i => i.paid && samePledge(i, p));
+    if (at < 0) at = left.findIndex(i => samePledge(i, p));
+    if (at >= 0) left.splice(at, 1);
+  });
+  return left;
+}
+const paidText = i => `${i.name}, GHS ${gh2(i.amount)}, promised for ${String(i.dueDate || '').split('-').reverse().join('/')}`;
+
 // One basket's own payment breakdown: cash (typed or counted), MoMo, cheques
 // and bank transfers. When a basket carries a breakdown, its breakdown total
 // IS its amount — the counting sheet is the source of truth, not a typed
@@ -333,6 +398,10 @@ router.get('/overview', requireAuth, (req, res) => {
   });
   res.json({
     year, events: perEvent, entries, expenses, ious,
+    plan: HP.planFor(year),
+    lastYearEvents: db.findAll('fundraising_events', e => e.year === year - 1).sort((a, b) => a.order - b.order)
+      .map(e => ({ name: e.name, date: e.plannedDate || null })),
+    years: [...new Set([...db.findAll('fundraising_events').map(e => e.year), year, new Date().getFullYear(), new Date().getFullYear() + 1])].sort(),
     days: db.findAll('fundraising_days', d => d.year === year),
     annualTarget: meta.annualTarget,
     seedCategories: seedCats(year),
@@ -347,6 +416,11 @@ router.get('/overview', requireAuth, (req, res) => {
 
 router.put('/targets', ...manage, (req, res) => {
   const year = Number(req.body.year) || new Date().getFullYear();
+  const changed = (req.body.eventTargets || []).map(t => ({ ev: db.findById('fundraising_events', Number(t.id)), target: t.target })).filter(x => x.ev);
+  for (const x of changed) {
+    const err = scheduleError(x.ev, { target: x.target });
+    if (err) return res.status(423).json({ error: err });
+  }
   if (req.body.annualTarget !== undefined) {
     const meta = db.findOne('fundraising_meta', m => m.year === year);
     if (meta) db.update('fundraising_meta', meta.id, { annualTarget: n(req.body.annualTarget) || null });
@@ -402,12 +476,213 @@ router.put('/activity-categories', ...manage, (req, res) => {
   res.json({ ok: true, activityCategories: list });
 });
 
+// ---- The year's schedule (29 Dec 2026) --------------------------------------
+// Each harvest carries its date, so it falls in its quarter by itself. What the
+// date, target and "not held" may do is decided here once, for the schedule
+// window, the event routes and the Targets card alike.
+const LOCKED_Q = 'The Harvest Committee\'s';
+function scheduleError(ev, body) {
+  const name = String(body.name || ev.name || 'This harvest').trim();
+  const date = body.date === undefined ? undefined : String(body.date || '').slice(0, 10);
+  if (date) {
+    const d = toLocalDate(date);
+    if (!isDateOnly(date) || isNaN(d) || toDayKey(d) !== date) return `${name}: the date is not a real date.`;
+    if (d.getFullYear() !== Number(ev.year)) return `${name}: the date must be in ${ev.year}. Choose ${d.getFullYear()} at the top of the page to schedule harvests for that year.`;
+  }
+  if (badAmount(body.target)) return `${name}: the target must be an amount in figures, with at most two decimals.`;
+  if (ev.id && body.cancelled && !ev.cancelled
+      && db.findOne('fundraising_entries', e => e.eventId === ev.id && (e.total || 0) > 0)) return `${name} has figures recorded, so it cannot be marked as not held.`;
+  return scheduleLockError(ev, body, date);
+}
+// A quarter whose report is submitted keeps the harvests it was submitted with:
+// nothing about them changes, none joins and none leaves. The one exception is a
+// harvest recorded before harvests had dates: it may be given a date inside the
+// quarter it already counts in, because no figure in that report moves.
+function scheduleLockError(ev, body, date) {
+  const what = scheduleChanges(ev, body, date);
+  if (!what.length) return null;
+  const from = ev.id ? HP.eventQuarter(ev) : null;
+  const to = date === undefined ? from : HP.eventQuarter({ ...ev, plannedDate: date });
+  const total = date ? totalDayToMove(ev, date) : null;
+  const q = [from, to, total ? HP.quarterIn(ev.year, total.date) : null].find(x => x && HP.quarterLocked(ev.year, x));
+  if (!q || (ev.id && what.join() === 'date' && !isDateOnly(ev.plannedDate) && from === to)) return null;
+  const sent = `${LOCKED_Q} Q${q} ${ev.year} report has been submitted, so`;
+  return `${sent} ${ev.id ? `the ${what[0]} of ${ev.name} cannot change` : `${String(body.name || 'this harvest').trim()} cannot be added to it`}. Ask for the quarter to be reopened first.`;
+}
+function scheduleChanges(ev, body, date) {
+  if (!ev.id) return ['harvest'];
+  return [
+    date !== undefined && (date || null) !== (ev.plannedDate || null) && 'date',
+    body.target !== undefined && (n(body.target) || null) !== (ev.target || null) && 'target',
+    body.name !== undefined && String(body.name).trim() !== ev.name && 'name',
+    body.remarks !== undefined && cleanRemarks(body.remarks) !== (ev.remarks || '') && 'remarks',
+    body.cancelled !== undefined && !!body.cancelled !== !!ev.cancelled && '"not held" mark',
+  ].filter(Boolean);
+}
+const cleanRemarks = v => String(v || '').trim().slice(0, 200);
+// A total typed as one figure stands for the whole harvest, so when the
+// harvest's date is corrected its day goes with it. Left behind, it would be
+// money in one quarter and a harvest still waiting for its amount in another.
+function totalDayToMove(ev, date) {
+  if (!ev.id || date > toDayKey(new Date())) return null;
+  const rows = db.findAll('fundraising_entries', e => e.eventId === ev.id && ((e.total || 0) > 0 || Object.keys(e.sheets || {}).length));
+  const e = rows[0];
+  if (rows.length !== 1 || e.date === date || toLocalDate(e.date).getFullYear() !== Number(ev.year) || dayTaken(ev, e.date, date)) return null;
+  const whole = n(((e.categories || {}).special || {})[HP.TOTAL_ONLY]);
+  return whole > 0 && samePesewas(whole, e.total) && (!e.status || e.status === 'pending') ? e : null;
+}
+// Can the figures of one day go on another date? Not on top of other figures,
+// nor on a day set up for other services.
+function dayTaken(ev, from, to) {
+  if (sheetsOf(ev, to).some(e => (e.total || 0) > 0 || Object.keys(e.sheets || {}).length)) return true;
+  const day = dayRecord(ev.id, from), there = dayRecord(ev.id, to);
+  return !!there && (there.shape !== (dayServices(ev, from).includes('joint') ? 'joint' : 'dual') || !!((day && day.extras) || []).length);
+}
+// Everything recorded for one day, put on another date (see dayTaken).
+function moveDay(ev, from, to) {
+  db.findAll('fundraising_entries', e => e.eventId === ev.id && e.date === to).forEach(e => db.remove('fundraising_entries', e.id));
+  db.findAll('fundraising_entries', e => e.eventId === ev.id && e.date === from).forEach(e => {
+    db.update('fundraising_entries', e.id, { date: to });
+    db.findAll('fundraising_ious', i => i.entryId === e.id).forEach(i => db.update('fundraising_ious', i.id, { date: to }));
+  });
+  const day = dayRecord(ev.id, from), there = dayRecord(ev.id, to);
+  // A day already set up there, with nothing on it, keeps its own set-up.
+  if (day && there) db.remove('fundraising_days', day.id);
+  else if (day) db.update('fundraising_days', day.id, { date: to });
+}
+function schedulePatch(ev, body, req) {
+  const patch = {};
+  if (body.date !== undefined) {
+    const date = String(body.date || '').slice(0, 10) || null;
+    const was = (ev && ev.plannedDate) || null;
+    patch.plannedDate = date;
+    if (was && was !== date) patch.dateChanges = [...(ev.dateChanges || []), { from: was, to: date, at: new Date().toISOString(), by: actor(req).userName }].slice(-20);
+  }
+  if (body.remarks !== undefined) patch.remarks = cleanRemarks(body.remarks);
+  if (body.cancelled !== undefined) patch.cancelled = !!body.cancelled;
+  return patch;
+}
+function renameOnFigures(ev, name) {
+  // Entries carry a denormalised eventName — keep them in step after a rename.
+  db.findAll('fundraising_entries', e => e.eventId === ev.id).forEach(e => db.update('fundraising_entries', e.id, { eventName: name }));
+  db.findAll('fundraising_expenses', e => e.eventId === ev.id).forEach(e => db.update('fundraising_expenses', e.id, { eventName: name }));
+}
+// The whole year in one go: { year, rows: [{ id?, name, date, target, remarks, cancelled, updatedAt }] }.
+// `updatedAt` is the harvest's stamp when the window was opened: if somebody
+// else has saved it since, nothing is written and the answer (409) says which.
+// Everything is checked before anything is written. Harvests left out of the
+// list are not touched (removing one is its own, separate act).
+router.put('/schedule', ...manage, (req, res) => {
+  const year = Number(req.body.year);
+  if (!(year >= 2000 && year <= 2100)) return res.status(400).json({ error: 'Which year is this schedule for?' });
+  const rows = (Array.isArray(req.body.rows) ? req.body.rows : []).slice(0, 60);
+  const asSaved = (ev, r) => ev.name === String(r.name || '').trim() && (ev.target || null) === (n(r.target) || null)
+    && (r.date === undefined || (ev.plannedDate || null) === (String(r.date || '').slice(0, 10) || null))
+    && (r.remarks === undefined || (ev.remarks || '') === cleanRemarks(r.remarks))
+    && (r.cancelled === undefined || !!ev.cancelled === !!r.cancelled);
+  const stale = rows.map(r => ({ r, ev: r.id && r.updatedAt !== undefined ? db.findById('fundraising_events', Number(r.id)) : null }))
+    .filter(({ r, ev }) => ev && ev.year === year && (ev.updatedAt || ev.createdAt || null) !== (r.updatedAt || null) && !asSaved(ev, r)).map(x => x.ev);
+  if (stale.length) {
+    return res.status(409).json({
+      error: `${stale.map(e => e.name).join(', ')} ${stale.length === 1 ? 'was' : 'were'} changed by someone else after you opened this window. Nothing has been saved yet.`,
+      changed: stale.map(e => ({ id: e.id, name: e.name, date: e.plannedDate || null, target: e.target || null, remarks: e.remarks || '', cancelled: !!e.cancelled, updatedAt: e.updatedAt || e.createdAt || null })),
+    });
+  }
+  const seen = new Set();
+  const work = [];
+  for (const r of rows) {
+    const name = String(r.name || '').trim().slice(0, 80);
+    const ev = r.id ? db.findById('fundraising_events', Number(r.id)) : null;
+    if (r.id && (!ev || ev.year !== year)) return res.status(404).json({ error: `${name || 'A harvest'} is no longer on the ${year} list. Close this window and open it again.` });
+    if (!name) return res.status(400).json({ error: 'Every harvest needs a name.' });
+    if (seen.has(name.toLowerCase())) return res.status(400).json({ error: `${name} is on the list twice. Give each harvest its own name.` });
+    seen.add(name.toLowerCase());
+    const err = scheduleError(ev || { year }, { ...r, name });
+    if (err) return res.status(err.startsWith(LOCKED_Q) ? 423 : 400).json({ error: err });
+    work.push({ r, name, ev });
+  }
+  const onList = new Set(work.filter(w => w.ev).map(w => w.ev.id));
+  const clash = work.find(w => (!w.ev || w.ev.name.trim().toLowerCase() !== w.name.toLowerCase()) && db.findOne('fundraising_events', e => e.year === year && !onList.has(e.id) && e.name.trim().toLowerCase() === w.name.toLowerCase()));
+  if (clash) return res.status(409).json({ error: `${clash.name} is already on the ${year} list. Give this one another name, or close this window and open it again.` });
+  let order = db.findAll('fundraising_events', e => e.year === year).reduce((m, e) => Math.max(m, e.order || 0), 0);
+  const done = [];
+  work.forEach(({ r, name, ev }) => {
+    const patch = { name, target: n(r.target) || null, ...schedulePatch(ev, r, req) };
+    if (!ev) { db.insert('fundraising_events', { year, order: ++order, ...patch }); done.push(name); return; }
+    if (asSaved(ev, r)) return;
+    const total = patch.plannedDate ? totalDayToMove(ev, patch.plannedDate) : null;
+    db.update('fundraising_events', ev.id, patch);
+    if (total) moveDay(ev, total.date, patch.plannedDate);
+    if (ev.name !== name) renameOnFigures(ev, name);
+    done.push(name);
+  });
+  if (done.length) logActivity({ ...actor(req), action: `Saved the ${year} harvest schedule`, entityType: 'fundraising', entityId: year, entityLabel: done.join(', ').slice(0, 200) });
+  res.json({ ok: true, saved: done.length, plan: HP.planFor(year) });
+});
+// Whether the analysis is printed: period 1–4 (that quarter's report) or 'year'.
+router.put('/analysis-print', ...manage, (req, res) => {
+  const year = Number(req.body.year), period = String(req.body.period);
+  if (!year || !['1', '2', '3', '4', 'year'].includes(period)) return res.status(400).json({ error: 'Year and period are required.' });
+  if (period !== 'year' && HP.quarterLocked(year, Number(period))) return res.status(423).json({ error: `${LOCKED_Q} Q${period} ${year} report has been submitted and is locked.` });
+  const meta = db.findOne('fundraising_meta', m => m.year === year);
+  const analysisHidden = { ...((meta || {}).analysisHidden || {}) };
+  if (req.body.show === false) analysisHidden[period] = true; else delete analysisHidden[period];
+  if (meta) db.update('fundraising_meta', meta.id, { analysisHidden });
+  else db.insert('fundraising_meta', { year, annualTarget: null, analysisHidden });
+  res.json({ ok: true });
+});
+// The amount a harvest realised, typed as one figure. It is stored as an
+// ordinary fundraising day (joint service) under one special line, so the
+// statement, Home, the reports and the sign-off all see it like any other day.
+// Basket figures or sheets entered for the same day later take its place
+// (buildEntry). Typing again corrects it.
+router.put('/events/:id/realised', ...manage, (req, res) => {
+  const ev = db.findById('fundraising_events', Number(req.params.id));
+  if (!ev) return res.status(404).json({ error: 'Event not found.' });
+  const amount = r2(req.body.amount);
+  const date = String(req.body.date || ev.plannedDate || '').slice(0, 10);
+  if (badAmount(req.body.amount)) return res.status(400).json({ error: `Amount realised: ${AMOUNT_RULE}` });
+  if (!(amount > 0)) return res.status(400).json({ error: 'Type the amount realised, in figures.' });
+  if (!realDay(date)) return res.status(400).json({ error: 'On which date was it held?' });
+  if (date > toDayKey(new Date())) return res.status(400).json({ error: `${date.split('-').reverse().join('/')} has not come yet. Enter the amount once the harvest is held.` });
+  const all = db.findAll('fundraising_entries', e => e.eventId === ev.id);
+  const withMoney = all.filter(e => (e.total || 0) > 0 || Object.keys(e.sheets || {}).length);
+  const mine = withMoney.find(e => n(((e.categories || {}).special || {})[HP.TOTAL_ONLY]) > 0) || null;
+  if (withMoney.some(e => e !== mine)) return res.status(409).json({ error: `${ev.name} already has figures recorded by basket. Open the day to change them.` });
+  const badDate = dateError(ev.year, date);
+  if (badDate) return res.status(400).json({ error: badDate });
+  const lock = (mine && lockedError(ev, mine.date, req)) || lockedError(ev, date, req);
+  if (lock) return res.status(423).json({ error: lock });
+  const q = [HP.eventQuarter(ev), HP.quarterIn(ev.year, date), mine ? HP.quarterIn(ev.year, mine.date) : null].find(x => x && HP.quarterLocked(ev.year, x));
+  if (q) return res.status(423).json({ error: `${LOCKED_Q} Q${q} ${ev.year} report has been submitted, so the amount realised for ${ev.name} cannot be typed or changed. Ask for the quarter to be reopened first.` });
+  const day = dayRecord(ev.id, date);
+  if (day && day.shape === 'dual') return res.status(409).json({ error: `${ev.name} is set up as 1st and 2nd service on this date. Open the day and type the totals for each service.` });
+  const at = db.findOne('fundraising_entries', e => e.eventId === ev.id && e.date === date && e.service === 'joint');
+  const built = buildEntry(ev, { date, service: 'joint', categories: { special: { [HP.TOTAL_ONLY]: amount } } }, at, req, {});
+  if (built.error) return res.status(400).json({ error: built.error });
+  const rec = persistEntry(ev, built, at);
+  ensureDay(ev, date, 'joint', req);
+  if (mine && mine.id !== rec.id) {
+    db.remove('fundraising_entries', mine.id);
+    const oldDay = dayRecord(ev.id, mine.date);
+    if (oldDay && oldDay.via) db.remove('fundraising_days', oldDay.id);
+  }
+  // Held on another day than planned: the schedule follows, and remembers.
+  const patch = { cancelled: false };
+  if (toLocalDate(date).getFullYear() === ev.year && ev.plannedDate !== date) Object.assign(patch, schedulePatch(ev, { date }, req));
+  db.update('fundraising_events', ev.id, patch);
+  logActivity({ ...built.who, action: 'Entered the amount realised', entityType: 'fundraising', entityId: rec.id, entityLabel: `${ev.name} ${date} — GHS ${amount.toLocaleString()}` });
+  res.json({ ok: true, entry: rec });
+});
+
 router.post('/events', ...manage, (req, res) => {
   const name = String(req.body.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Event name required.' });
   const year = Number(req.body.year) || new Date().getFullYear();
   const order = db.findAll('fundraising_events', e => e.year === year).length + 1;
-  const rec = db.insert('fundraising_events', { year, name, target: n(req.body.target) || null, order });
+  const err = scheduleError({ year }, req.body);
+  if (err) return res.status(err.startsWith(LOCKED_Q) ? 423 : 400).json({ error: err });
+  const rec = db.insert('fundraising_events', { year, name, target: n(req.body.target) || null, order, ...schedulePatch(null, req.body, req) });
   logActivity({ ...actor(req), action: 'Added fundraising event', entityType: 'fundraising', entityId: rec.id, entityLabel: name });
   res.json(rec);
 });
@@ -422,13 +697,14 @@ router.put('/events/:id', ...manage, (req, res) => {
     if (!name) return res.status(400).json({ error: 'Event name required.' });
     patch.name = name;
   }
+  const err = scheduleError(rec, req.body);
+  if (err) return res.status(err.startsWith(LOCKED_Q) ? 423 : 400).json({ error: err });
   if (req.body.target !== undefined) patch.target = n(req.body.target) || null;
+  Object.assign(patch, schedulePatch(rec, req.body, req));
+  const total = patch.plannedDate ? totalDayToMove(rec, patch.plannedDate) : null;
   const updated = db.update('fundraising_events', rec.id, patch);
-  // Entries carry a denormalised eventName — keep them in step after a rename.
-  if (patch.name) {
-    db.findAll('fundraising_entries', e => e.eventId === rec.id).forEach(e => db.update('fundraising_entries', e.id, { eventName: patch.name }));
-    db.findAll('fundraising_expenses', e => e.eventId === rec.id).forEach(e => db.update('fundraising_expenses', e.id, { eventName: patch.name }));
-  }
+  if (total) moveDay(rec, total.date, patch.plannedDate);
+  if (patch.name) renameOnFigures(rec, patch.name);
   logActivity({ ...actor(req), action: 'Updated fundraising event', entityType: 'fundraising', entityId: rec.id, entityLabel: updated.name });
   res.json(updated);
 });
@@ -439,6 +715,8 @@ router.delete('/events/:id', ...manage, (req, res) => {
   if (!rec) return res.status(404).json({ error: 'Event not found.' });
   const entries = db.findAll('fundraising_entries', e => e.eventId === rec.id);
   const expenses = db.findAll('fundraising_expenses', e => e.eventId === rec.id);
+  const inQ = HP.eventQuarter(rec);
+  if (inQ && HP.quarterLocked(rec.year, inQ)) return res.status(423).json({ error: `${LOCKED_Q} Q${inQ} ${rec.year} report has been submitted, so ${rec.name} cannot be removed from it. Ask for the quarter to be reopened first.` });
   if (entries.length || expenses.length) {
     return res.status(400).json({ error: `This event has ${entries.length} entry(ies) and ${expenses.length} expense(s) recorded — it cannot be removed.` });
   }
@@ -510,8 +788,30 @@ function buildEntry(ev, body, existing, req, opts = {}) {
     body.catMethods = { ...(body.catMethods || {}) };
     Object.entries(existing.catMethods).forEach(([k, v]) => { if (k.startsWith('special.') && !body.catMethods[k]) body.catMethods[k] = v; });
   }
+  // A pledge that has been paid is still part of what its basket realised, and
+  // the register already counts it on the payment side. So it is kept in its
+  // basket whether or not the form sent it back, and counted once on each side.
+  const paidIous = paidPledges(existing);
+  const liveIn = {};
+  const paidKeys = new Set();
+  body.catMethods = { ...(body.catMethods || {}) };
+  Object.entries(body.catMethods).forEach(([key, bd]) => {
+    if (!bd || typeof bd !== 'object') return;
+    const paid = paidIous.filter(i => i.category === catLabel(key));
+    const list = Array.isArray(bd.ious) ? bd.ious : [];
+    liveIn[key] = normIous(withoutPaid(list, paid));
+    if (!paid.length) return;
+    paidKeys.add(catLabel(key));
+    body.catMethods[key] = { ...bd, ious: [...paid, ...withoutPaid(list, paid)] };
+  });
+  const lost = paidIous.find(i => i.category && !paidKeys.has(i.category)
+    && Object.keys((existing && existing.catMethods) || {}).some(k => catLabel(k) === i.category));
+  if (lost) return { error: `${lost.category} holds a pledge that has been paid (${paidText(lost)}). Its breakdown cannot be cleared; correct the other figures instead.` };
   const catMethods = normCatMethods(body.catMethods, validKeys, rates);
   Object.entries(catMethods).forEach(([key, bd]) => setCatAmount(categories, key, bd.total));
+  // A total typed for the day without its baskets gives way to the baskets, or
+  // the same money would be counted twice.
+  if (categories.special[HP.TOTAL_ONLY] > 0 && r2(entryTotal(categories)) > r2(categories.special[HP.TOTAL_ONLY])) delete categories.special[HP.TOTAL_ONLY];
   const total = r2(entryTotal(categories));
 
   // ---- Service-level methods (money not attributed to one basket) ----
@@ -560,27 +860,19 @@ function buildEntry(ev, body, existing, req, opts = {}) {
   if (rateErr) return { error: rateErr };
   const forexGhs = r2(forex.reduce((s, f) => s + f.ghs, 0));
 
-  const directIous = normIous(body.ious);
-  const iousIn = [
+  const directIous = normIous(withoutPaid(body.ious, paidIous.filter(i => !i.category)));
+  const iousLive = [
     ...directIous.map(i => ({ ...i, category: '' })),
-    ...Object.entries(catMethods).flatMap(([key, bd]) => bd.ious.map(i => ({ ...i, category: catLabel(key) }))),
+    ...Object.keys(catMethods).flatMap(key => (liveIn[key] || []).map(i => ({ ...i, category: catLabel(key) }))),
   ];
-  const badIou = iousIn.find(i => !i.dueDate);
+  const badIou = iousLive.find(i => !i.dueDate);
   if (badIou) return { error: `IOU for ${badIou.name}: a proposed payment date is required (it drives the reminders).` };
-
-  // IOUs already marked PAID on this entry stay on the register untouched;
-  // the request only carries the still-editable (unpaid) ones.
-  const paidIous = existing ? db.findAll('fundraising_ious', x => x.entryId === existing.id && x.status === 'paid') : [];
-  // A pledge already redeemed is counted through the register. If the form sent
-  // it back (a stale tab, or a basket breakdown saved before it was paid), drop
-  // it here rather than counting the same money twice.
-  const iousLive = iousIn.filter(i => !paidIous.some(x =>
-    x.name === i.name && Number(x.amount) === Number(i.amount) && (x.dueDate || '') === (i.dueDate || '')));
+  // Paid pledges stay on the register untouched; only the unpaid ones are rewritten.
   const iouTotal = r2(iousLive.reduce((s, i) => s + i.amount, 0) + paidIous.reduce((s, i) => s + (i.amount || 0), 0));
 
   const methodsTotal = r2(methods.cash + methods.cheque + methods.momo + methods.transfer + iouTotal + forexGhs);
   const diff = r2(total - methodsTotal);
-  if (opts.enforceRecon && methodsTotal > 0 && Math.abs(diff) > 0.01) {
+  if (opts.enforceRecon && methodsTotal > 0 && !samePesewas(diff, 0)) {
     return { error: `Methods do not reconcile: streams total GHS ${total.toLocaleString(undefined,{minimumFractionDigits:2})} vs methods total GHS ${methodsTotal.toLocaleString(undefined,{minimumFractionDigits:2})} (${diff > 0 ? 'short' : 'over'} by GHS ${Math.abs(diff).toLocaleString(undefined,{minimumFractionDigits:2})}).` };
   }
 
@@ -592,11 +884,14 @@ function buildEntry(ev, body, existing, req, opts = {}) {
     enteredBy: who.userName, enteredById: who.userId,
     status: existing ? existing.status : 'pending',
   };
-  if (['admin','localadmin'].includes(req.user.role) && existing && existing.status === 'confirmed') payload.status = 'confirmed';
+  if (isAdmin(req) && existing && existing.status === 'confirmed') payload.status = 'confirmed';
   return { payload, iousLive, total, methodsTotal, diff, who };
 }
 
 // Guards shared by both ways in.
+// A day that is already there keeps its date, however odd, so its figures can
+// still be corrected; its date is put right with POST /days/move.
+function newDayDateError(ev, date) { return daySetUp(ev, date) ? null : dateError(ev.year, date); }
 function dayShapeError(ev, date, service) {
   // A fundraising day is EITHER joint OR dual (1st+2nd) — never both. Once the
   // day is set up (fundraising_days), its shape decides.
@@ -612,13 +907,15 @@ function dayShapeError(ev, date, service) {
   }
   return null;
 }
-function lockedError(existing, req) {
-  if (existing && existing.status && existing.status !== 'pending' && req.user.role !== 'admin') {
-    return existing.status === 'verified'
-      ? 'These figures have been verified by the Accounts Clerk — no more edits. Ask an admin to unlock.'
-      : 'These figures are approved and locked. Ask an admin to unlock.';
-  }
-  return null;
+// The DAY is signed off, not one service of it: once either service is verified
+// or approved, the other cannot be added to or changed either.
+function lockedError(ev, date, req) {
+  if (isAdmin(req)) return null;
+  const signed = db.findAll('fundraising_entries', e => e.eventId === ev.id && e.date === date && e.status && e.status !== 'pending');
+  if (!signed.length) return null;
+  return signed.every(e => e.status === 'verified')
+    ? 'These figures have been verified by the Accounts Clerk — no more edits. Ask an admin to unlock.'
+    : 'These figures are approved and locked. Ask an admin to unlock.';
 }
 // Writes the entry and re-syncs its unpaid pledges.
 function persistEntry(ev, built, existing) {
@@ -633,6 +930,8 @@ function persistEntry(ev, built, existing) {
     name: i.name, contact: i.contact, amount: i.amount, dueDate: i.dueDate, category: i.category || '',
     status: 'outstanding', enteredBy: built.who.userName, createdAt: new Date().toISOString(),
   }));
+  // Money came in, so the harvest was held after all.
+  if (built.total > 0 && (db.findById('fundraising_events', ev.id) || {}).cancelled) db.update('fundraising_events', ev.id, { cancelled: false });
   return rec;
 }
 
@@ -641,10 +940,12 @@ router.put('/entries', ...manage, (req, res) => {
   const ev = db.findById('fundraising_events', Number(eventId));
   if (!ev) return res.status(404).json({ error: 'Event not found.' });
   if (!date || !['1st', '2nd', 'joint'].includes(service)) return res.status(400).json({ error: 'Date and service (1st/2nd/joint) required.' });
+  const wrong = newDayDateError(ev, date) || amountsError(req.body);
+  if (wrong) return res.status(400).json({ error: wrong });
   const shape = dayShapeError(ev, date, service);
   if (shape) return res.status(400).json({ error: shape });
   const existing = db.findOne('fundraising_entries', e => e.eventId === ev.id && e.date === date && e.service === service);
-  const locked = lockedError(existing, req);
+  const locked = lockedError(ev, date, req);
   if (locked) return res.status(423).json({ error: locked });
   // The whole-day form carries every basket. If anything was saved to this
   // service after the form was opened (a sheet typed at another desk, a basket
@@ -681,11 +982,13 @@ router.put('/entries/basket', ...manage, (req, res) => {
   const ev = db.findById('fundraising_events', Number(eventId));
   if (!ev) return res.status(404).json({ error: 'Event not found.' });
   if (!date || !['1st', '2nd', 'joint'].includes(service)) return res.status(400).json({ error: 'Date and service (1st/2nd/joint) required.' });
+  const wrong = newDayDateError(ev, date) || (badAmount(req.body.amount) ? `${catLabel(String(key))}: ${AMOUNT_RULE}` : lineAmountError(req.body.breakdown || {}, catLabel(String(key))));
+  if (wrong) return res.status(400).json({ error: wrong });
   const shape = dayShapeError(ev, date, service);
   if (shape) return res.status(400).json({ error: shape });
 
   const existing = db.findOne('fundraising_entries', e => e.eventId === ev.id && e.date === date && e.service === service);
-  const locked = lockedError(existing, req);
+  const locked = lockedError(ev, date, req);
   if (locked) return res.status(423).json({ error: locked });
 
   const validKeys = [...new Set([
@@ -749,7 +1052,7 @@ router.put('/entries/basket', ...manage, (req, res) => {
       counted: true,
       // A counted basket's figure IS its breakdown, so this can only disagree
       // if the arithmetic is wrong — it is asserted, not assumed.
-      reconciles: !!saved && Math.abs(r2(saved.total) - r2(basketAmount)) <= 0.01,
+      reconciles: !!saved && samePesewas(saved.total, basketAmount),
       amount: r2(basketAmount),
       breakdownTotal: saved ? r2(saved.total) : 0,
       parts: saved ? {
@@ -778,7 +1081,7 @@ router.put('/entries/basket', ...manage, (req, res) => {
       methodsTotal: built.methodsTotal,
       serviceTotal: built.total,
       diff: built.diff,
-      balances: Math.abs(built.diff) <= 0.01,
+      balances: samePesewas(built.diff, 0),
       countedBaskets: countedKeys.length,
       basketsWithFigures: withFigures.length,
       baskets: validKeys.length,
@@ -828,9 +1131,11 @@ router.post('/days', ...manage, (req, res) => {
   const ev = db.findById('fundraising_events', Number(req.body.eventId));
   const date = String(req.body.date || '').slice(0, 10);
   const shape = req.body.shape;
-  if (!ev || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !['joint', 'dual'].includes(shape)) return res.status(400).json({ error: 'Event, date and services (joint, or 1st and 2nd) are required.' });
+  if (!ev || !date || !['joint', 'dual'].includes(shape)) return res.status(400).json({ error: 'Event, date and services (joint, or 1st and 2nd) are required.' });
+  const wrong = newDayDateError(ev, date) || (badAmount(req.body.target) ? `Target for this day: ${AMOUNT_RULE}` : null);
+  if (wrong) return res.status(400).json({ error: wrong });
   const entries = db.findAll('fundraising_entries', e => e.eventId === ev.id && e.date === date);
-  if (entries.some(e => e.status && e.status !== 'pending') && req.user.role !== 'admin') return res.status(423).json({ error: 'This day has been signed off and is locked.' });
+  if (entries.some(e => e.status && e.status !== 'pending') && !isAdmin(req)) return res.status(423).json({ error: 'This day has been signed off and is locked.' });
   // Changing the shape after figures exist for the other shape would orphan them.
   const hasFigures = e => (e.total || 0) > 0 || Object.keys(e.sheets || {}).length > 0;
   if (shape === 'joint' && entries.some(e => e.service !== 'joint' && hasFigures(e))) return res.status(400).json({ error: 'This day already has 1st/2nd service figures. Delete them first if the day was actually joint.' });
@@ -854,6 +1159,30 @@ router.post('/days', ...manage, (req, res) => {
     }).catch(() => {});
   } catch (e) { /* notifications are best effort */ }
   res.json(rec);
+});
+// The day was recorded under the wrong date: everything on it moves together.
+router.post('/days/move', ...manage, (req, res) => {
+  const ev = db.findById('fundraising_events', Number(req.body.eventId));
+  const from = String(req.body.from || ''), to = String(req.body.to || '').slice(0, 10);
+  if (!ev || !daySetUp(ev, from)) return res.status(404).json({ error: 'That day is not there any more.' });
+  const wrong = dateError(ev.year, to);
+  if (wrong) return res.status(400).json({ error: wrong });
+  if (to === from) return res.json({ ok: true });
+  const rows = sheetsOf(ev, from);
+  if (to > toDayKey(new Date()) && rows.some(e => (e.total || 0) > 0)) return res.status(400).json({ error: `${to.split('-').reverse().join('/')} has not come yet, and this day already has figures.` });
+  const locked = lockedError(ev, from, req) || lockedError(ev, to, req);
+  if (locked) return res.status(423).json({ error: locked });
+  if (dayTaken(ev, from, to)) return res.status(409).json({ error: `${ev.name} already has a day on ${to.split('-').reverse().join('/')}, with its own figures or other services. Remove that one first.` });
+  // A total typed as one figure, or a harvest placed only by its recorded day:
+  // moving the day moves the harvest, so a submitted quarter holds it.
+  const total = totalDayToMove(ev, to);
+  const q = (total || !isDateOnly(ev.plannedDate))
+    && [HP.eventQuarter(ev), HP.quarterIn(ev.year, from), HP.quarterIn(ev.year, to)].find(x => x && HP.quarterLocked(ev.year, x));
+  if (q) return res.status(423).json({ error: `${LOCKED_Q} Q${q} ${ev.year} report has been submitted, so the recorded day of ${ev.name} cannot move. Ask for the quarter to be reopened first.` });
+  moveDay(ev, from, to);
+  if (total && ev.plannedDate === from && toLocalDate(to).getFullYear() === ev.year) db.update('fundraising_events', ev.id, schedulePatch(ev, { date: to }, req));
+  logActivity({ ...actor(req), action: 'Changed the date of a fundraising day', entityType: 'fundraising', entityId: ev.id, entityLabel: `${ev.name}: ${from} to ${to}` });
+  res.json({ ok: true });
 });
 // A day set up by mistake, with nothing recorded against it.
 router.delete('/days', ...manage, (req, res) => {
@@ -894,7 +1223,7 @@ router.post('/days/sheets', ...manage, (req, res) => {
   const name = cleanSeedName(req.body.name).slice(0, 60);
   if (!name || name.length < 2) return res.status(400).json({ error: 'Give the sheet a name — what the money is for.' });
   const entries = db.findAll('fundraising_entries', e => e.eventId === ev.id && e.date === date);
-  if (entries.some(e => e.status && e.status !== 'pending') && req.user.role !== 'admin') return res.status(423).json({ error: 'This day has been signed off and is locked.' });
+  if (entries.some(e => e.status && e.status !== 'pending') && !isAdmin(req)) return res.status(423).json({ error: 'This day has been signed off and is locked.' });
   const taken = sheetBaskets(ev.year).map(b => b.label.toLowerCase());
   const extras = (rec.extras || []).slice();
   if (taken.includes(name.toLowerCase()) || extras.some(x => x.service === service && x.name.toLowerCase() === name.toLowerCase())) {
@@ -1080,6 +1409,7 @@ router.get('/sheets', requireAuth, (req, res) => {
     seedCategories: seedCats(ev.year), denominations: DENOMS,
     entered: rows.filter(r => r.status === 'entered').length, total: rows.length,
     dayTotal, cashCount, cashCounted: cashCountTotal(cashCount), status,
+    totalOnly: r2(entries.reduce((s, e) => s + n(((e.categories || {}).special || {})[HP.TOTAL_ONLY]), 0)),
     locked: entries.some(e => e.status && e.status !== 'pending'),
   });
 });
@@ -1103,11 +1433,13 @@ router.get('/sheets/:no', requireAuth, (req, res) => {
   const e = db.findOne('fundraising_entries', x => x.eventId === ev.id && x.date === date && x.service === p.service);
   const hit = recordFor(e, p);
   const bd = hit && hit.bd;
+  // Pledges paid since: shown on the sheet, marked, and not to be changed.
+  const paid = hit ? paidPledges(e).filter(i => i.category === catLabel(hit.key)).map(i => ({ name: i.name, contact: i.contact || '', amount: i.amount, dueDate: i.dueDate, paid: true })) : [];
   res.json({
     ...p, seedCategories: seedCats(ev.year), rates: normRates([...((e && e.rates) || [])]),
     entryKey: hit ? hit.key : null, entered: !!bd || !!(hit && hit.sheet && hit.sheet.empty), sheet: hit ? hit.sheet : null,
-    breakdown: bd ? { cashCount: bd.cashCount, cheques: bd.cheques, transfers: bd.transfers, forex: bd.forex, ious: bd.ious, total: bd.total, cash: bd.cash } : null,
-    locked: !!(e && e.status && e.status !== 'pending'),
+    breakdown: bd ? { cashCount: bd.cashCount, cheques: bd.cheques, transfers: bd.transfers, forex: bd.forex, ious: [...paid, ...withoutPaid(bd.ious, paid)], total: bd.total, cash: bd.cash } : null,
+    locked: sheetsOf(ev, date).some(x => x.status && x.status !== 'pending'),
   });
 });
 
@@ -1130,12 +1462,15 @@ router.put('/sheets/:no', ...manage, (req, res) => {
   if (!p) return res.status(400).json({ error: `Sheet ${no} is not one of this day's sheets (01 to ${String(plan.length).padStart(2, '0')}).` });
   const key = sheetEntryKey(p, req.body.seedBody, ev.year);
   if (!key) return res.status(400).json({ error: 'Seed sheet: choose which body the seed came from.' });
+  const wrong = lineAmountError(req.body, '') || (badAmount(req.body.writtenCash) ? `Cash total: ${AMOUNT_RULE}` : null)
+    || (badAmount(req.body.writtenTotal) ? `Basket total: ${AMOUNT_RULE}` : null);
+  if (wrong) return res.status(400).json({ error: wrong });
   const service = p.service;
   const shape = dayShapeError(ev, date, service);
   if (shape) return res.status(400).json({ error: shape });
 
   const existing = db.findOne('fundraising_entries', e => e.eventId === ev.id && e.date === date && e.service === service);
-  const locked = lockedError(existing, req);
+  const locked = lockedError(ev, date, req);
   if (locked) return res.status(423).json({ error: locked });
   const already = recordFor(existing, p);
   if (already && (already.bd || already.amount > 0 || (already.sheet && already.sheet.empty)) && !req.body.replace) {
@@ -1144,6 +1479,11 @@ router.put('/sheets/:no', ...manage, (req, res) => {
   }
   // A seed sheet re-entered under another body must not leave the old one counted.
   const staleKey = already && already.key !== key ? already.key : null;
+  const paidOn = k => paidPledges(existing).filter(i => i.category === catLabel(k));
+  if (staleKey && paidOn(staleKey).length) return res.status(400).json({ error: `This sheet holds a pledge that has been paid (${paidText(paidOn(staleKey)[0])}), so it stays under ${catLabel(staleKey)}.` });
+  const sentPledges = (Array.isArray(req.body.ious) ? req.body.ious : []).filter(Boolean);
+  const gone = paidOn(key).find((p, i, all) => sentPledges.filter(x => samePledge(x, p)).length < all.filter(x => samePledge(x, p)).length);
+  if (gone) return res.status(400).json({ error: `${catLabel(key)} holds a pledge that has been paid (${paidText(gone)}). Keep it on the sheet's list as it was written.` });
 
   // The breakdown, exactly as a basket breakdown. MoMo rows are kept on the
   // sheet record; their sum is the basket's MoMo.
@@ -1185,10 +1525,10 @@ router.put('/sheets/:no', ...manage, (req, res) => {
   if (writtenTotal === null) return res.status(400).json({ error: 'Type the BASKET TOTAL written on the sheet — it is the check that the sheet was typed correctly.' });
   const gh = v => v.toLocaleString(undefined, { minimumFractionDigits: 2 });
   if (!corrected) {
-    if (writtenCash !== null && Math.abs(writtenCash - cash) > 0.01) {
+    if (writtenCash !== null && !samePesewas(writtenCash, cash)) {
       return res.status(400).json({ error: `Cash does not agree: the sheet says GHS ${gh(writtenCash)}, the pieces typed add up to GHS ${gh(cash)}. Check the pieces against the sheet.`, field: 'cash', counted: cash, written: writtenCash });
     }
-    if (Math.abs(writtenTotal - total) > 0.01) {
+    if (!samePesewas(writtenTotal, total)) {
       return res.status(400).json({ error: `Basket total does not agree: the sheet says GHS ${gh(writtenTotal)}, what was typed adds up to GHS ${gh(total)}.`, field: 'total', counted: total, written: writtenTotal });
     }
   } else if (!note) {
@@ -1241,19 +1581,22 @@ router.put('/sheets/:no', ...manage, (req, res) => {
 // the service's figures; everything else on the day is untouched. Same locks
 // as entering it; recorded on the trail with what was removed.
 router.delete('/sheets/:no', ...manage, (req, res) => {
-  const ev = db.findById('fundraising_events', Number(req.body.eventId || req.query.eventId));
-  const date = String(req.body.date || req.query.date || '').slice(0, 10);
+  const sent = { ...req.query, ...(req.body || {}) };
+  const ev = db.findById('fundraising_events', Number(sent.eventId));
+  const date = String(sent.date || '').slice(0, 10);
   if (!ev || !date) return res.status(400).json({ error: 'Event and date are required.' });
   const no = Number(req.params.no);
-  const { plan } = sheetPlan(ev, date, req.body.services || req.query.services);
+  const { plan } = sheetPlan(ev, date, sent.services);
   const p = plan.find(x => x.no === no);
   if (!p) return res.status(400).json({ error: `Sheet ${no} is not one of this day's sheets.` });
   const existing = db.findOne('fundraising_entries', e => e.eventId === ev.id && e.date === date && e.service === p.service);
-  const locked = lockedError(existing, req);
+  const locked = lockedError(ev, date, req);
   if (locked) return res.status(423).json({ error: locked });
   const hit = recordFor(existing, p);
   if (!hit || !(hit.bd || hit.amount > 0 || hit.sheet)) return res.status(404).json({ error: `Sheet ${String(no).padStart(2, '0')} has nothing saved to remove.` });
   const key = hit.key;
+  const paid = paidPledges(existing).find(i => i.category === catLabel(key));
+  if (paid) return res.status(400).json({ error: `Sheet ${String(no).padStart(2, '0')} holds a pledge that has been paid (${paidText(paid)}), so it cannot be removed. Open the sheet and correct it instead.` });
   const removed = r2(hit.bd ? (normCatMethods({ [key]: hit.bd }, [key], existing.rates || [])[key] || { total: 0 }).total : hit.amount);
   const prev = existing;
   const md = prev.methodsDirect || {};
@@ -1310,7 +1653,7 @@ router.post('/sheets/:no/photo', ...manage, (req, res) => {
   fs.writeFileSync(path.join(SHEET_PHOTO_DIR, photoId), buf);
   const who = actor(req);
   let existing = db.findOne('fundraising_entries', e => e.eventId === ev.id && e.date === date && e.service === p.service);
-  const locked = lockedError(existing, req);
+  const locked = lockedError(ev, date, req);
   if (locked) return res.status(423).json({ error: locked });
   const sheets = { ...((existing && existing.sheets) || {}) };
   const hit = recordFor(existing, p);
@@ -1386,9 +1729,11 @@ router.get('/day-summary.pdf', requireAuth, async (req, res) => {
 router.delete('/entries/:id', ...manage, (req, res) => {
   const rec = db.findById('fundraising_entries', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Entry not found.' });
-  if (rec.status && rec.status !== 'pending' && req.user.role !== 'admin') {
+  if (rec.status && rec.status !== 'pending' && !isAdmin(req)) {
     return res.status(423).json({ error: 'Signed off — locked. Ask an admin.' });
   }
+  const paid = paidPledges(rec)[0];
+  if (paid) return res.status(400).json({ error: `This entry holds a pledge that has been paid (${paidText(paid)}), so it cannot be deleted. Correct its figures instead.` });
   db.remove('fundraising_entries', rec.id);
   db.findAll('fundraising_ious', x => x.entryId === rec.id && x.status !== 'paid')
     .forEach(x => db.remove('fundraising_ious', x.id));
@@ -1409,14 +1754,20 @@ router.post('/ious/:id/paid', requireAuth, (req, res) => {
 });
 
 // Outflows
+function expenseAmountError(v) {
+  return v === '' || v === null || v === undefined || badAmount(v) ? `Amount: ${AMOUNT_RULE}` : null;
+}
 router.post('/expenses', ...manage, (req, res) => {
   const ev = db.findById('fundraising_events', Number(req.body.eventId));
   if (!ev) return res.status(404).json({ error: 'Event not found.' });
   const description = String(req.body.description || '').trim();
   if (!description) return res.status(400).json({ error: 'Describe the expense.' });
+  const date = req.body.date || toDayKey(new Date());
+  const wrong = expenseAmountError(req.body.amount) || dateError(ev.year, date);
+  if (wrong) return res.status(400).json({ error: wrong });
   const rec = db.insert('fundraising_expenses', {
     eventId: ev.id, eventName: ev.name, year: ev.year,
-    description, amount: n(req.body.amount), date: req.body.date || new Date().toISOString().slice(0, 10),
+    description, amount: r2(req.body.amount), date,
     enteredBy: actor(req).userName,
   });
   logActivity({ ...actor(req), action: 'Recorded fundraising expense', entityType: 'fundraising', entityId: rec.id, entityLabel: `${description} — GHS ${rec.amount.toLocaleString()}` });
@@ -1432,8 +1783,16 @@ router.put('/expenses/:id', ...manage, (req, res) => {
     if (!d) return res.status(400).json({ error: 'Describe the expense.' });
     patch.description = d;
   }
-  if (req.body.amount !== undefined) patch.amount = n(req.body.amount);
-  if (req.body.date !== undefined && req.body.date) patch.date = req.body.date;
+  if (req.body.amount !== undefined) {
+    const wrong = expenseAmountError(req.body.amount);
+    if (wrong) return res.status(400).json({ error: wrong });
+    patch.amount = r2(req.body.amount);
+  }
+  if (req.body.date && req.body.date !== rec.date) {
+    const wrong = dateError(rec.year, req.body.date);
+    if (wrong) return res.status(400).json({ error: wrong });
+    patch.date = req.body.date;
+  }
   const updated = db.update('fundraising_expenses', rec.id, patch);
   logActivity({ ...actor(req), action: 'Updated fundraising expense', entityType: 'fundraising', entityId: rec.id, entityLabel: `${updated.description} — GHS ${Number(updated.amount || 0).toLocaleString()}` });
   res.json(updated);
@@ -1499,12 +1858,33 @@ router.get('/statement.pdf', requireAuth, async (req, res) => {
     const spent = expenses.filter(x => x.eventId === ev.id).reduce((s, x) => s + (x.amount || 0), 0);
     return { ...ev, raised, spent, net: raised - spent };
   });
-  const buf = await buildStatementPdf({ year, events: perEvent, entries, expenses, ious, annualTarget: meta.annualTarget, seedCategories: seedCats(year), activityCategories: activityCats(year), denoms: DENOMS });
+  const buf = await buildStatementPdf({ year, events: perEvent, entries, expenses, ious, annualTarget: meta.annualTarget, seedCategories: seedCats(year), activityCategories: activityCats(year), denoms: DENOMS, plan: HP.planFor(year) });
   logActivity({ ...actor(req), action: 'Generated fundraising statement PDF', entityType: 'fundraising', entityId: year, entityLabel: String(year) });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="Fundraising_Statement_${year}.pdf"`);
   res.send(buf);
 });
+
+// THE reconciliation gate. It used to sit on every save, which is no longer
+// possible: baskets are saved one at a time and a half-counted day legitimately
+// does not balance. So the day must balance at every step of the sign-off:
+// submitting, verifying and approving all ask this.
+function unbalanced(entries, step) {
+  const off = entries
+    .map(e => {
+      const m = e.methods || {};
+      const mt = r2(n(m.cash) + n(m.cheque) + n(m.momo) + n(m.transfer) + n(e.iouTotal) + n(e.forexGhs));
+      return { service: e.service, streams: r2(e.total || 0), methods: mt, diff: r2((e.total || 0) - mt) };
+    })
+    .filter(x => x.methods > 0 && !samePesewas(x.diff, 0));
+  if (!off.length) return null;
+  return {
+    error: `This day does not reconcile yet, so it cannot ${step}: `
+      + off.map(x => `${x.service === 'joint' ? 'Joint service' : x.service + ' service'} — baskets GHS ${gh2(x.streams)} against methods GHS ${gh2(x.methods)}, ${x.diff > 0 ? 'short' : 'over'} by GHS ${gh2(Math.abs(x.diff))}`).join('; ')
+      + '.',
+    unreconciled: off,
+  };
+}
 
 // Harvest submits the day for sign-off → notify the Accounts Clerk(s).
 router.post('/submit-day', ...manage, (req, res) => {
@@ -1513,26 +1893,8 @@ router.post('/submit-day', ...manage, (req, res) => {
   if (!entries.length) return res.status(404).json({ error: 'No entries for that day.' });
   if (entries.some(e => e.status !== 'pending')) return res.status(400).json({ error: 'This day is already in the sign-off pipeline.' });
 
-  // THE reconciliation gate. It used to sit on every save, which is no longer
-  // possible: baskets are saved one at a time and a half-counted day
-  // legitimately does not balance. So the day must balance HERE, before it goes
-  // to the Accounts Clerk — nothing enters the sign-off pipeline unbalanced.
-  const off = entries
-    .map(e => {
-      const mt = r2((e.methods || {}).cash + (e.methods || {}).cheque + (e.methods || {}).momo
-        + (e.methods || {}).transfer + (e.iouTotal || 0) + (e.forexGhs || 0));
-      return { service: e.service, streams: r2(e.total || 0), methods: mt, diff: r2((e.total || 0) - mt) };
-    })
-    .filter(x => x.methods > 0 && Math.abs(x.diff) > 0.01);
-  if (off.length) {
-    const gh = v => v.toLocaleString(undefined, { minimumFractionDigits: 2 });
-    return res.status(400).json({
-      error: 'This day does not reconcile yet, so it cannot go for verification: '
-        + off.map(x => `${x.service === 'joint' ? 'Joint service' : x.service + ' service'} — baskets GHS ${gh(x.streams)} against methods GHS ${gh(x.methods)}, ${x.diff > 0 ? 'short' : 'over'} by GHS ${gh(Math.abs(x.diff))}`).join('; ')
-        + '.',
-      unreconciled: off,
-    });
-  }
+  const off = unbalanced(entries, 'go for verification');
+  if (off) return res.status(400).json(off);
 
   const who = actor(req);
   const now = new Date().toISOString();
@@ -1554,6 +1916,8 @@ router.post('/verify-day', requireAuth, (req, res) => {
   const entries = db.findAll('fundraising_entries', e => e.eventId === Number(eventId) && e.date === date);
   if (!entries.length) return res.status(404).json({ error: 'No entries for that day.' });
   if (entries.some(e => e.status === 'confirmed')) return res.status(400).json({ error: 'Already approved and locked.' });
+  const off = unbalanced(entries, 'be verified');
+  if (off) return res.status(400).json(off);
   const who = actor(req);
   entries.forEach(e => db.update('fundraising_entries', e.id, {
     status: 'verified', verifiedBy: who.userName, verifiedAt: new Date().toISOString(),
@@ -1583,6 +1947,8 @@ router.post('/approve-day', requireAuth, (req, res) => {
   if (unverified.length && !canVerify(req)) {
     return res.status(400).json({ error: 'The Accounts Clerk must verify these figures before the Treasurer approves.' });
   }
+  const off = unbalanced(entries, 'be approved');
+  if (off) return res.status(400).json(off);
   if (unverified.length) {
     const at = new Date().toISOString();
     unverified.forEach(e => db.update('fundraising_entries', e.id, { status: 'verified', verifiedBy: who.userName, verifiedAt: at }));
@@ -1609,7 +1975,7 @@ router.post('/decline-day', requireAuth, (req, res) => {
   if (!reason) return res.status(400).json({ error: 'Give a reason so the Harvest Committee knows what to correct.' });
   const entries = db.findAll('fundraising_entries', e => e.eventId === Number(eventId) && e.date === date);
   if (!entries.length) return res.status(404).json({ error: 'No entries for that day.' });
-  if (entries.some(e => e.status === 'confirmed') && req.user.role !== 'admin') {
+  if (entries.some(e => e.status === 'confirmed') && !isAdmin(req)) {
     return res.status(400).json({ error: 'Already approved and locked — ask an admin to unlock instead.' });
   }
   const who = actor(req);
@@ -1627,7 +1993,7 @@ router.post('/decline-day', requireAuth, (req, res) => {
 });
 
 router.post('/unconfirm-day', requireAuth, (req, res) => {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Only an administrator can unlock a signed-off day.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Only an administrator can unlock a signed-off day.' });
   const { eventId, date } = req.body;
   const entries = db.findAll('fundraising_entries', e => e.eventId === Number(eventId) && e.date === date);
   entries.forEach(e => db.update('fundraising_entries', e.id, { status: 'pending', submittedAt: null, submittedBy: null }));

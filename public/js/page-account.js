@@ -189,6 +189,12 @@
       }
     }
 
+    function hideCurrentCode() {
+      document.getElementById('currentCodeWrap').style.display = 'none';
+      document.getElementById('currentCode').value = '';
+      document.getElementById('currentBackupCode').value = '';
+    }
+
     function chosenMethod() {
       const el = document.querySelector('input[name="twoFaMethod"]:checked');
       return el ? el.value : 'totp';
@@ -197,8 +203,25 @@
     document.getElementById('start2faBtn').addEventListener('click', async () => {
       const method = chosenMethod();
       const password = document.getElementById('switchMethodPassword').value;
+      const wrap = document.getElementById('currentCodeWrap');
+      const body = { method, password };
+      if (wrap.style.display !== 'none') {
+        body.currentBackupCode = document.getElementById('currentBackupCode').value.trim();
+        if (!body.currentBackupCode) body.currentCode = document.getElementById('currentCode').value.trim();
+      }
       try {
-        const data = await api('/auth/2fa/setup', { method: 'POST', body: { method, password } });
+        const data = await api('/auth/2fa/setup', { method: 'POST', body });
+        if (data.currentCodeRequired) {
+          // Password right; now prove the method in force today, then press again.
+          document.getElementById('currentCodeMsg').textContent = data.currentMethod === 'totp'
+            ? 'First enter the code your authenticator app shows now.'
+            : data.sentTo ? `First enter the code we just sent to ${data.sentTo}.`
+              : 'We could not send a code to your current method. Enter a backup code, or ask an administrator to reset your password.';
+          wrap.style.display = 'block';
+          document.getElementById(data.currentMethod === 'totp' || data.sentTo ? 'currentCode' : 'currentBackupCode').focus();
+          return;
+        }
+        hideCurrentCode();
         const isTotp = data.method === 'totp';
         document.getElementById('setupTotp').style.display = isTotp ? 'block' : 'none';
         document.getElementById('setupSent').style.display = isTotp ? 'none' : 'block';

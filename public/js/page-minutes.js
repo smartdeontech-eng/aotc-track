@@ -11,10 +11,7 @@
     // Agenda tab. Filled by loadList and refreshed whenever it runs.
     let allMeetings = [];
     let podDraft = null;
-    // One timer per concern. They shared one, so an agenda edit within the
-    // debounce of another save silently cancelled it.
-    const pending = { doc: null, agenda: null };
-    let savingNote = null;
+    let savingNote = null, mayReopen = false;
 
     const $ = id => document.getElementById(id);
     const ROMAN = ['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV','XVI','XVII','XVIII','XIX','XX'];
@@ -100,26 +97,69 @@
       return n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
-    // Autosave: the PUT replaces the arrays wholesale, so we always send the
-    // current editable state rather than trying to patch field by field.
-    function queueSave() {
+    // ---- Saving -------------------------------------------------------------
+    // Everything typed is saved through SessionSave (/js/session-save.js), which
+    // keeps each part in order, knows which minutes it was typed for, and asks
+    // when somebody else has changed the same part. Typing saves after a pause
+    // and never redraws, so the cursor stays put.
+    const TYPING = 1200;
+    SessionSave.init({ note, others: () => [
+      finDirty && doc ? 'Finance figures (press “Save figures”)' : '',
+      $('visOverlay') && $('visOverlay').style.display === 'flex' ? 'the visitors form' : '',
+    ].filter(Boolean) });
+    let finDirty = false;
+    // Only the appendices of the whole-document save are owned by this page.
+    function queueSave(delay) {
       if (!mayEdit || !doc) return;
-      note('Saving…');
-      clearTimeout(pending.doc);
-      pending.doc = setTimeout(doSave, 700);
+      const d = doc;
+      SessionSave.queue({ docId: d.id, part: 'appendices', label: 'Appendices', path: '/minutes/' + d.id, delay,
+        body: () => ({ appendices: d.appendices || [] }), value: () => d.appendices,
+        take: v => { d.appendices = v || []; if (d === doc) renderAppendices(); } });
     }
-    async function doSave() {
-      clearTimeout(pending.doc); pending.doc = null;
-      if (!mayEdit || !doc) return;
-      try {
-        // Only the appendices are still owned by this page. The roll and the
-        // agenda belong to the meeting and are saved from Session Meetings
-        // through their own endpoints — sending them from here could overwrite
-        // attendance taken while this page sat open.
-        await api('/minutes/' + doc.id, { method: 'PUT', body: { appendices: doc.appendices } });
-        note('Saved');
-      } catch (e) { note(''); toast(e.message, true); }
+    // One or more proceedings fields. They merge field by field on the server,
+    // so two edited quickly cannot overwrite each other; the three that are
+    // lists of their own are checked like a section.
+    const PROC_LISTS = { visitors: 'Visitors', prayers: 'Prayers', chairChanges: 'Changes of the chair' };
+    function commit(keys, delay) {
+      if (!doc || !mayEdit) return Promise.resolve();
+      const d = doc; keys = [].concat(keys);
+      const listed = PROC_LISTS[keys[0]];
+      return SessionSave.queue({ docId: d.id, part: listed ? keys[0] : 'proc:' + keys.join('+'), rev: listed ? undefined : false,
+        label: listed || 'The meeting’s details', path: `/minutes/${d.id}/proceedings`, delay: delay || 0,
+        body: () => { const out = {}; keys.forEach(k => { if (d.proceedings[k] !== undefined) out[k] = d.proceedings[k]; }); return { proceedings: out }; },
+        value: () => d.proceedings[keys[0]],
+        take: v => {
+          d.proceedings[keys[0]] = v || (keys[0] === 'prayers' ? undefined : []);
+          if (d === doc) { renderProceedings(); renderSections(); renderCorrespondence(); }
+        } });
     }
+    // The minutes' sections as the server now has them. One being typed in is
+    // left alone: its own save settles it.
+    function takeSections(list, revs, r) {
+      if (!Array.isArray(list)) return false;
+      let changed = false;
+      const items = (r && r.items) || [], was = (r && r.was) || {};
+      doc.sections = list.map(s => {
+        const part = 'sec:' + s.key, mine = (doc.sections || []).find(x => x.key === s.key);
+        if (mine && SessionSave.busy(doc.id, part)) {
+          // Only the agenda's new items were added to the copy being typed in.
+          if (was[part] && was[part] === SessionSave.revOf(doc.id, part)) {
+            const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+            mine.children = mine.children || [];
+            (s.children || []).forEach(c => {
+              if (items.some(x => x.key === s.key && same(x.subject, c.subject)) && !mine.children.some(x => same(x.subject, c.subject))) { mine.children.push(c); changed = true; }
+            });
+            SessionSave.setRev(doc.id, part, (revs || {})[part]);
+          }
+          return mine;
+        }
+        SessionSave.setRev(doc.id, part, (revs || {})[part]);
+        if (JSON.stringify(mine) !== JSON.stringify(s)) changed = true;
+        return s;
+      });
+      return changed;
+    }
+    function typingInSections() { const el = document.activeElement; return !!(el && el.closest && el.closest('#secList')); }
 
     // The sittings the app holds, for the Review of minutes dropdown on the
     // Agenda tab. This has its own fetch because arriving from Session Meetings
@@ -178,7 +218,13 @@
 
     // --------------------------------------------------------------- editor
     async function openDoc(id) {
+      // What was typed in the minutes on screen is saved before they go.
+      if (doc && !await SessionSave.safeToLeave()) return;
       const data = await api('/minutes/' + id);
+      if (doc) SessionSave.forget(doc.id);
+      SessionSave.begin(data.doc.id, data.revs);
+      finDirty = false;
+      mayReopen = !!data.canReopen;
       doc = data.doc; roster = data.roster; corr = data.correspondence;
       pools = data.eligibility || { present: [], adoption: [], ineligible: [], agents: [], adoptionByDate: {} };
       previous = data.previous; carryItems = data.carryForward || [];
@@ -202,7 +248,12 @@
       }
       renderAll();
     }
-    function backToList() {
+    async function backToList() {
+      if (doc) {
+        if (!await SessionSave.safeToLeave()) return;
+        if (doc) SessionSave.forget(doc.id);
+      }
+      finDirty = false;
       doc = null;
       $('listView').style.display = '';
       $('editor').style.display = 'none';
@@ -217,6 +268,20 @@
       renderAgenda(); renderOnDutyNote(); renderProceedings(); renderSections();
       renderReviews(); renderCarry();
       renderCorrespondence(); renderFinance(); renderDocs();
+      renderReadOnly();
+    }
+    // Final or adopted minutes are for reading: say so, and switch off every
+    // button that would change them.
+    const EDIT_CONTROLS = ['agAddBtn', 'agStdBtn', 'agStdRepBtn', 'agSeedBtn', 'agStart', 'addVisitorsBtn', 'presConvertBtn', 'addReviewBtn', 'carryBtn',
+      'corrAddBtn', 'finSaveBtn', 'finAccountsBtn', 'finAsOf', 'finStOpening', 'finStPayments', 'finStClosing', 'addAppBtn', 'allPresentBtn', 'addGuestBtn', 'pullBtn'];
+    function renderReadOnly() {
+      EDIT_CONTROLS.forEach(id => { if ($(id)) $(id).disabled = !mayEdit; });
+      document.querySelectorAll('.nowBtn').forEach(b => { b.disabled = !mayEdit; });
+      $('finReadBtn').disabled = !mayEdit || !aiEnabled;
+      const el = $('readOnlyNote');
+      el.textContent = doc.locked ? 'These minutes have been adopted. They are the signed record and can no longer be changed.'
+        : doc.status === 'final' ? `These minutes are final, so they are read-only.${mayReopen ? ' To change something, press “Reopen for editing” on the Documents tab.' : ''}` : '';
+      el.style.display = el.textContent ? '' : 'none';
     }
 
     document.querySelectorAll('.mtab').forEach(btn => btn.addEventListener('click', () => {
@@ -245,13 +310,15 @@
       refreshPoolsLocally();
       saveRoll();
     }
-    async function saveRoll() {
+    function saveRoll() {
       if (!mayEdit) return;
-      note('Saving…');
-      try {
-        const r = await api(`/minutes/${doc.id}/roll`, { method: 'PUT', body: { roll: doc.roll } });
-        doc.roll = r.roll; renderRollCounts(); note('Saved');
-      } catch (e) { note(''); toast(e.message, true); }
+      const d = doc;
+      SessionSave.queue({ docId: d.id, part: 'roll', label: 'Attendance', path: `/minutes/${d.id}/roll`, delay: 0,
+        body: () => ({ roll: d.roll }), value: () => d.roll,
+        text: r => { const n = ids => (ids || []).map(id => (roster.find(m => m.id === id) || {}).name).filter(Boolean).join(', ');
+          return `Present: ${n((r || {}).presentIds) || 'nobody'}\nApologies: ${n((r || {}).apologyIds) || 'none'}\nIn attendance: ${((r || {}).guests || []).map(g => g.name).join(', ') || 'nobody'}`; },
+        done: (r, clean) => { if (clean) d.roll = r.roll; if (d === doc) renderRollCounts(); },
+        take: v => { d.roll = { ...(d.roll || {}), ...v }; if (d === doc) { renderRoll(); renderGuests(); refreshPoolsLocally(); } } });
     }
     // Keep the mover/seconder lists honest as the roll is ticked, without a
     // round-trip: present = ticked now; adoption = also at the last meeting.
@@ -373,13 +440,18 @@
     async function syncWithAgenda(quiet) {
       if (!doc || !mayEdit || doc.locked) return;
       if (!(doc.agenda || []).length) { orphans = []; renderSyncNote(); return; }
+      const d = doc;
       try {
-        const r = await api(`/minutes/${doc.id}/agenda-sync`, { method: 'POST', body: { quiet: !!quiet } });
-        if (r.sections) doc.sections = r.sections;
+        // The agenda as typed goes first, and so does anything typed in the minutes.
+        await SessionSave.flush(true);
+        if (d !== doc || SessionSave.busy(d.id, 'agenda')) return;
+        const r = await api(`/minutes/${d.id}/agenda-sync`, { method: 'POST', body: { quiet: !!quiet } });
+        if (d !== doc) return;
+        const changed = takeSections(r.sections, r.revs, r);
         orphans = r.orphans || [];
         renderSyncNote();
+        if (changed) renderSections();
         if (r.added) {
-          renderSections();
           toast(`${r.added} agenda item${r.added === 1 ? '' : 's'} brought into the minutes.`);
         }
       } catch (e) { /* a failed sync must never stop the minutes opening */ }
@@ -426,13 +498,10 @@
     }
     function saveAgenda() {
       if (!mayEdit) return;
-      note('Saving…');
-      clearTimeout(pending.agenda);
-      pending.agenda = setTimeout(() => {
-        pending.agenda = null;
-        api('/minutes/' + doc.id, { method: 'PUT', body: { agenda: doc.agenda } })
-          .then(() => note('Saved')).catch(e => { note(''); toast(e.message, true); });
-      }, 600);
+      const d = doc;
+      SessionSave.queue({ docId: d.id, part: 'agenda', label: 'The agenda', path: '/minutes/' + d.id,
+        body: () => ({ agenda: d.agenda || [] }), value: () => d.agenda,
+        take: v => { d.agenda = v || []; if (d === doc) renderAgenda(); } });
     }
     function setResp(i, j, v) {
       if (j === null || j === undefined) doc.agenda[i].responsible = v;
@@ -508,7 +577,7 @@
     }
     $('agStdBtn').addEventListener('click', () => insertStandard(false));
     $('agStdRepBtn').addEventListener('click', () => insertStandard(true));
-    $('agStart').addEventListener('change', e => { doc.startTime = e.target.value; renderAgenda(); api('/minutes/' + doc.id, { method: 'PUT', body: { startTime: e.target.value } }).then(() => note('Saved')).catch(() => {}); });
+    $('agStart').addEventListener('change', e => { doc.startTime = e.target.value; renderAgenda(); api('/minutes/' + doc.id, { method: 'PUT', body: { startTime: e.target.value } }).then(() => note('Saved')).catch(err => toast(err.message, true)); });
     // The Session's venue list (shared with the Session Meetings page).
     SessionVenues.load().then(() => {
       if (doc && document.activeElement !== $('agVenue')) $('agVenue').innerHTML = SessionVenues.options(doc.venue || '');
@@ -516,18 +585,11 @@
     SessionVenues.bind('agVenue', 'agVenueOther', v => {
       if (!doc || !mayEdit || !v || v === doc.venue) return;
       doc.venue = v;
-      api('/minutes/' + doc.id, { method: 'PUT', body: { venue: v } }).then(() => note('Saved')).catch(() => {});
+      api('/minutes/' + doc.id, { method: 'PUT', body: { venue: v } }).then(() => note('Saved')).catch(err => toast(err.message, true));
     });
     SessionVenues.bind('nVenue', 'nVenueOther', null);
     // The agenda tab's button is just "do it now" — the same sync, on demand.
     $('agSeedBtn').addEventListener('click', () => syncWithAgenda(false));
-
-    // Nothing waiting on a debounce may be lost to a navigation.
-    window.addEventListener('beforeunload', e => {
-      if (!pending.doc && !pending.agenda && !Object.keys(corrPending).length) return;
-      e.preventDefault();
-      e.returnValue = '';
-    });
 
     // ------------------------------------------- how correspondence is written
     // The house style lives in the prompt; this is the Clerk's own correction
@@ -590,7 +652,7 @@
         tidy: (text, subject, lead) => polish(text, subject, '', lead),
         letters: () => corr || [],
         addLetter: (rec) => { corr.push(rec); renderCorrespondence(); },
-        updateLetter: (rec) => { const i = corr.findIndex(c => c.id === rec.id); if (i >= 0) corr[i] = rec; renderCorrespondence(); },
+        updateLetter: (rec) => { takeLetter(rec); renderCorrespondence(); },
         // A letter of this meeting: its item number as the minutes will print it.
         letterRef: (id) => {
           const i = (corr || []).findIndex(c => String(c.id) === String(id));
@@ -626,8 +688,7 @@
       };
       p.visitors = (Array.isArray(p.visitors) ? p.visitors : []).concat([group]);
       p.presentationBy = ''; p.presentationTopic = '';
-      api(`/minutes/${doc.id}/proceedings`, { method: 'PUT', body: { proceedings: { visitors: p.visitors, presentationBy: '', presentationTopic: '' } } })
-        .then(() => note('Saved')).catch(e => { note(''); toast(e.message, true); });
+      commit('visitors'); commit(['presentationBy', 'presentationTopic']);
       if (presenters.length) {
         doc.roll.guests = guests.filter(g => !presenters.includes(g));
         renderGuests(); saveRoll();
@@ -701,9 +762,7 @@
     }
     function savePrayers() {
       if (!doc || !mayEdit) return;
-      note('Saving…');
-      api(`/minutes/${doc.id}/proceedings`, { method: 'PUT', body: { proceedings: { prayers: prayers() } } })
-        .then(() => note('Saved')).catch(e => { note(''); toast(e.message, true); });
+      commit('prayers');
       renderSections();
       renderPrayerTidy();
     }
@@ -787,12 +846,7 @@
       return true;
     }
 
-    let prayerTimer = null;
-    function queuePrayers() {
-      renderPrayerTidy();
-      clearTimeout(prayerTimer);
-      prayerTimer = setTimeout(savePrayers, 900);
-    }
+    function queuePrayers() { renderPrayerTidy(); commit('prayers', TYPING); }
 
     // The closure reads back differently depending on what actually happened —
     // the Grace said, the benediction pronounced, both, or neither — so the
@@ -884,12 +938,7 @@
       return list;
     }
     function chairChanges() { doc.proceedings = doc.proceedings || {}; return (doc.proceedings.chairChanges = doc.proceedings.chairChanges || []); }
-    let chairTimer = null;
-    function saveChair(now) {
-      clearTimeout(chairTimer);
-      const go = () => { note('Saving…'); commit('chairChanges'); renderSections(); };
-      if (now) go(); else chairTimer = setTimeout(go, 600);
-    }
+    function saveChair(now) { commit('chairChanges', now ? 0 : TYPING); if (now) renderSections(); }
     function chairSentence(c, chairs) {
       const at = c.time ? `At ${window.VisitorsText ? VisitorsText.clock(c.time) : c.time}` : 'At this point';
       const from = c.from || chairs[chairs.length - 1] || 'the Chairman';
@@ -1052,9 +1101,7 @@
       // typed by hand with no PH number given is left alone.
       if (no) { patch.hymn = phrase; $('pHymn').value = phrase; }
       doc.proceedings = { ...(doc.proceedings || {}), ...patch };
-      note('Saving…');
-      api(`/minutes/${doc.id}/proceedings`, { method: 'PUT', body: { proceedings: patch } })
-        .then(() => note('Saved')).catch(e => { note(''); toast(e.message, true); });
+      commit(Object.keys(patch));
       if (rebuild) renderHymnBuilder();
       renderSections();
     }
@@ -1069,15 +1116,6 @@
       });
     }
 
-    // One proceedings field, saved on its own. The roll, the sections and the
-    // agenda each have their own endpoint; this is the proceedings' one, and it
-    // merges field by field so two fields edited quickly cannot overwrite each
-    // other.
-    function commit(key) {
-      if (!doc || !mayEdit) return;
-      api(`/minutes/${doc.id}/proceedings`, { method: 'PUT', body: { proceedings: { [key]: doc.proceedings[key] } } })
-        .then(() => note('Saved')).catch(e => { note(''); toast(e.message, true); });
-    }
     Object.entries(PROC).forEach(([id, key]) => {
       const el = $(id);
       if (!el) return;
@@ -1184,24 +1222,24 @@
               <div class="field-row">
                 <div class="field"><label>Where</label>
                   <input type="text" value="${esc(c.where || '')}" placeholder="e.g. Item numbering"
-                    onchange="fixSet(${i},${ci},'where',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+                    oninput="fixType(${i},${ci},'where',this.value)" onchange="fixSet(${i},${ci},'where',this.value)\" ${mayEdit ? '' : 'disabled'}></div>
                 <div class="field"><label>Item number (optional)</label>
                   <input type="text" value="${esc(c.ref || '')}" placeholder="e.g. 5.2"
-                    onchange="fixSet(${i},${ci},'ref',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+                    oninput="fixType(${i},${ci},'ref',this.value)" onchange="fixSet(${i},${ci},'ref',this.value)\" ${mayEdit ? '' : 'disabled'}></div>
               </div>
               <div class="field-row">
                 <div class="field"><label>From</label>
                   <input type="text" value="${esc(c.was || '')}" placeholder="DANIEL ASUMADU"
-                    onchange="fixSet(${i},${ci},'was',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+                    oninput="fixType(${i},${ci},'was',this.value)" onchange="fixSet(${i},${ci},'was',this.value)\" ${mayEdit ? '' : 'disabled'}></div>
                 <div class="field"><label>To</label>
                   <input type="text" value="${esc(c.now || '')}" placeholder="DANIEL ASUMADU OWUSU"
-                    onchange="fixSet(${i},${ci},'now',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+                    oninput="fixType(${i},${ci},'now',this.value)" onchange="fixSet(${i},${ci},'now',this.value)\" ${mayEdit ? '' : 'disabled'}></div>
               </div>
               <div class="field"><label>Or describe the correction</label>
                 <input type="text" value="${esc(c.note || '')}" placeholder="e.g. The item number for closure was changed from 11.0 to 5.0."
-                  onchange="fixSet(${i},${ci},'note',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+                  oninput="fixType(${i},${ci},'note',this.value)" onchange="fixSet(${i},${ci},'note',this.value)\" ${mayEdit ? '' : 'disabled'}></div>
               ${mayEdit ? `
-                <button class="btn btn-secondary btn-sm" onclick="applyFix(${i},${ci})" ${previous && !previous.locked ? '' : 'disabled'}>Apply to the earlier minutes</button>
+                <button class="btn btn-secondary btn-sm" onclick="applyFix(${i},${ci})" ${fixMade(c) ? 'disabled' : ''}>${fixMade(c) ? '✓ Made in the earlier minutes' : 'Apply to the earlier minutes'}</button>
                 <button class="btn btn-danger btn-sm" onclick="fixDel(${i},${ci})">Remove</button>` : ''}
             </div>`).join('')
           || '<p class="sub" style="margin:0 0 8px;">None — the adoption will read “in the absence of corrections”.</p>'}
@@ -1308,16 +1346,18 @@
     }
     function revDel(i) { reviews().splice(i, 1); saveReviews(); renderReviews(); renderSections(); }
     function fixSet(i, ci, k, v) { reviews()[i].corrections[ci][k] = v; saveReviews(); renderSections(); }
+    function fixType(i, ci, k, v) { reviews()[i].corrections[ci][k] = v; saveReviews(TYPING); }
     function fixDel(i, ci) { reviews()[i].corrections.splice(ci, 1); saveReviews(); renderReviews(); renderSections(); }
     function fixAdd(i) {
       (reviews()[i].corrections = reviews()[i].corrections || []).push({ where: '', ref: '', was: '', now: '', note: '' });
       renderReviews();
     }
-    async function saveReviews() {
-      try {
-        const r = await api('/minutes/' + doc.id + '/reviews', { method: 'PUT', body: { reviews: doc.reviews } });
-        doc.reviews = r.reviews; note('Saved');
-      } catch (e) { toast(e.message, true); }
+    function saveReviews(delay) {
+      if (!mayEdit) return;
+      const d = doc;
+      SessionSave.queue({ docId: d.id, part: 'reviews', label: 'Review of minutes', path: `/minutes/${d.id}/reviews`, delay: delay || 0,
+        body: () => ({ reviews: d.reviews || [] }), value: () => d.reviews,
+        take: v => { d.reviews = v || []; if (d === doc) { renderReviews(); renderSections(); } } });
     }
     $('addReviewBtn').addEventListener('click', () => {
       adoptFromOldFields();
@@ -1332,11 +1372,24 @@
       renderReviews(); renderSections();
     });
 
+    // Already made in the earlier minutes, and not changed since.
+    const fixMade = c => !!(c.applied && c.applied.was === String(c.was || '').trim() && c.applied.now === String(c.now || '').trim());
     async function applyFix(i, ci) {
+      const d = doc, set = reviews()[i], fix = set.corrections[ci];
       try {
-        const r = await api(`/minutes/${doc.id}/corrections/${i}/${ci}/apply`, { method: 'POST' });
-        toast(`Corrected ${r.replacements} place${r.replacements === 1 ? '' : 's'} in the minutes of ${fmtDate(r.targetDate)}.`);
+        // Rows left empty are not kept by the server, so they go first: the
+        // numbers below have to mean the same thing on both sides.
+        reviews().forEach(r => { r.corrections = (r.corrections || []).filter(c => c.where || c.was || c.now || c.note); });
+        d.reviews = reviews().filter(r => r.date || r.readBy || r.movedBy || r.secondedBy || r.note || r.corrections.length);
+        saveReviews();
+        await SessionSave.must();
+        const r = await api(`/minutes/${d.id}/corrections/${d.reviews.indexOf(set)}/${set.corrections.indexOf(fix)}/apply`, { method: 'POST' });
+        if (d !== doc) return;
+        if (Array.isArray(r.reviews) && !SessionSave.busy(d.id, 'reviews')) { d.reviews = r.reviews; SessionSave.setRev(d.id, 'reviews', r.rev); }
+        toast(r.alreadyRight ? `The minutes of ${fmtDate(r.targetDate)} already read that way.`
+          : `Corrected ${r.replacements} place${r.replacements === 1 ? '' : 's'} in the minutes of ${fmtDate(r.targetDate)}.`);
       } catch (e) { toast(e.message, true); }
+      if (d === doc) renderReviews();
     }
 
     // ------------------------------------------------------- carry-forward
@@ -1352,9 +1405,10 @@
     $('carryBtn').addEventListener('click', async () => {
       if (!carryItems.length) { toast('There is nothing outstanding to bring forward.', true); return; }
       try {
-        await doSave();
+        await SessionSave.must();
         const r = await api(`/minutes/${doc.id}/carry-forward`, { method: 'POST', body: { items: carryItems } });
-        doc = r.doc;
+        takeSections(r.doc.sections, r.revs);
+        doc.agenda = r.doc.agenda; SessionSave.setRev(doc.id, 'agenda', (r.revs || {}).agenda);
         renderSections(); renderAgenda();
         toast(r.added ? `Brought ${r.added} item${r.added === 1 ? '' : 's'} into Matters Arising.` : 'They were already there.');
       } catch (e) { toast(e.message, true); }
@@ -1415,6 +1469,8 @@
       // Moving a field takes the cursor out of it: remember where it was.
       const act = document.activeElement;
       const keep = act && act.closest && act.closest('#mParking, [data-slot]') ? { el: act, a: act.selectionStart, b: act.selectionEnd } : null;
+      // A box of a section is drawn afresh: the cursor goes back into its successor.
+      const inBox = !keep && act && act.dataset && act.dataset.k && act.closest('#secList') ? { k: act.dataset.k, a: act.selectionStart, b: act.selectionEnd } : null;
       parkPicks();
       $('secList').innerHTML = secs.map((s, si) => {
         const m = SECTION_META[s.key] || {};
@@ -1438,31 +1494,32 @@
             ${SEC_PICKS[s.key] && !m.generated ? '<div class="sec-cap">Type</div>' : ''}
             ${s.key === 'presentation' ? visitorsLead() : ''}
             <textarea placeholder="${s.key === 'presentation' ? 'Anything further to add after the visitors (optional)…' : PREFIX_NOTE[s.key] ? 'Summary of the devotion…' : (m.container ? 'Lead-in line (optional)' : 'What happened…')}"
-              onchange="secSet(${si},'body',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(s.body || '')}</textarea>
+              data-k="${esc(s.key)}:-1:body" oninput="secType(${si},'body',this.value)" onchange="secSet(${si},'body',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(s.body || '')}</textarea>
             ${polishBtn(`secPolish(${si})`, s.key)}${undoBtn(si, -1)}${!m.container ? tidyBadge(s, si, -1) : ''}
             ${AUTO_NOTE[s.key] || PREFIX_NOTE[s.key] ? `<p class="sub" style="margin:4px 0 0; font-size:11.5px;">${AUTO_NOTE[s.key] || PREFIX_NOTE[s.key]}</p>` : ''}
             ${m.container && !m.generated ? kids.map((c, ci) => `
-              <div class="child${isOrphan(s.key, c.subject) ? ' dropped' : ''}" data-mi="${esc(s.key)}:${ci}">
+              <div class="child${isOrphan(s.key, c.subject) ? ' dropped' : ''}" data-mi="${esc(s.key)}:${ci}" data-act="${(c.action || '').trim() ? 1 : 0}">
                 ${isOrphan(s.key, c.subject) ? `<p class="dropped-note">Taken off the agenda — delete it here if it should go.</p>` : ''}
                 ${c.carriedFrom ? `<p class="sub" style="margin:0 0 6px; font-size:11.5px;">Carried from ${esc(fmtDate(c.carriedFrom.date))} item ${esc(c.carriedFrom.no)}${c.carriedFrom.text ? ' — ' + esc(c.carriedFrom.text) : ''}</p>` : ''}
                 <div class="row-2">
                   <input type="text" value="${esc(c.subject || '')}"
                     placeholder="${m.roman ? 'Other Matters ' + (ROMAN[ci] || ci + 1) + ' — subject' : 'Sub-item heading'}"
-                    onchange="childSet(${si},${ci},'subject',this.value)" ${mayEdit && !m.fromRegister ? '' : 'disabled'}>
+                    data-k="${esc(s.key)}:${ci}:subject" oninput="childType(${si},${ci},'subject',this.value)" onchange="childSet(${si},${ci},'subject',this.value)" ${mayEdit && !m.fromRegister ? '' : 'disabled'}>
                   <input type="text" value="${esc(c.action || '')}" placeholder="Action (optional)"
-                    onchange="childSet(${si},${ci},'action',this.value)" ${mayEdit && !m.fromRegister ? '' : 'disabled'}>
+                    data-k="${esc(s.key)}:${ci}:action" oninput="childType(${si},${ci},'action',this.value)" onchange="childSet(${si},${ci},'action',this.value)" ${mayEdit && !m.fromRegister ? '' : 'disabled'}>
                 </div>
                 ${m.fromRegister && corrUnsettled(c) ? `<p class="sub" style="margin:4px 0 6px; font-size:11.5px; color:#8a5d00;">No Action yet — choose it on the Correspondence tab.</p>` : ''}
-                <textarea placeholder="${s.key === 'reports' ? 'The report… (leave blank and the minutes say “No report was presented.”)' : 'What was said or decided…'}" onchange="childSet(${si},${ci},'body',this.value)"
+                <textarea placeholder="${s.key === 'reports' ? 'The report… (leave blank and the minutes say “No report was presented.”)' : 'What was said or decided…'}" data-k="${esc(s.key)}:${ci}:body" oninput="childType(${si},${ci},'body',this.value)" onchange="childSet(${si},${ci},'body',this.value)"
                   ${mayEdit && !m.fromRegister ? '' : 'disabled'}>${esc(c.body || '')}</textarea>
                 ${!m.fromRegister ? polishBtn(`childPolish(${si},${ci})`, s.key) + undoBtn(si, ci) + tidyBadge(c, si, ci) : ''}
                 ${!m.fromRegister ? motionsBlock(si, ci, c) : ''}
                 ${mayEdit && !m.fromRegister && (c.action || '').trim() ? `
                   <div class="row-2" style="margin-top:6px;">
                     <input type="text" value="${esc(c.actionResponsible || '')}" placeholder="Responsible (for follow-up)"
-                      onchange="childSet(${si},${ci},'actionResponsible',this.value)">
+                      data-k="${esc(s.key)}:${ci}:actionResponsible" oninput="childType(${si},${ci},'actionResponsible',this.value)" onchange="childSet(${si},${ci},'actionResponsible',this.value)">
                     <input type="date" value="${esc(c.actionDate || '')}" onchange="childSet(${si},${ci},'actionDate',this.value)">
-                  </div>
+                  </div>` : ''}
+                ${mayEdit && !m.fromRegister && ((c.action || '').trim() || c.carriedFrom) ? `
                   <label class="sub" style="display:inline-flex;align-items:center;gap:6px;margin-top:6px;">
                     <input type="checkbox" ${c.actionStatus === 'done' ? 'checked' : ''} style="width:auto;"
                       onchange="childSet(${si},${ci},'actionStatus',this.checked?'done':'open')"> done
@@ -1477,7 +1534,7 @@
               </div>`).join('') : ''}
             ${m.container && !m.fromRegister && !m.generated && mayEdit ? `<button class="btn btn-secondary btn-sm" onclick="childAdd(${si})">+ Add ${m.roman ? 'other matter' : 'sub-item'}</button>` : ''}
             ${!m.container ? `<div class="field" style="margin-top:8px;"><label>Action (optional)</label>
-              <input type="text" value="${esc(s.action || '')}" onchange="secSet(${si},'action',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+              <input type="text" data-k="${esc(s.key)}:-1:action" value="${esc(s.action || '')}" oninput="secType(${si},'action',this.value)" onchange="secSet(${si},'action',this.value)" ${mayEdit ? '' : 'disabled'}></div>
               ${mayEdit && !m.generated && !AUTO_NOTE[s.key] ? carryBox(si, -1, s) : ''}` : ''}
           ` : ''}
         </div>`;
@@ -1486,6 +1543,10 @@
       renderJump();
       if (keep && document.contains(keep.el) && document.activeElement !== keep.el) {
         try { keep.el.focus({ preventScroll: true }); if (keep.a != null && keep.el.setSelectionRange) keep.el.setSelectionRange(keep.a, keep.b); } catch (e) {}
+      }
+      const next = inBox && [...document.querySelectorAll('#secList [data-k]')].find(x => x.dataset.k === inBox.k);
+      if (next) {
+        try { next.focus({ preventScroll: true }); if (inBox.a != null && next.setSelectionRange) next.setSelectionRange(inBox.a, inBox.b); } catch (e) {}
       }
     }
     // The section bar: jump to a section's block.
@@ -1510,7 +1571,7 @@
           const v = mo.votes || {};
           return `<div class="motion" style="border-left:3px solid var(--primary,#1f4e79);padding:6px 0 6px 10px;margin:6px 0;">
             <div class="field"><label>Motion ${list.length > 1 ? mi + 1 : ''} — that …</label>
-              <textarea rows="2" placeholder="the final payment be released to the contractor" onchange="motionSet(${si},${ci},${mi},'text',this.value)" ${dis}>${esc(mo.text || '')}</textarea></div>
+              <textarea rows="2" placeholder="the final payment be released to the contractor" data-k="${esc(doc.sections[si].key)}:${ci}:m${mi}" oninput="motionSet(${si},${ci},${mi},'text',this.value,TYPING)" onchange="motionSet(${si},${ci},${mi},'text',this.value)" ${dis}>${esc(mo.text || '')}</textarea></div>
             <div class="row-2">
               <input type="text" list="motionPeople" value="${esc(mo.movedBy || '')}" placeholder="Moved by" onchange="motionSet(${si},${ci},${mi},'movedBy',this.value)" ${dis}>
               <input type="text" list="motionPeople" value="${esc(mo.secondedBy || '')}" placeholder="Seconded by" onchange="motionSet(${si},${ci},${mi},'secondedBy',this.value)" ${dis}>
@@ -1535,7 +1596,7 @@
     function motionRow(si, ci) { const s = doc.sections[si]; return ci < 0 ? s : s.children[ci]; }
     function motionAdd(si, ci) { const r = motionRow(si, ci); (r.motions = r.motions || []).push({ text: '', movedBy: '', secondedBy: '', result: 'pending', votes: {} }); renderSections(); }
     function motionDel(si, ci, mi) { motionRow(si, ci).motions.splice(mi, 1); renderSections(); saveSection(si, true); }
-    function motionSet(si, ci, mi, k, v) { motionRow(si, ci).motions[mi][k] = v; saveSection(si); }
+    function motionSet(si, ci, mi, k, v, delay) { motionRow(si, ci).motions[mi][k] = v; saveSection(si, false, delay); }
     function motionVote(si, ci, mi, k, v) { const m = motionRow(si, ci).motions[mi]; m.votes = { ...(m.votes || {}), [k]: v === '' ? null : Number(v) }; saveSection(si); }
 
     // "Carry to Matters Arising": the item was discussed and is still open, so
@@ -1552,8 +1613,10 @@
       const s = doc.sections[si];
       const row = ci < 0 ? s : s.children[ci];
       try {
-        await saveSection(si, true);   // so the register gets the text as it stands
+        // So the register gets the text as it stands.
+        saveSection(si, true); await SessionSave.must();
         const r = await api(`/minutes/${doc.id}/to-matters`, { method: 'POST', body: { key: s.key, ci, on } });
+        SessionSave.setRev(doc.id, 'sec:' + s.key, r.rev);
         row.toMatters = r.toMatters || undefined;
         renderSections();
         toast(on ? (r.toMatters && r.toMatters.kind === 'update'
@@ -1567,26 +1630,26 @@
     }
     // Each section saves on its own, so working on Correspondence can never
     // overwrite what was typed under Other Matters.
-    const secTimers = {};
-    function saveSection(i, immediate) {
-      const sec = doc.sections[i];
+    function saveSection(i, immediate, delay) {
+      const d = doc, sec = d.sections[i];
       if (!sec || !mayEdit) return Promise.resolve();
-      const send = async () => {
-        try {
-          await api(`/minutes/${doc.id}/section`, { method: 'PUT', body: {
-            key: sec.key, enabled: sec.enabled, subject: sec.subject,
-            body: sec.body, action: sec.action, children: sec.children || [],
-            tidiedWords: sec.tidiedWords || 0, handChecked: !!sec.handChecked,
-            rawNotes: sec.rawNotes, aiText: sec.aiText, tidiedAt: sec.tidiedAt,
-          } });
-          note('Saved');
-        } catch (e) { note(''); toast(e.message, true); }
-      };
-      note('Saving…');
-      clearTimeout(secTimers[sec.key]);
-      if (immediate) return send();
-      return new Promise(r => { secTimers[sec.key] = setTimeout(() => send().then(r), 600); });
+      return SessionSave.queue({ docId: d.id, part: 'sec:' + sec.key, label: sec.subject || 'A section', path: `/minutes/${d.id}/section`, delay: immediate ? 0 : delay,
+        body: () => ({
+          key: sec.key, enabled: sec.enabled, subject: sec.subject,
+          body: sec.body, action: sec.action, children: sec.children || [],
+          tidiedWords: sec.tidiedWords || 0, handChecked: !!sec.handChecked,
+          rawNotes: sec.rawNotes, aiText: sec.aiText, tidiedAt: sec.tidiedAt,
+        }),
+        value: () => sec,
+        take: v => {
+          const at = d.sections.indexOf(sec);
+          if (v && at >= 0) d.sections[at] = v;
+          if (d === doc) { renderSections(); renderTidyCheck(); }
+        } });
     }
+    // While typing: kept and saved after a pause, with nothing redrawn.
+    function secType(i, k, v) { doc.sections[i][k] = v; saveSection(i, false, TYPING); }
+    function childType(i, j, k, v) { const c = (doc.sections[i].children || [])[j]; if (c) { c[k] = v; saveSection(i, false, TYPING); } }
     function secToggle(i, on) { doc.sections[i].enabled = on; renderSections(); saveSection(i, true); }
     function secSet(i, k, v) { doc.sections[i][k] = v; saveSection(i); if (k === 'body') refreshTidyBadge(i, -1); }
     function childSet(i, j, k, v) {
@@ -1595,7 +1658,12 @@
       doc.sections[i].children[j][k] = v;
       saveSection(i);
       if (k === 'body') refreshTidyBadge(i, j);
-      if (k === 'action') renderSections();
+      // The follow-up boxes come and go with the Action. Drawn once the cursor
+      // has reached wherever it was going.
+      if (k === 'action') {
+        const box = document.querySelector(`#secList [data-mi="${doc.sections[i].key}:${j}"]`);
+        if (!box || box.dataset.act !== (String(v || '').trim() ? '1' : '0')) setTimeout(() => { if (doc) renderSections(); }, 0);
+      }
     }
     function childAdd(i) { (doc.sections[i].children = doc.sections[i].children || []).push({ subject: '', body: '', action: '' }); renderSections(); saveSection(i, true); }
     function childDel(i, j) { doc.sections[i].children.splice(j, 1); renderSections(); saveSection(i, true); }
@@ -1845,10 +1913,14 @@
       await saveSection(si, true);
       toast('Your notes are back as you typed them.');
     }
+    // The tidy-up takes a few seconds. If the text was changed meanwhile, what
+    // came back is of the older text and must not replace it.
+    function stillSame(ok) { if (!ok) toast('The text was changed while it was being tidied, so it was left as it is. Tidy it again.', true); return !!ok; }
     async function secPolish(i) {
       const s = doc.sections[i];
       const before = s.body;
       const out = await polish(s.body, s.subject, s.key);
+      if (out && !stillSame(doc && doc.sections[i] === s && s.body === before)) return false;
       // Tidying the tidy-up's own text again keeps the ORIGINAL notes.
       if (out) { if (!(s.rawNotes && before === s.aiText)) s.rawNotes = before; s.aiText = out; s.tidiedAt = new Date().toISOString(); }
       // Saved at once through the section's own endpoint. This used to call
@@ -1862,6 +1934,7 @@
       const c = doc.sections[i].children[j];
       const before = c.body;
       const out = await polish(c.body, c.subject || doc.sections[i].subject, doc.sections[i].key);
+      if (out && !stillSame(doc && ((doc.sections[i] || {}).children || [])[j] === c && c.body === before)) return false;
       // Tidying the tidy-up's own text again keeps the ORIGINAL notes.
       if (out) { if (!(c.rawNotes && before === c.aiText)) c.rawNotes = before; c.aiText = out; c.tidiedAt = new Date().toISOString(); }
       if (out) { c.body = out; c.tidiedWords = tidyWords(out); c.handChecked = false; renderSections(); renderTidyCheck(); await saveSection(i, true); return true; }
@@ -1872,8 +1945,6 @@
     // Every letter is a silo. It owns its own pages, and a draft is only ever
     // built from the pages inside that one letter — so three sheets belonging
     // to one letter and two belonging to another are never read together.
-    let corrSaveTimers = {};
-
     function pagesOfCorr(c) { return (c.files && c.files.length) ? c.files : (c.file ? [c.file] : []); }
     // Plain links to a letter's pages, for the correspondence register. It was
     // called here but never defined, so a register with any letter in it threw
@@ -1923,7 +1994,7 @@
       const sug = String(c.actionSuggested || '').trim();
       return `<label>Action${need ? ' <span class="corr-need-tag">needed</span>' : ''}</label>
         <input type="text" list="corrActionList" id="corrAct${c.id}" class="${need && mayEdit ? 'corr-need' : ''}" value="${esc(c.action || '')}" placeholder="What did the Session do with this letter?"
-          onchange="corrActionSet(${c.id}, this.value)" ${mayEdit ? '' : 'disabled'}>
+          oninput="corrType(${c.id},'action',this.value)" onchange="corrActionSet(${c.id}, this.value)" ${mayEdit ? '' : 'disabled'}>
         ${mayEdit && need ? `<div class="corr-quick">
           ${/^for decision$/i.test(String(c.action || '').trim()) ? '<div class="sub corr-need-note">“For decision” is the letter waiting — choose what the Session decided.</div>' : ''}
           ${sug && sug.toLowerCase() !== String(c.action || '').trim().toLowerCase() ? `<button type="button" class="corr-chip corr-chip-sug" onclick="corrActionSet(${c.id}, ${esc(JSON.stringify(sug))})" title="Claude’s reading of the letter — only a suggestion">Suggested: ${esc(sug)}</button>` : ''}
@@ -1960,13 +2031,13 @@
           <div class="field-row">
             <div class="field"><label>Heading</label>
               <input type="text" value="${esc(c.heading || '')}" placeholder="e.g. Funeral Announcement"
-                onchange="corrSet(${c.id},'heading',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+                oninput="corrType(${c.id},'heading',this.value)" onchange="corrSet(${c.id},'heading',this.value)" ${mayEdit ? '' : 'disabled'}></div>
             <div class="field"><label>From</label>
               <input type="text" value="${esc(c.from || '')}" placeholder="e.g. Mrs Gladys Sasu Akuamoah"
-                onchange="corrSet(${c.id},'from',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+                oninput="corrType(${c.id},'from',this.value)" onchange="corrSet(${c.id},'from',this.value)" ${mayEdit ? '' : 'disabled'}></div>
           </div>
           <div class="field"><label>Summary (as it will read in the minutes)</label>
-            <textarea rows="4" onchange="corrSet(${c.id},'summary',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(c.summary || '')}</textarea></div>
+            <textarea rows="4" oninput="corrType(${c.id},'summary',this.value)" onchange="corrSet(${c.id},'summary',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(c.summary || '')}</textarea></div>
           <div class="field-row">
             <div class="field" id="corrActBox${c.id}">${corrActionInner(c)}</div>
             <div class="field"><label>Date on the letter</label>
@@ -1976,7 +2047,7 @@
           <div class="field">
             <label>What the Session said</label>
             <textarea rows="3" id="corrDelib${c.id}" placeholder="Anything said when the letter was read — who spoke, what was asked, what was resolved. Leave empty if the Action says it all."
-              onchange="corrSet(${c.id},'deliberation',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(c.deliberation || '')}</textarea>
+              oninput="corrType(${c.id},'deliberation',this.value)" onchange="corrSet(${c.id},'deliberation',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(c.deliberation || '')}</textarea>
             <p class="sub" style="margin:4px 0 0; font-size:11.5px;">Prints on the end of the summary above, as one paragraph — the way the minutes run them together.</p>
             ${mayEdit && aiEnabled ? `<button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="corrPolish(${c.id})">✨ Tidy into minute style</button>` : ''}${corrTidyBadge(c)}
           </div>
@@ -2067,6 +2138,7 @@
     async function returnLetter(id) {
       if (!await confirmDialog('Send this letter back to the inbox? It leaves these minutes and waits for the next meeting.', { okText: 'Send back' })) return;
       try {
+        await SessionSave.flush();
         await api(`/minutes/correspondence/${id}/return`, { method: 'POST' });
         corr = corr.filter(c => c.id !== id);
         renderCorrespondence(); renderSections(); renderTidyCheck();
@@ -2080,8 +2152,9 @@
     async function corrPolish(id) {
       const c = corr.find(x => x.id === id);
       if (!c) return;
+      const before = c.deliberation;
       const out = await polish(c.deliberation, c.heading || 'Correspondence');
-      if (!out) return false;
+      if (!out || !stillSame(corr.includes(c) && c.deliberation === before)) return false;
       c.deliberation = out;
       const box = $('corrDelib' + id);
       if (box) box.value = out;
@@ -2097,28 +2170,29 @@
     // one timer per letter, so sending only the last field edited would drop the
     // heading when the summary was typed straight after it.
     const corrPending = {};
-    function corrSet(id, key, value) {
+    function corrSet(id, key, value, delay) {
       const c = corr.find(x => x.id === id);
       if (!c) return;
       c[key] = value;
-      if (key === 'deliberation') refreshCorrTidy(id);
+      if (key === 'deliberation' && !delay) refreshCorrTidy(id);
       corrPending[id] = { ...(corrPending[id] || {}), [key]: value };
-      note('Saving…');
-      clearTimeout(corrSaveTimers[id]);
-      corrSaveTimers[id] = setTimeout(() => writeCorr(id), 600);
+      writeCorr(id, delay || 600);
     }
-    async function writeCorr(id) {
-      const body = corrPending[id];
-      if (!body || !Object.keys(body).length) return;
-      delete corrPending[id];
-      clearTimeout(corrSaveTimers[id]);
-      try {
-        await api('/minutes/correspondence/' + id, { method: 'PUT', body });
-        note('Saved');
-        renderSections();
-      } catch (e) {
-        note(''); toast(e.message, true);
-      }
+    function corrType(id, key, value) { corrSet(id, key, value, TYPING); }
+    function writeCorr(id, delay) {
+      const c = corr.find(x => x.id === id);
+      if (!c || !mayEdit || !corrPending[id]) return Promise.resolve();
+      return SessionSave.queue({ docId: doc.id, part: 'letter:' + id, rev: false, label: `The letter “${c.heading || 'Untitled'}”`,
+        path: '/minutes/correspondence/' + id, delay: delay || 0,
+        body: () => { const b = corrPending[id] || {}; delete corrPending[id]; return b; },
+        failed: b => { corrPending[id] = { ...b, ...(corrPending[id] || {}) }; },
+        // The Minutes tab lists the letters. Not under someone typing there.
+        done: () => { if (doc && !typingInSections()) renderSections(); } });
+    }
+    // A letter as the server has it, keeping what is typed here and not yet sent.
+    function takeLetter(rec) {
+      const i = corr.findIndex(c => c.id === rec.id);
+      if (i >= 0) corr[i] = { ...rec, ...(corrPending[rec.id] || {}) };
     }
 
     $('corrExportBtn').addEventListener('click', () => {
@@ -2158,11 +2232,11 @@
       const many = files.length === 1 ? 'page' : 'pages';
       if (busyEl) busyEl.textContent = `Attaching ${files.length} ${many}…`;
       try {
+        await SessionSave.flush();           // the letter's text as typed goes first
         const res = await fetch(`/api/minutes/correspondence/${cid}/pages`, { method: 'POST', body: fd, credentials: 'same-origin' });
         const d = await res.json();
         if (!res.ok) throw new Error(d.error || 'Could not attach the pages.');
-        const i = corr.findIndex(c => c.id === cid);
-        if (i >= 0) corr[i] = d;
+        takeLetter(d);
         renderCorrespondence();
         toast(`Attached ${files.length} ${many} to this letter.`);
       } catch (err) {
@@ -2185,9 +2259,8 @@
     async function dropPage(id, idx) {
       if (!await confirmDialog('Remove this page from the letter?')) return;
       try {
-        const d = await api(`/minutes/correspondence/${id}/pages/${idx}`, { method: 'DELETE' });
-        const i = corr.findIndex(c => c.id === id);
-        if (i >= 0) corr[i] = d;
+        await SessionSave.flush();
+        takeLetter(await api(`/minutes/correspondence/${id}/pages/${idx}`, { method: 'DELETE' }));
         renderCorrespondence();
       } catch (e) { toast(e.message, true); }
     }
@@ -2205,6 +2278,7 @@
       const text = pasteEl ? pasteEl.value.trim() : '';
       const n = pagesOfCorr(c).length;
       if (!n && !text) { toast('Attach this letter’s pages first, or paste its text.', true); return; }
+      await SessionSave.flush();
       const st = $('corrStatus' + id);
       st.textContent = n ? `Reading ${n} page${n === 1 ? '' : 's'}…` : 'Reading…';
       try {
@@ -2263,7 +2337,7 @@
         <tr>
           <td><b>${esc(r.label)}</b></td>
           ${f.accounts.map(a => `<td><input type="text" data-num style="text-align:right;min-width:92px;"
-             value="${val(r.key, a.key)}" onchange="finSet('${r.key}','${a.key}',this.value)" ${mayEdit ? '' : 'disabled'}></td>`).join('')}
+             value="${val(r.key, a.key)}" onchange="finSet('${r.key}',${esc(JSON.stringify(a.key))},this.value)" ${mayEdit ? '' : 'disabled'}></td>`).join('')}
           <td style="text-align:right;" class="mono">${money(rowTotal(r.key))}</td>
         </tr>`).join('');
       // Derived rows, shown so the clerk sees exactly what will print.
@@ -2302,6 +2376,7 @@
       const s = String(v).replace(/[, ]/g, '').trim();
       if (s === '') delete f.values[row][acct];
       else f.values[row][acct] = Number(s) || 0;
+      finDirty = true;
       renderFinance();
     }
     ['finStOpening', 'finStPayments', 'finStClosing'].forEach(id => {
@@ -2311,16 +2386,18 @@
         const key = id === 'finStOpening' ? 'opening' : id === 'finStPayments' ? 'payments' : 'closing';
         const v = $(id).value.replace(/[, ]/g, '').trim();
         f.stated[key] = v === '' ? null : Number(v) || 0;
+        finDirty = true;
         renderFinance();
       });
     });
-    $('finAsOf').addEventListener('change', () => { finance().asOf = $('finAsOf').value; });
+    $('finAsOf').addEventListener('change', () => { finance().asOf = $('finAsOf').value; finDirty = true; });
     $('finSaveBtn').addEventListener('click', async () => {
       try {
+        await SessionSave.must();
         const r = await api(`/minutes/${doc.id}/finance`, { method: 'PUT', body: finance() });
-        doc.finance = r.finance;
+        doc.finance = r.finance; finDirty = false;
         const full = await api('/minutes/' + doc.id);
-        doc.sections = full.doc.sections;
+        takeSections(full.doc.sections, full.revs);
         renderSections(); renderFinance();
         toast(r.warnings && r.warnings.length ? 'Saved — but check the flagged totals.' : 'Figures saved.');
       } catch (e) { toast(e.message, true); }
@@ -2347,7 +2424,7 @@
         $('finReadStatus').textContent = '';
         showRead(d);
       } catch (e) { $('finReadStatus').textContent = ''; toast(e.message, true); }
-      finally { $('finReadBtn').disabled = !aiEnabled; }
+      finally { $('finReadBtn').disabled = !mayEdit || !aiEnabled; }
     });
     function showRead(d) {
       const g = d.grid;
@@ -2369,6 +2446,7 @@
       f.values = r.values || {};
       f.stated = r.stated || {};
       if (r.asOf) f.asOf = r.asOf;
+      finDirty = true;
       $('finReadResult').innerHTML = '';
       renderFinance();
       document.querySelector('.mtab[data-pane="finance"]').click();
@@ -2395,6 +2473,7 @@
         .map(a => ({ key: a.key || a.label.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20), label: a.label.trim() }));
       if (!list.length) { toast('Keep at least one account.', true); return; }
       finance().accounts = list;
+      finDirty = true;
       acctDraft = [];
       $('acctOverlay').style.display = 'none';
       renderFinance();
@@ -2418,8 +2497,10 @@
       $('adoptNote').textContent = bits.join(' ');
       $('adoptNote').style.display = bits.length ? '' : 'none';
       $('finaliseBtn').style.display = (doc.status === 'final' || doc.locked) ? 'none' : '';
-      $('reopenBtn').style.display = (doc.status === 'final' && !doc.locked) ? '' : 'none';
-      $('adoptBtn').style.display = previous && !previous.adopted ? '' : 'none';
+      $('reopenBtn').style.display = mayReopen ? '' : 'none';
+      $('adoptBtn').style.display = (mayEdit || mayReopen) && ((previous && !previous.adopted) || (doc.reviews || []).length) ? '' : 'none';
+      // The signed record cannot be deleted, and final minutes are reopened first.
+      $('deleteBtn').style.display = mayEdit ? '' : 'none';
       $('confirmBtn').style.display = mayConfirm && !doc.confirmation ? '' : 'none';
       renderVersions();
       renderAppendices();
@@ -2480,7 +2561,7 @@
     }
     function prGo(at, ref) {
       if (!at || at.match === 'none' || !at.key) return '';
-      return `<button class="btn btn-link btn-sm pr-go" onclick="prGoTo('${esc(at.key)}',${Number(at.ci)},'${esc(ref || '')}')">Go to item ${esc(at.no || '')} →</button>`;
+      return `<button class="btn btn-link btn-sm pr-go" onclick="prGoTo(${esc(JSON.stringify(String(at.key)))},${Number(at.ci)},'${esc(ref || '')}')">Go to item ${esc(at.no || '')} →</button>`;
     }
     // "Go to item" leaves a way back: a floating "Back to proofreading" button,
     // and the phone's Back button, both return to the card you came from.
@@ -2761,10 +2842,10 @@
     // never overwritten by a save already queued; then the page takes the
     // minutes back from the server.
     async function prFlush() {
-      await Promise.all((doc.sections || []).map((s, i) => (secTimers[s.key] ? saveSection(i, true) : null)));
+      await SessionSave.must();
     }
     async function prRefreshDoc() {
-      try { const fresh = await api('/minutes/' + doc.id); doc.sections = fresh.doc.sections; renderSections(); renderTidyCheck(); } catch (e) {}
+      try { const fresh = await api('/minutes/' + doc.id); takeSections(fresh.doc.sections, fresh.revs); renderSections(); renderTidyCheck(); } catch (e) {}
     }
     function prReplace(rec) { proofreads = [rec, ...proofreads.filter(x => x.id !== rec.id)]; renderProofread(); }
     async function prChange(pid, cid, action) {
@@ -2841,14 +2922,14 @@
       $('appList').innerHTML = list.length ? list.map((a, i) => `
         <div class="card" style="margin-bottom:10px;">
           <div class="field"><label>Appendix ${L[i] || i + 1} — title</label>
-            <input type="text" value="${esc(a.title || '')}" onchange="appSet(${i},'title',this.value)" ${mayEdit ? '' : 'disabled'}></div>
+            <input type="text" value="${esc(a.title || '')}" oninput="appSet(${i},'title',this.value,TYPING)" onchange="appSet(${i},'title',this.value)" ${mayEdit ? '' : 'disabled'}></div>
           <div class="field"><label>Text</label>
-            <textarea rows="6" onchange="appSet(${i},'body',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(a.body || '')}</textarea></div>
+            <textarea rows="6" oninput="appSet(${i},'body',this.value,TYPING)" onchange="appSet(${i},'body',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(a.body || '')}</textarea></div>
           ${mayEdit ? `<button class="btn btn-danger btn-sm" onclick="appDel(${i})">Remove appendix</button>` : ''}
         </div>`).join('')
         : '<p class="sub">None.</p>';
     }
-    function appSet(i, k, v) { doc.appendices[i][k] = v; queueSave(); }
+    function appSet(i, k, v, delay) { doc.appendices[i][k] = v; queueSave(delay); }
     function appDel(i) { doc.appendices.splice(i, 1); renderAppendices(); queueSave(); }
     $('addAppBtn').addEventListener('click', () => { (doc.appendices = doc.appendices || []).push({ title: '', body: '' }); renderAppendices(); queueSave(); });
 
@@ -2920,18 +3001,27 @@
       } catch (e) { $('verStatus').textContent = ''; toast(e.message, true); }
     });
 
+    const andList = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
     $('adoptBtn').addEventListener('click', async () => {
-      if (!await confirmDialog(`Record that the Session adopted the minutes of ${previous ? fmtDate(previous.date) : 'the last meeting'}? Those minutes will be locked as the signed record.`)) return;
       try {
-        await doSave();
-        const r = await api(`/minutes/${doc.id}/adopt-previous`, { method: 'POST' });
-        toast(`Adoption recorded against the minutes of ${fmtDate(r.targetDate)}.`);
+        await SessionSave.must();
+        // Asked of the server, so the dates named here are the ones it will lock.
+        const plan = await api(`/minutes/${doc.id}/adoption`);
+        if (!plan.adopt.length) {
+          toast(plan.missing[0] || (plan.done.length ? 'Those minutes are already recorded as adopted.' : 'Record the minutes reviewed first, with who moved and who seconded their adoption.'), true);
+          return;
+        }
+        const names = andList(plan.adopt.map(x => fmtDate(x.date))), one = plan.adopt.length === 1;
+        if (!await confirmDialog(`Record that the Session adopted the minutes of ${names}? ${one ? 'They' : 'Each'} will be locked as the signed record and can no longer be changed.${plan.missing.length ? `\n\nNot included: ${plan.missing.join(' ')}` : ''}`)) return;
+        await api(`/minutes/${doc.id}/adopt-previous`, { method: 'POST', body: { ids: plan.adopt.map(x => x.id) } });
+        toast(`Adoption recorded for the minutes of ${names}.`);
         openDoc(doc.id);
       } catch (e) { toast(e.message, true); }
     });
     $('confirmBtn').addEventListener('click', async () => {
       try {
-        doc = await api(`/minutes/${doc.id}/confirm`, { method: 'POST' });
+        const r = await api(`/minutes/${doc.id}/confirm`, { method: 'POST' });
+        doc.confirmation = r.confirmation;
         renderDocs();
         toast('Confirmed.');
       } catch (e) { toast(e.message, true); }
@@ -2941,23 +3031,25 @@
       if (!await tidyGate('Mark as final')) return;
       if (!await confirmDialog('Mark these minutes as final? They cannot be edited until reopened.')) return;
       try {
-        await doSave();
-        doc = await api('/minutes/' + doc.id + '/finalise', { method: 'POST' });
-        mayEdit = false;
-        renderAll(); toast('Minutes marked final.');
+        await SessionSave.must();
+        if (finDirty) throw new Error('The finance figures are not saved yet. Press “Save figures” first.');
+        await api('/minutes/' + doc.id + '/finalise', { method: 'POST' });
+        await openDoc(doc.id); toast('Minutes marked final.');
       } catch (e) { toast(e.message, true); }
     });
     $('reopenBtn').addEventListener('click', async () => {
       try {
-        doc = await api('/minutes/' + doc.id, { method: 'PUT', body: { reopen: true } });
-        mayEdit = true;
-        renderAll(); toast('Reopened for editing.');
+        await api('/minutes/' + doc.id, { method: 'PUT', body: { reopen: true } });
+        await openDoc(doc.id); toast('Reopened for editing.');
       } catch (e) { toast(e.message, true); }
     });
     $('deleteBtn').addEventListener('click', async () => {
-      if (!await confirmDialog('Delete these minutes and their correspondence? This cannot be undone.')) return;
+      const back = corr.filter(c => c.fromInbox).length, gone = corr.length - back;
+      const letters = [back ? `${back} letter${back === 1 ? ' goes' : 's go'} back to the inbox.` : '', gone ? `${gone} letter${gone === 1 ? '' : 's'} added here will be deleted too.` : ''].filter(Boolean).join(' ');
+      if (!await confirmDialog(`Delete the minutes of ${fmtDate(doc.date)}, with their agenda and attendance?${letters ? ' ' + letters : ''} The meeting is cancelled on the Meetings page. This cannot be undone.`, { okText: 'Delete', danger: true })) return;
       try {
         await api('/minutes/' + doc.id, { method: 'DELETE' });
+        SessionSave.forget(doc.id); doc = null;
         toast('Deleted.'); backToList();
       } catch (e) { toast(e.message, true); }
     });
@@ -3058,8 +3150,10 @@
     $('pullCancel').addEventListener('click', () => $('pullOverlay').style.display = 'none');
     $('pullGo').addEventListener('click', async () => {
       try {
+        await SessionSave.must();
         const r = await api(`/minutes/${doc.id}/pull-attendance`, { method: 'POST', body: { meetingId: Number($('pullSelect').value) } });
-        doc = r.doc;
+        doc.roll = r.doc.roll; doc.meetingId = r.doc.meetingId;
+        SessionSave.setRev(doc.id, 'roll', (r.revs || {}).roll);
         $('pullOverlay').style.display = 'none';
         renderRoll(); refreshPoolsLocally();
         toast(`Matched ${r.matched} people against the Session roster.`);
@@ -3096,9 +3190,7 @@
       $('pDevotionBy').value = value;
       doc.proceedings = doc.proceedings || {};
       doc.proceedings.devotionBy = value;
-      note('Saving…');
-      api(`/minutes/${doc.id}/proceedings`, { method: 'PUT', body: { proceedings: { devotionBy: value } } })
-        .then(() => note('Saved')).catch(e => { note(''); toast(e.message, true); });
+      commit('devotionBy');
       renderSections();
     }
     function renderOnDutyNote() {
@@ -3139,16 +3231,14 @@
       el.value = stampNow();
       doc.proceedings = doc.proceedings || {};
       doc.proceedings[PROC[id]] = el.value;
-      note('Saving…');
-      api(`/minutes/${doc.id}/proceedings`, { method: 'PUT', body: { proceedings: { [PROC[id]]: el.value } } })
-        .then(() => note('Saved')).catch(e => { note(''); toast(e.message, true); });
+      commit(PROC[id]);
       renderSections();
     }));
 
     // --------------------------------------------- put it on the Meetings page
     $('scheduleBtn').addEventListener('click', async () => {
       try {
-        await doSave();
+        await SessionSave.must();
         const r = await api(`/minutes/${doc.id}/schedule`, { method: 'POST', body: { time: doc.startTime } });
         doc.meetingId = r.meeting.id;
         const n = r.notified;

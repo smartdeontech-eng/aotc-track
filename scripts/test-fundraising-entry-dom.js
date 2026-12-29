@@ -164,7 +164,7 @@ console.log('Each basket panel carries its own Save:');
   const pnl = $('[data-bdpanel][data-bdsvc="s1"][data-bdkey="gratitude"]');
   const save = [...pnl.querySelectorAll('button')].find(b => /Save this basket/.test(b.textContent));
   ok('the Save button is there', !!save);
-  ok('it names this basket and service', /saveBasket\('s1','gratitude'\)/.test(save.getAttribute('onclick')),
+  ok('it names this basket and service', /saveBasket\('s1', this\.dataset\.key\)/.test(save.getAttribute('onclick')) && save.dataset.key === 'gratitude',
     save.getAttribute('onclick'));
   ok('and there is somewhere to put the verdict', !!pnl.querySelector('[data-bd-verdict]'));
   ok('Clear breakdown is still offered',

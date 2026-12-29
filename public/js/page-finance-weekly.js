@@ -322,7 +322,8 @@ async function save(status) {
 }
 
 async function confirmWeek() {
-  const total = lines.filter(l => l.side === 'in').reduce((t, l) => t + num(amountOf(l.key)), 0);
+  // The week's own total, as saved: every receipt line and the programmes.
+  const total = week.receiptsTotal;
   if (!await confirmDialog(
     `Funds received: GHS ${amt(total)} for ${longDay(currentDate)}.\n\nConfirming makes these figures count towards the quarter and tells the Session Clerk.`,
     { title: 'Confirm this week?', okText: 'Confirm' })) return;

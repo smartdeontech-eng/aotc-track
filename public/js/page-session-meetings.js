@@ -73,53 +73,27 @@
     }
 
     // Roll and agenda save on their own, so nothing else in the meeting is
-    // touched by a tick or a duration change.
-    //
-    // Each has its OWN timer. They used to share one, which meant editing the
-    // agenda within the debounce of a roll tick silently cancelled the roll
-    // save — the ticks were on screen and never reached the server.
-    const pending = { roll: null, agenda: null };
-
-    async function writeRoll() {
-      pending.roll = null;
-      try {
-        const saved = await api(`/minutes/${doc.id}/roll`, { method: 'PUT', body: { roll: doc.roll } });
-        doc.roll = saved.roll;
-        renderCounts(); note('Saved');
-      } catch (e) { note(''); toast(e.message, true); }
-    }
-    async function writeAgenda() {
-      pending.agenda = null;
-      try { await api('/minutes/' + doc.id, { method: 'PUT', body: { agenda: doc.agenda } }); note('Saved'); }
-      catch (e) { note(''); toast(e.message, true); }
-    }
+    // touched by a tick or a duration change. Each has its own queue, knows which
+    // meeting it belongs to, and asks if somebody else changed it meanwhile — see
+    // /js/session-save.js.
+    SessionSave.init({ note });
     function queueRoll() {
       if (!mayEdit || locked()) return;
-      note('Saving…');
-      clearTimeout(pending.roll);
-      pending.roll = setTimeout(writeRoll, 600);
+      const d = doc;
+      SessionSave.queue({ docId: d.id, part: 'roll', label: 'Attendance', path: `/minutes/${d.id}/roll`,
+        body: () => ({ roll: d.roll }), value: () => d.roll,
+        text: r => { const n = ids => (ids || []).map(id => (roster.find(m => m.id === id) || {}).name).filter(Boolean).join(', ');
+          return `Present: ${n((r || {}).presentIds) || 'nobody'}\nApologies: ${n((r || {}).apologyIds) || 'none'}\nIn attendance: ${((r || {}).guests || []).map(g => g.name).join(', ') || 'nobody'}`; },
+        done: (r, clean) => { if (clean) d.roll = r.roll; if (d === doc) renderCounts(); },
+        take: v => { d.roll = { ...(d.roll || {}), ...v }; if (d === doc) { renderRoll(); renderGuests(); } } });
     }
     function queueAgenda() {
       if (!mayEdit) return;
-      note('Saving…');
-      clearTimeout(pending.agenda);
-      pending.agenda = setTimeout(writeAgenda, 600);
+      const d = doc;
+      SessionSave.queue({ docId: d.id, part: 'agenda', label: 'The agenda', path: '/minutes/' + d.id,
+        body: () => ({ agenda: d.agenda || [] }), value: () => d.agenda,
+        take: v => { d.agenda = v || []; if (d === doc) renderAgenda(); } });
     }
-    // Anything still waiting on its debounce is written NOW. Called before the
-    // page goes anywhere, because a pending save that never fires is work the
-    // clerk watched himself do and then lost.
-    async function flushSaves() {
-      const jobs = [];
-      if (pending.roll) { clearTimeout(pending.roll); pending.roll = null; jobs.push(writeRoll()); }
-      if (pending.agenda) { clearTimeout(pending.agenda); pending.agenda = null; jobs.push(writeAgenda()); }
-      if (jobs.length) await Promise.all(jobs);
-    }
-    // Last line of defence: closing the tab or hitting Back mid-debounce.
-    window.addEventListener('beforeunload', e => {
-      if (!pending.roll && !pending.agenda) return;
-      e.preventDefault();
-      e.returnValue = '';
-    });
 
     // ------------------------------------------------------------------ list
     async function load() {
@@ -138,7 +112,10 @@
     }
 
     async function open_(id) {
+      if (doc && !await SessionSave.safeToLeave()) return;
       const d = await api('/minutes/' + id);
+      if (doc) SessionSave.forget(doc.id);
+      SessionSave.begin(d.doc.id, d.revs);
       doc = d.doc; roster = d.roster; mayEdit = d.canEdit;
       offices = d.offices || [];
       onDuty = d.onDuty || { names: [], label: '', hasRoster: false };
@@ -152,7 +129,10 @@
       if (filled) { queueAgenda(); note('Devotion filled from the duty roster'); }
     }
     async function back() {
-      await flushSaves();
+      if (doc) {
+        if (!await SessionSave.safeToLeave()) return;
+        if (doc) SessionSave.forget(doc.id);
+      }
       doc = null;
       $('listView').style.display = '';
       $('detail').style.display = 'none';
@@ -168,7 +148,16 @@
       document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + b.dataset.pane));
     }));
 
-    function renderAll() { renderRoll(); renderGuests(); renderAgenda(); renderDetails(); renderMinutesLink(); renderMatters(); }
+    function renderAll() { renderRoll(); renderGuests(); renderAgenda(); renderDetails(); renderMinutesLink(); renderMatters(); renderReadOnly(); }
+    // Final or adopted minutes are for reading; so is their meeting.
+    function renderReadOnly() {
+      ['agAddBtn', 'agStdBtn', 'agStdRepBtn', 'allPresentBtn', 'addGuestBtn'].forEach(id => { $(id).disabled = !mayEdit; });
+      $('deleteBtn').style.display = mayEdit ? '' : 'none';
+      const el = $('readOnlyNote');
+      el.textContent = doc.locked ? 'The minutes of this meeting have been adopted. They are the signed record and can no longer be changed.'
+        : doc.status === 'final' ? 'The minutes of this meeting are final, so it is read-only. They can be reopened from the Documents tab of the minutes.' : '';
+      el.style.display = el.textContent ? '' : 'none';
+    }
 
     // ------------------------------------------------------------------ roll
     function state(id) {
@@ -232,8 +221,8 @@
     }
     async function lockRoll() {
       try {
-        clearTimeout(pending.roll); pending.roll = null;
-        await api(`/minutes/${doc.id}/roll`, { method: 'PUT', body: { roll: doc.roll } });
+        queueRoll();
+        await SessionSave.must();
         const d = await api(`/minutes/${doc.id}/roll/lock`, { method: 'POST' });
         doc.roll = d.roll;
         renderRoll();
@@ -480,10 +469,15 @@
         note('Saved');
       } catch (e) { toast(e.message, true); }
     });
+    let detailSaving = Promise.resolve();     // the last of these, so a notice waits for it
     ['dDate', 'dTime', 'dTitle'].forEach(id => {
       const el = $(id);
-      if (el) el.addEventListener('change', async () => {
+      // A date being typed passes through dates that are not meant (0002, 0020…),
+      // so it is taken when the box is left.
+      if (el) el.addEventListener(id === 'dDate' ? 'blur' : 'change', () => { detailSaving = saveDetail(); });
+      const saveDetail = async () => {
         const map = { dDate: 'date', dTime: 'startTime', dTitle: 'title' };
+        if (!doc || !mayEdit || el.value === (doc[map[id]] || '')) return;
         try {
           await api('/minutes/' + doc.id, { method: 'PUT', body: { [map[id]]: el.value } });
           doc[map[id]] = el.value;
@@ -491,8 +485,8 @@
           // A new date is a new week, so the presbyters on duty change with it.
           if (id === 'dDate') { await open_(doc.id); return; }
           renderAgenda();
-        } catch (e) { toast(e.message, true); }
-      });
+        } catch (e) { el.value = doc[map[id]] || ''; toast(e.message, true); }
+      };
     });
     // Putting the meeting in the diary and telling the Session about it are two
     // separate acts, so they are two separate buttons.
@@ -516,6 +510,7 @@
     async function pushToMeetings(notify) {
       $('detailStatus').textContent = notify ? 'Sending…' : 'Updating…';
       try {
+        await detailSaving; await SessionSave.must();
         const r = await api(`/minutes/${doc.id}/schedule`, { method: 'POST', body: { time: doc.startTime, notify } });
         $('detailStatus').textContent = '';
         let msg = r.updated ? 'Meetings page updated.' : 'Added to the Meetings page.';
@@ -540,8 +535,12 @@
       pushToMeetings(true);
     });
     $('deleteBtn').addEventListener('click', async () => {
-      if (!await confirmDialog('Delete this meeting, its roll and its minutes? This cannot be undone.')) return;
-      try { await api('/minutes/' + doc.id, { method: 'DELETE' }); toast('Deleted.'); back(); }
+      if (!await confirmDialog(`Delete the meeting of ${fmtDate(doc.date)}, with its attendance and minutes? It is cancelled on the Meetings page, and letters from the inbox go back there. This cannot be undone.`, { okText: 'Delete', danger: true })) return;
+      try {
+        const r = await api('/minutes/' + doc.id, { method: 'DELETE' });
+        SessionSave.forget(doc.id); doc = null;
+        toast('Deleted.' + (r.lettersSentBack ? ` ${r.lettersSentBack} letter${r.lettersSentBack === 1 ? '' : 's'} went back to the inbox.` : '')); back();
+      }
       catch (e) { toast(e.message, true); }
     });
 
@@ -576,8 +575,8 @@
       $('minutesBtn').onclick = async e => {
         e.preventDefault();
         const to = $('minutesBtn').href;
-        note('Saving…');
-        await flushSaves();
+        if (!await SessionSave.safeToLeave()) return;
+        SessionSave.forget(doc.id);
         window.location.href = to;
       };
       const n = (doc.sections || []).filter(s => (s.body || '').trim() || (s.children || []).some(c => (c.body || '').trim())).length;

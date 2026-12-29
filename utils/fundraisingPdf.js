@@ -257,13 +257,14 @@ function buildAnnouncementPdf({ event, date, entries, dayborn, seedCategories, a
         doc.font('Times-Bold').fontSize(11).text('Breakdown by basket', M.left, doc.y);
         doc.moveDown(0.2);
         const bdGet = (k, f) => services.reduce((a, s) => a + Number((((s.catMethods || {})[k]) || {})[f] || 0), 0);
-        // Basket 140: "Chairpersons & Co-chairpersons" is 127.3pt bold at 9pt,
-        // and 125 gave it 117. The 15 comes off the numeric columns, which hold
-        // "247,536.00" in about 43pt.
-        simple([140, 60, 60, 60, 52, 56, 67], [
-          { cells: ['Basket', 'Cash', 'Cheques', 'Transfers', 'MoMo', 'Foreign', 'Total'], bold: true, shade: true },
-          ...bdKeys.map(k => ({ cells: [catLabel(k), money2(bdGet(k, 'cash')), money2(bdGet(k, 'chequeTotal')), money2(bdGet(k, 'transferTotal')), money2(bdGet(k, 'momo')), money2(bdGet(k, 'forexGhs')), money2(bdGet(k, 'total'))] })),
-          { cells: ['Counted baskets total', '', '', '', '', '', money2(bdKeys.reduce((a, k) => a + bdGet(k, 'total'), 0))], bold: true, shade: true },
+        // Pledges are part of a basket's total, so they have their own column:
+        // without it the row did not add up. The room comes from the basket
+        // column; the one long label there takes two lines and its row grows.
+        const bdCols = [['Cash', 'cash'], ['Cheques', 'chequeTotal'], ['Transfers', 'transferTotal'], ['MoMo', 'momo'], ['Foreign', 'forexGhs'], ['Pledges', 'iouTotal'], ['Total', 'total']];
+        simple([118, 55, 54, 54, 51, 51, 51, 61], [
+          { cells: ['Basket', ...bdCols.map(c => c[0])], bold: true, shade: true },
+          ...bdKeys.map(k => ({ cells: [catLabel(k), ...bdCols.map(c => money2(bdGet(k, c[1])))] })),
+          { cells: ['Counted baskets total', ...bdCols.map(c => money2(bdKeys.reduce((a, k) => a + bdGet(k, c[1]), 0)))], bold: true, shade: true },
         ], true);
       }
 
@@ -723,7 +724,7 @@ function buildCountingSheetPdf({ event, date, dayborn, seedCategories, activityC
 
 // Year statement: the Harvest Committee's account to Session — per-event
 // inflows (by day), outflows, and net proceeds, with targets.
-function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget, seedCategories, activityCategories }) {
+function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget, seedCategories, activityCategories, plan }) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margins: M, bufferPages: true, info: { Title: `Fundraising statement ${year}`, Author: 'AOTC Track' } });
     const chunks = [];
@@ -749,6 +750,8 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
     // inside the row), and a column is right-aligned only when it holds
     // amounts or numbers; text columns read from the left (22 Nov 2026).
     const isNumCell = c => /^(GHS\s|—$|-?[\d,]+(\.\d+)?$)/.test(String(c).trim());
+    // A heading never stands alone at the foot of a page.
+    const keepHeading = () => { if (doc.y > doc.page.height - M.bottom - 75) doc.addPage(); };
     function tableRows(widths, rows, opts = {}) {
       const body = rows.filter(r => !(r.bold && r.shade) || rows.indexOf(r) > 0);
       const numCol = widths.map((_, i) => {
@@ -776,6 +779,7 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
     }
 
     // Summary table
+    keepHeading();
     doc.font('Times-Bold').fontSize(11).text('Summary by Event', M.left);
     doc.moveDown(0.2);
     const w1 = [125, 90, 95, 90, 95];
@@ -787,6 +791,26 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
         money(events.reduce((s2, e) => s2 + e.net, 0))], bold: true, shade: true },
     ]);
 
+    // By quarter, and what the figures say (utils/harvestPlan.js, 29 Dec 2026).
+    if (plan && plan.inUse) {
+      keepHeading();
+      doc.font('Times-Bold').fontSize(11).text('Summary by Quarter', M.left);
+      doc.moveDown(0.2);
+      const day = d => toLocalDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      const names = q => q.rows.filter(r => r.kind === 'goal').map(r => `${r.name}, ${day(r.date)}${r.status === 'cancelled' ? ' (not held)' : ''}`).join('; ') || '—';
+      tableRows([60, 205, 90, 95, 45], [
+        { cells: ['Quarter', 'Harvests scheduled', 'Target', 'Raised', '%'], bold: true, shade: true },
+        ...plan.quarters.map(q => ({ cells: [q.ordinal, names(q), q.target ? money(q.target) : '—', money(q.realised), q.pct === null ? '—' : q.pct + '%'] })),
+      ]);
+      if (plan.printAnalysis && plan.analysis.length) {
+        keepHeading();
+        doc.font('Times-Bold').fontSize(11).text('Analysis of Results', M.left);
+        doc.moveDown(0.2);
+        doc.font('Times-Roman').fontSize(10.5).text(plan.analysis.join(' '), M.left, doc.y, { width: USABLE, lineGap: 1.5 });
+        doc.moveDown(0.8);
+      }
+    }
+
     // Seed contributions for the year, by the body that gave them
     const seedOf = (e, k) => Number(((e.categories || {}).seed || {})[k] || 0);
     const seedKeys = [...new Set([...(seedCategories || []), ...entries.flatMap(e => Object.keys((e.categories || {}).seed || {}))])];
@@ -794,6 +818,7 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
       .map(k => [k, entries.reduce((s2, e) => s2 + seedOf(e, k), 0)])
       .filter(([k, v]) => v > 0 || (seedCategories || []).includes(k));
     if (seedTotals.length) {
+      keepHeading();
       doc.font('Times-Bold').fontSize(11).text('Seed contributions', M.left);
       doc.moveDown(0.2);
       tableRows([250, 245], [
@@ -812,6 +837,7 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
       .map(k => [k, entries.reduce((s2, e) => s2 + actOf2(e, k), 0)])
       .filter(([k, v]) => v > 0 || (activityCategories || []).includes(k));
     if (actTotals.length) {
+      keepHeading();
       doc.font('Times-Bold').fontSize(11).text('Harvest week activities', M.left);
       doc.moveDown(0.2);
       tableRows([250, 245], [
@@ -826,6 +852,7 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
     const spTotals = [...new Set(entries.flatMap(e => Object.keys((e.categories || {}).special || {})))]
       .map(k => [k, entries.reduce((s2, e) => s2 + spOf2(e, k), 0)]).filter(([, v]) => v > 0);
     if (spTotals.length) {
+      keepHeading();
       doc.font('Times-Bold').fontSize(11).text('Special sheets', M.left);
       doc.moveDown(0.2);
       tableRows([250, 245], [
@@ -848,6 +875,7 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
     });
     const mSum = Object.values(mt).reduce((a, b) => a + b, 0);
     if (mSum > 0) {
+      keepHeading();
       doc.font('Times-Bold').fontSize(11).text('How it came in (year)', M.left);
       doc.moveDown(0.2);
       tableRows([250, 245], [
@@ -864,6 +892,7 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
 
     // Inflow detail
     if (entries.length) {
+      keepHeading();
       doc.font('Times-Bold').fontSize(11).text('Inflows (by fundraising day)', M.left);
       doc.moveDown(0.2);
       const w2 = [140, 100, 80, 175];
@@ -877,6 +906,7 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
 
     // IOU register — outstanding pledges first, then redeemed
     if ((ious || []).length) {
+      keepHeading();
       doc.font('Times-Bold').fontSize(11).text('IOU register (pledges)', M.left);
       doc.moveDown(0.2);
       const w4 = [110, 85, 80, 55, 65, 100];
@@ -895,6 +925,7 @@ function buildStatementPdf({ year, events, entries, expenses, ious, annualTarget
 
     // Outflow detail
     if (expenses.length) {
+      keepHeading();
       doc.font('Times-Bold').fontSize(11).text('Outflows (expenses)', M.left);
       doc.moveDown(0.2);
       const w3 = [110, 60, 230, 95];

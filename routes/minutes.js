@@ -26,6 +26,7 @@ const push = require('../utils/push');
 const SM = require('../utils/sessionMinutes');
 const CC = require('../utils/chairChanges');
 const OT = require('../utils/officeTerms');
+const PARTS = require('../utils/minutesParts');
 const { buildSessionMinutesDocx, buildSessionAgendaDocx } = require('../utils/sessionDocx');
 const CX = require('../utils/correspondenceExport');
 const { buildSessionMinutesPdf, buildSessionAgendaPdf } = require('../utils/sessionMinutesPdf');
@@ -59,7 +60,7 @@ function isAdmin(req) { return ['admin', 'localadmin'].includes(req.user.role); 
 // the Clerk's wider approval authority (e.g. a Senior Presbyter or Treasurer).
 function canEdit(req) { return isAdmin(req) || perms(req).includes('approvals.manage') || perms(req).includes('session.manage'); }
 function canView(req) {
-  return canEdit(req) || perms(req).includes('congregation.view') || perms(req).includes('congregation.manage');
+  return require('../utils/scope').canReadSession(db.findById('users', req.user.id));
 }
 function requireEdit(req, res) {
   if (canEdit(req)) return true;
@@ -80,10 +81,59 @@ function requireLetterEdit(req, res, rec) {
 }
 function requireView(req, res) {
   if (canView(req)) return true;
-  res.status(403).json({ error: 'You do not have access to Session minutes.' });
+  res.status(403).json({ error: 'Session minutes are open to members of the Session only.' });
   return false;
 }
 function clean(v, max = 400) { return String(v == null ? '' : v).trim().slice(0, max); }
+
+// Minutes that are final, or adopted by the Session, are not written to: every
+// route that changes them asks here first. Final minutes can be reopened;
+// adopted ones cannot — a correction is tabled at the next meeting instead.
+function openForWriting(res, doc) {
+  if (!doc) { res.status(404).json({ error: 'Minutes not found.' }); return false; }
+  if (doc.locked) {
+    res.status(423).json({ error: 'These minutes have been adopted by the Session and can no longer be altered. Table any correction at the next meeting.' });
+    return false;
+  }
+  if (doc.status === 'final') { res.status(423).json({ error: 'These minutes are final. Reopen them before changing anything.' }); return false; }
+  return true;
+}
+// The same for a letter read into a set of minutes.
+function letterOpen(res, rec) {
+  const doc = rec && rec.minutesId ? db.findById('minutes_docs', rec.minutesId) : null;
+  if (doc && doc.locked) { res.status(423).json({ error: 'That letter is in minutes the Session has adopted, so it can no longer be altered.' }); return false; }
+  if (doc && doc.status === 'final') { res.status(423).json({ error: 'That letter is in minutes marked final. Reopen them before changing it.' }); return false; }
+  return true;
+}
+// Long text is kept whole or refused — never cut without a word.
+const LONG = 20000;
+function tooLong(res, pairs) {
+  const bad = pairs.find(([v, , max]) => typeof v === 'string' && v.trim().length > (max || LONG));
+  if (!bad) return false;
+  const n = x => Number(x).toLocaleString('en-GB');
+  res.status(400).json({ error: `${bad[1]} is too long: ${n(bad[0].trim().length)} characters, and at most ${n(bad[2] || LONG)} can be kept. It has not been saved — please shorten it or split it.` });
+  return true;
+}
+// A day that exists: 2026-02-31 does not.
+function realDay(v) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !isNaN(d) && d.toISOString().slice(0, 10) === v;
+}
+// Change a set of minutes, keeping note of who changed which part (see
+// utils/minutesParts.js). With `parts`, the change is refused when any of them
+// has moved on since the page read it: { clash } then says so.
+function changeDoc(req, id, fn, parts = []) {
+  const who = { ...actor(req), device: String(req.headers['user-agent'] || '').slice(0, 200) };
+  let clash = null;
+  const doc = db.mutate('minutes_docs', id, cur => {
+    clash = PARTS.clash(cur, parts, req.body, who);
+    if (clash) return null;
+    const before = PARTS.revsOf(cur);
+    return PARTS.stamp(before, fn(cur), who, req.body);
+  });
+  return { doc, clash };
+}
 
 // A letter may be photographed page by page. Records created before that stored
 // one `file`; both shapes read the same way through here.
@@ -320,6 +370,7 @@ router.put('/roster/:id', requireAuth, (req, res) => {
   // BEFORE the response, so a failure here is a failed request rather than a
   // 200 with nothing recorded.
   let term = null;
+  const dayGiven = /^\d{4}-\d{2}-\d{2}$/.test(clean(req.body.officeFrom, 10));
   if (req.body.office !== undefined) {
     // Only a UNIQUE office has a single-holder timeline. Catechist is held by
     // more than one person at once, so "the term that was open" is meaningless
@@ -327,7 +378,9 @@ router.put('/roster/:id', requireAuth, (req, res) => {
     // one's term. Terms are read for District Minister and Session Clerk; both
     // are unique.
     const conferred = req.body.office ? SM.officeByKey(clean(req.body.office, 40)) : null;
-    if (conferred && conferred.unique) {
+    // Saving somebody who already holds the office, with no date given, changes
+    // nothing about when they took it — a phone number was edited, not an office.
+    if (conferred && conferred.unique && (rec.office !== conferred.key || dayGiven)) {
       const r = OT.confer(conferred.key, { id: rec.id, name: updated.name, titles: updated.titles }, req.body.officeFrom);
       term = { office: conferred.key, from: r.opened.from, closed: r.closed ? { name: r.closed.name, to: r.closed.to } : null };
       if (r.closed) {
@@ -397,6 +450,11 @@ router.delete('/roster/:id', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const rec = db.findById('session_members', req.params.id);
   if (!rec) return res.status(404).json({ error: 'Member not found.' });
+  // His name prints from this record, so removing it would take him out of
+  // minutes already signed.
+  const sat = db.findAll('minutes_docs', d => (d.locked || d.status === 'final')
+    && ['presentIds', 'apologyIds', 'absentIds'].some(k => ((d.roll || {})[k] || []).map(Number).includes(Number(rec.id))));
+  if (sat.length) return res.status(409).json({ error: `${rec.name} is on the roll of minutes already signed or final. Use “Take off the Session” under AOTC Session → Composition instead, which keeps those minutes as they are.` });
   db.remove('session_members', rec.id);
   res.json({ ok: true });
 });
@@ -535,6 +593,7 @@ router.get('/notice-settings', requireAuth, (req, res) => {
 
 router.put('/notice-settings', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
+  if (tooLong(res, [[req.body.correspondenceStyle, 'That note', 4000]])) return;
   const patch = {};
   if (req.body.agendaNote !== undefined) patch.sessionAgendaNote = clean(req.body.agendaNote, 200);
   // The Clerk's own instructions for how correspondence should be written.
@@ -706,7 +765,7 @@ function matterPatch(body, existing) {
     p.heading = SM.isCatchAllHeading(h) ? '' : h;
   }
   if (body.subject !== undefined) p.subject = clean(body.subject, 200);
-  if (body.detail !== undefined) p.detail = clean(body.detail, 4000);
+  if (body.detail !== undefined) p.detail = clean(body.detail, LONG);
   if (body.owner !== undefined) p.owner = clean(body.owner, 160);
   if (body.due !== undefined) {
     const d = clean(body.due, 10);
@@ -717,7 +776,7 @@ function matterPatch(body, existing) {
     p.raisedAt = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
   }
   if (body.raisedIn !== undefined) p.raisedIn = Number(body.raisedIn) || null;
-  if (body.decision !== undefined) p.decision = clean(body.decision, 4000);
+  if (body.decision !== undefined) p.decision = clean(body.decision, LONG);
   if (body.status !== undefined) {
     const st = clean(body.status, 20);
     if (!SM.MATTER_STATUSES.some(x => x.key === st)) return { error: 'That is not a status the register uses.' };
@@ -735,6 +794,7 @@ function matterPatch(body, existing) {
 
 router.post('/matters', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
+  if (tooLong(res, [[req.body.detail, 'The detail'], [req.body.decision, 'The decision']])) return;
   const built = matterPatch(req.body, null);
   if (built.error) return res.status(400).json({ error: built.error });
   const p = built.patch;
@@ -761,6 +821,7 @@ router.put('/matters/:id', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const rec = db.findById('session_matters', req.params.id);
   if (!rec) return res.status(404).json({ error: 'That matter is not in the register.' });
+  if (tooLong(res, [[req.body.detail, 'The detail'], [req.body.decision, 'The decision']])) return;
   const built = matterPatch(req.body, rec);
   if (built.error) return res.status(400).json({ error: built.error });
   const p = built.patch;
@@ -779,7 +840,8 @@ router.post('/matters/:id/update', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const rec = db.findById('session_matters', req.params.id);
   if (!rec) return res.status(404).json({ error: 'That matter is not in the register.' });
-  const note = clean(req.body.note, 4000);
+  if (tooLong(res, [[req.body.note, 'What was said']])) return;
+  const note = clean(req.body.note, LONG);
   if (!note) return res.status(400).json({ error: 'Say what was reported or decided.' });
   const meetingId = Number(req.body.meetingId) || null;
   const mtg = meetingId ? db.findById('minutes_docs', meetingId) : null;
@@ -940,7 +1002,7 @@ router.post('/matters/from/:docId', requireAuth, (req, res) => {
     const target = m.updateOf && !m.asNew ? db.findById('session_matters', Number(m.updateOf.id)) : null;
     if (target) {
       if ((target.updates || []).some(u => Number(u.meetingId) === Number(doc.id))) return;   // already updated from these minutes
-      const note = clean(m.detail, 4000) || clean(m.subject, 200);
+      const note = clean(m.detail, LONG) || clean(m.subject, 200);
       const st = order.includes(m.status) ? m.status : '';
       updated.push(db.mutate('session_matters', target.id, cur => {
         const next = {
@@ -965,9 +1027,9 @@ router.post('/matters/from/:docId', requireAuth, (req, res) => {
       // The heading the matter was gathered under in those minutes. Without
       // this the entry reaches the register headless and the next agenda lists
       // it as its own line, which is the thing headings exist to prevent.
-      heading: SM.headingFor(clean(m.heading, 200), subject, clean(m.detail, 4000)),
+      heading: SM.headingFor(clean(m.heading, 200), subject, clean(m.detail, LONG)),
       subject,
-      detail: clean(m.detail, 4000),
+      detail: clean(m.detail, LONG),
       owner: SM.resolveName(roster(), clean(m.owner, 160)),
       due: /^\d{4}-\d{2}-\d{2}$/.test(clean(m.due, 10)) ? clean(m.due, 10) : '',
       raisedAt: doc.date || '',
@@ -994,14 +1056,20 @@ router.get('/pod', requireAuth, (req, res) => {
   res.json(list);
 });
 
-
+// The date of a sitting must be a real day, and no other sitting's: the minutes
+// of a day are found, reviewed and adopted by it.
+function dateTrouble(date, id) {
+  if (!realDay(date)) return { status: 400, error: 'A valid meeting date is required.' };
+  if (db.findOne('minutes_docs', d => d.date === date && d.kind === 'session' && Number(d.id) !== Number(id))) {
+    return { status: 409, error: 'Minutes already exist for that date.' };
+  }
+  return null;
+}
 router.post('/', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const date = clean(req.body.date, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'A valid meeting date is required.' });
-  if (db.findOne('minutes_docs', d => d.date === date && d.kind === 'session')) {
-    return res.status(409).json({ error: 'Minutes already exist for that date.' });
-  }
+  const bad = dateTrouble(date);
+  if (bad) return res.status(bad.status).json({ error: bad.error });
   const mk = SM.meetingKind(clean(req.body.meetingKind, 20));
   const typed = clean(req.body.title, 120);
   const doc = SM.newMinutesDoc({
@@ -1161,7 +1229,11 @@ router.get('/:id', requireAuth, (req, res) => {
       .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 10)),
     agenda: SM.computeAgenda(doc.agenda || [], doc.startTime),
     aiEnabled: ai.isConfigured(),
-    canEdit: canEdit(req) && !doc.locked,
+    // What each part holds now; sent back with a save (utils/minutesParts.js).
+    revs: PARTS.revsOf(doc),
+    // Final minutes are read-only until reopened; adopted ones for good.
+    canEdit: canEdit(req) && !doc.locked && doc.status !== 'final',
+    canReopen: canEdit(req) && !doc.locked && doc.status === 'final',
     canConfirm: isAdmin(req) || req.user.role === 'minister',
     eligibility: {
       present: pick(el.todayIds), adoption: pick(el.adoptionIds), ineligible: pick(el.ineligibleIds),
@@ -1204,18 +1276,18 @@ router.get('/:id', requireAuth, (req, res) => {
 router.put('/:id', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  // Once the Session has adopted minutes they are the signed record — reopening
-  // is no longer the clerk's to do, and a correction must be tabled at a
-  // meeting instead.
-  if (doc.locked) {
-    return res.status(400).json({ error: 'These minutes have been adopted by the Session and can no longer be altered. Table any correction at the next meeting.' });
-  }
-  if (doc.status === 'final' && !req.body.reopen) {
-    return res.status(400).json({ error: 'These minutes are final. Reopen them before editing.' });
-  }
   const b = req.body || {};
-  const updated = db.mutate('minutes_docs', doc.id, cur => {
+  if (!(doc && !doc.locked && b.reopen) && !openForWriting(res, doc)) return;
+  if (b.date !== undefined) {
+    const bad = dateTrouble(clean(b.date, 160), doc.id);
+    if (bad) return res.status(bad.status).json({ error: bad.error });
+  }
+  if (rowsTooLong(res, b.sections)) return;
+  if (tooLong(res, (Array.isArray(b.appendices) ? b.appendices : []).map(x => [x && x.body, 'That appendix', 60000]))) return;
+  if (Array.isArray(b.reviews) && reviewsTooLong(res, b.reviews)) return;
+  const parts = ['agenda', 'reviews', 'appendices', 'roll'].filter(k => b[k] !== undefined)
+    .concat((Array.isArray(b.sections) ? b.sections : []).map(x => `sec:${clean(x && x.key, 40)}`));
+  const { doc: updated, clash } = changeDoc(req, doc.id, cur => {
     const next = { ...cur };
     ['title', 'venue', 'date', 'startTime'].forEach(k => { if (b[k] !== undefined) next[k] = clean(b[k], 160); });
     // Changing the kind renames the meeting too, unless the Clerk has given it
@@ -1297,9 +1369,35 @@ router.put('/:id', requireAuth, (req, res) => {
     }
     if (b.reopen) next.status = 'draft';
     return next;
-  });
-  res.json(updated);
+  }, parts);
+  if (clash) return res.status(409).json(clash);
+  if (['date', 'startTime', 'venue', 'title'].some(k => String(updated[k] || '') !== String(doc[k] || ''))) moveLinkedMeeting(updated);
+  res.json({ ...updated, revs: PARTS.revsOf(updated) });
 });
+
+// The entry on the Meetings page that THIS set of minutes put there. Never the
+// committee meeting a roll was once pulled from.
+function linkedMeetings(doc) {
+  return db.findAll('meetings', m => Number(m.sessionMinutesId) === Number(doc.id)
+    || (doc.meetingId && Number(m.id) === Number(doc.meetingId) && !m.sessionMinutesId && m.entityType === 'congregation' && m.entityName === 'Session'));
+}
+// Reminders go out from the Meetings entry, so it follows the minutes' date,
+// time and place at once — quietly: the notice is still the Clerk's to send.
+// `calledAs` keeps what members were last told, so the button that sends a
+// notice "when the time or place has changed" still sees that it has.
+function moveLinkedMeeting(doc) {
+  linkedMeetings(doc).filter(m => m.status !== 'cancelled' && !(m.attendance && m.attendance.locked)).forEach(m => {
+    const time = doc.startTime || m.time;
+    const isPast = new Date(`${doc.date}T${time}`) < new Date();
+    if (!doc.calledAs) db.update('minutes_docs', doc.id, { calledAs: { date: m.date, time: m.time, venueName: m.venueName || '' } });
+    db.update('meetings', m.id, {
+      title: doc.title || m.title, date: doc.date, time,
+      venueId: venueIdFor(doc.venue), venueName: doc.venue || '',
+      year: Number(String(doc.date).slice(0, 4)), quarter: quarterOfDay(doc.date),
+      status: isPast ? 'held' : 'scheduled',
+    });
+  });
+}
 
 // The Session meeting immediately before this one, by date — the meeting whose
 // minutes are under review, and the source of anything carried forward.
@@ -1338,13 +1436,33 @@ router.get('/:id/eligibility', requireAuth, (req, res) => {
 router.put('/:id/corrections', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
+  if (!openForWriting(res, doc)) return;
+  if (reviewsTooLong(res, [{ corrections: req.body.corrections }])) return;
   const list = (Array.isArray(req.body.corrections) ? req.body.corrections : []).map(c => ({
     ref: clean(c.ref, 12), where: clean(c.where, 160),
-    was: clean(c.was, 500), now: clean(c.now, 500), note: clean(c.note, 500),
+    was: clean(c.was, 2000), now: clean(c.now, 2000), note: clean(c.note, 2000),
   }));
   res.json(db.update('minutes_docs', doc.id, { corrections: list }));
 });
+
+// Which set of minutes a review block is about: the meeting picked, else the
+// date as typed. A date the app holds no minutes for finds nothing — it never
+// falls to "the last meeting", which would correct or lock the wrong set. Only
+// a block with no date at all means the last meeting, as the older single-set
+// fields did.
+function minutesReviewed(doc, block, raw) {
+  const session = d => d.kind === 'session' && d.id !== doc.id;
+  if (raw && raw.iso) return db.findOne('minutes_docs', d => session(d) && d.date === raw.iso);
+  const wanted = String(block.date || '').trim().toLowerCase();
+  if (!wanted) return previousDoc(doc);
+  return db.findAll('minutes_docs', session).find(d => {
+    const dt = toLocalDate(d.date);
+    if (isNaN(dt)) return false;
+    const month = dt.toLocaleDateString('en-GB', { month: 'long' }).toLowerCase();
+    return wanted === d.date || (new RegExp(`(^|\\D)0?${dt.getDate()}(st|nd|rd|th)?(\\D|$)`).test(wanted.replace(String(dt.getFullYear()), ''))
+      && wanted.includes(month) && wanted.includes(String(dt.getFullYear())));
+  }) || null;
+}
 
 // Apply one correction to the stored text of the previous minutes, so the
 // corrected Word can simply be regenerated instead of retyped. Scoped to that
@@ -1369,70 +1487,101 @@ function applyCorrection(req, res) {
   if (!block) return res.status(404).json({ error: 'That set of minutes is not recorded as reviewed.' });
   const c = (block.corrections || [])[Number(req.params.idx)];
   if (!c) return res.status(404).json({ error: 'Correction not found.' });
-  // The minutes this correction is against: matched on the date the clerk
-  // typed, falling back to the previous sitting when it cannot be matched.
-  const raw = (Array.isArray(doc.reviews) ? doc.reviews : [])[Number(req.params.block)] || {};
-  const wanted = String(block.date || '').trim().toLowerCase();
-  const target = (raw.iso ? db.findOne('minutes_docs', d => d.kind === 'session' && d.date === raw.iso) : null)
-    || (wanted
-    ? db.findAll('minutes_docs', d => d.kind === 'session' && d.id !== doc.id)
-        .find(d => {
-          const dt = toLocalDate(d.date);
-          if (isNaN(dt)) return false;
-          const long = dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).toLowerCase();
-          return wanted === long
-            || (wanted.includes(String(dt.getDate())) && wanted.includes(long.split(' ')[1]) && wanted.includes(String(dt.getFullYear())));
-        })
-    : null) || previousDoc(doc);
+  if (!openForWriting(res, doc)) return;
+  const bi = Number(req.params.block), ci = Number(req.params.idx);
+  const raw = (Array.isArray(doc.reviews) ? doc.reviews : [])[bi] || {};
+  const target = minutesReviewed(doc, block, raw);
   if (!target) return res.status(400).json({ error: 'Those minutes are not in the app, so there is nothing to correct here.' });
-  if (target.locked) return res.status(400).json({ error: 'Those minutes are locked as adopted and can no longer be altered.' });
+  if (target.locked) return res.status(423).json({ error: 'Those minutes are locked as adopted and can no longer be altered.' });
   const was = (c.was || '').trim();
   const now = (c.now || '').trim();
   if (!was) return res.status(400).json({ error: 'This correction has no “from” text to look for.' });
+  const done = c.applied && c.applied.was === was && c.applied.now === now;
+  if (done) return res.status(409).json({ error: `That correction has already been made in the minutes of ${target.date}.` });
 
-  let hits = 0;
-  const swap = s => {
-    const str = String(s == null ? '' : s);
-    if (!str.includes(was)) return str;
-    hits += str.split(was).length - 1;
-    return str.split(was).join(now);
+  let hits = 0, already = 0;
+  // Where the new wording contains the old ("DANIEL ASUMADU" → "DANIEL ASUMADU
+  // OWUSU"), a place that already reads the new way is stepped over; replacing
+  // inside it would write "DANIEL ASUMADU OWUSU OWUSU".
+  const grows = now && now.includes(was);
+  const swap = v => {
+    const str = String(v == null ? '' : v);
+    const pieces = grows ? str.split(now) : [str];
+    if (now && str.includes(now)) already += 1;
+    return pieces.map(x => { hits += x.split(was).length - 1; return x.split(was).join(now); }).join(now);
   };
-  const sections = (target.sections || []).map(s => ({
-    ...s,
-    subject: swap(s.subject), body: swap(s.body), action: swap(s.action),
-    children: (s.children || []).map(ch => ({ ...ch, subject: swap(ch.subject), body: swap(ch.body), action: swap(ch.action) })),
+  const sections = (target.sections || []).map(x => ({
+    ...x,
+    subject: swap(x.subject), body: swap(x.body), action: swap(x.action),
+    children: (x.children || []).map(ch => ({ ...ch, subject: swap(ch.subject), body: swap(ch.body), action: swap(ch.action) })),
   }));
-  if (!hits) {
+  if (!hits && !already) {
     return res.status(404).json({ error: `“${was}” does not appear in the minutes of ${target.date}. Please make that correction by hand.` });
   }
-  db.update('minutes_docs', target.id, { sections });
-  logActivity({ ...actor(req), action: `Applied a correction to the minutes of ${target.date}`, entityType: 'minutes', entityId: target.id, entityLabel: target.date });
-  res.json({ ok: true, replacements: hits, targetId: target.id, targetDate: target.date });
+  if (hits) {
+    changeDoc(req, target.id, cur => ({ ...cur, sections }));
+    logActivity({ ...actor(req), action: `Applied a correction to the minutes of ${target.date}`, entityType: 'minutes', entityId: target.id, entityLabel: target.date });
+  }
+  // Marked on the correction itself, so it is not made twice.
+  const applied = { was, now, at: new Date().toISOString(), by: actor(req).userName, places: hits };
+  const mark = list => (list || []).map((x, i) => (i === ci ? { ...x, applied } : x));
+  const { doc: saved } = changeDoc(req, doc.id, cur => (Array.isArray(cur.reviews) && cur.reviews[bi]
+    ? { ...cur, reviews: cur.reviews.map((x, i) => (i === bi ? { ...x, corrections: mark(x.corrections) } : x)) }
+    : { ...cur, corrections: mark(cur.corrections) }));
+  res.json({ ok: true, replacements: hits, alreadyRight: !hits, targetId: target.id, targetDate: target.date, applied, reviews: saved.reviews, rev: PARTS.revOf(saved, 'reviews') });
 }
 
-
 // ---- Adoption: close the loop on the earlier minutes ------------------------
+// Which sets of minutes this meeting adopted: one for each set reviewed that
+// has a mover and a seconder. `missing` says what stands in the way of others.
+function adoptionPlan(doc) {
+  const raw = Array.isArray(doc.reviews) ? doc.reviews : [];
+  const adopt = [], missing = [], done = [];
+  SM.reviewBlocks(doc).forEach((b, i) => {
+    const target = minutesReviewed(doc, b, raw[i]);
+    const label = b.date || (target && target.date) || 'the last meeting';
+    if (!target) { missing.push(`The minutes of ${label} are not in the app.`); return; }
+    if (String(target.date) >= String(doc.date)) { missing.push(`${label} is not an earlier meeting.`); return; }
+    if (target.locked) { done.push({ id: target.id, date: target.date }); return; }
+    if (!b.movedBy || !b.secondedBy) { missing.push(`Record who moved and who seconded the adoption of the minutes of ${label}.`); return; }
+    if (!adopt.some(x => x.id === target.id)) adopt.push({ id: target.id, date: target.date, movedBy: b.movedBy, secondedBy: b.secondedBy });
+  });
+  return { adopt, missing, done };
+}
+// What pressing the button would lock, for the page to name before it asks.
+router.get('/:id/adoption', requireAuth, (req, res) => {
+  if (!requireView(req, res)) return;
+  const doc = db.findById('minutes_docs', req.params.id);
+  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
+  res.json(adoptionPlan(doc));
+});
 router.post('/:id/adopt-previous', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
   if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  const target = previousDoc(doc);
-  if (!target) return res.status(400).json({ error: 'There are no earlier minutes in the app to adopt.' });
-  const p = doc.proceedings || {};
-  if (!p.minutesMovedBy || !p.minutesSecondedBy) {
-    return res.status(400).json({ error: 'Record who moved and who seconded the adoption first.' });
+  const plan = adoptionPlan(doc);
+  // Only the sets the Clerk was shown and agreed to, when the page says which.
+  const agreed = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(Number) : null;
+  const adopt = plan.adopt.filter(x => !agreed || agreed.includes(Number(x.id)));
+  if (!adopt.length) {
+    return res.status(400).json({ error: plan.missing[0] || (plan.done.length ? 'Those minutes are already recorded as adopted.' : 'Record the minutes reviewed first, with who moved and who seconded their adoption.') });
   }
   // Records only THAT the Session adopted these minutes, and who moved and
   // seconded — never when. The date of adoption belongs to the reviewing
   // meeting's own minutes (its Adoption item); stamping it onto this document
   // would put a second date on a record already dated by its own meeting.
-  const updated = db.update('minutes_docs', target.id, {
-    adopted: { movedBy: p.minutesMovedBy, secondedBy: p.minutesSecondedBy },
-    locked: true,
-    status: 'final',
+  const adopted = adopt.map(x => {
+    db.update('minutes_docs', x.id, {
+      adopted: { movedBy: x.movedBy, secondedBy: x.secondedBy },
+      locked: true,
+      status: 'final',
+      // Signed with items holding only an Action printed (utils/sessionMinutes.js).
+      actionsPrint: true,
+    });
+    logActivity({ ...actor(req), action: `Recorded adoption of the minutes of ${x.date}`, entityType: 'minutes', entityId: x.id, entityLabel: x.date });
+    return x;
   });
-  logActivity({ ...actor(req), action: `Recorded adoption of the minutes of ${target.date}`, entityType: 'minutes', entityId: target.id, entityLabel: target.date });
-  res.json({ ok: true, adopted: updated.adopted, targetId: target.id, targetDate: target.date });
+  res.json({ ok: true, adoptedSets: adopted, missing: plan.missing, adopted: { movedBy: adopted[0].movedBy, secondedBy: adopted[0].secondedBy }, targetId: adopted[0].id, targetDate: adopted[0].date });
 });
 
 // The Minister-in-Charge confirms the record — the "Confirmed by" line becomes
@@ -1465,30 +1614,37 @@ router.get('/:id/carry-forward', requireAuth, (req, res) => {
 router.post('/:id/carry-forward', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
+  if (!openForWriting(res, doc)) return;
   const prev = previousDoc(doc);
   if (!prev) return res.status(400).json({ error: 'There are no earlier minutes to carry anything forward from.' });
   const wanted = Array.isArray(req.body.items) ? req.body.items : SM.openItemsOf(prev);
-  if (!wanted.length) return res.json({ doc, added: 0 });
+  if (!wanted.length) return res.json({ doc, added: 0, revs: PARTS.revsOf(doc) });
 
-  const updated = db.mutate('minutes_docs', doc.id, cur => {
+  let added = 0;
+  const { doc: updated } = changeDoc(req, doc.id, cur => {
     const next = { ...cur };
     next.sections = (cur.sections || []).map(s => ({ ...s, children: (s.children || []).slice() }));
     const matters = next.sections.find(s => s.key === 'matters');
     if (!matters) return next;
-    let added = 0;
     wanted.forEach(it => {
       const subject = clean(it.subject, 200) || clean(it.action, 200);
       if (!subject) return;
-      if (matters.children.some(c => (c.subject || '').toLowerCase() === subject.toLowerCase())) return;
-      matters.children.push({
-        subject, body: '', action: '',
-        carriedFrom: { minutesId: prev.id, date: prev.date, no: clean(it.no, 12), text: clean(it.action, 500), deferred: !!it.deferred },
-      });
+      const carriedFrom = { minutesId: prev.id, date: prev.date, no: clean(it.no, 12), text: clean(it.action, 500), deferred: !!it.deferred,
+        // Kept so an item still not reached goes on with the same person and date.
+        responsible: clean(it.responsible, 160), targetDate: clean(it.targetDate, 10) };
+      const at = matters.children.findIndex(c => (c.subject || '').toLowerCase() === subject.toLowerCase());
+      if (at >= 0) {
+        // Already there from the agenda, and empty: say where it came from, so
+        // it is not lost if the meeting does not reach it.
+        const c = matters.children[at];
+        if (!c.carriedFrom && !(c.body || '').trim() && !(c.action || '').trim()) matters.children[at] = { ...c, carriedFrom };
+        return;
+      }
+      matters.children.push({ subject, body: '', action: '', carriedFrom });
       added += 1;
     });
     // Mirror them onto the agenda so the paper matches the meeting.
-    next.agenda = (cur.agenda || []).slice();
+    next.agenda = (cur.agenda || []).map(a => ({ ...a, subItems: (a.subItems || []).slice() }));
     let row = next.agenda.find(r => /matters arising/i.test(r.item || ''));
     if (!row) { row = { mins: 15, item: 'Matters Arising', responsible: '', subItems: [] }; next.agenda.splice(Math.min(4, next.agenda.length), 0, row); }
     row.subItems = row.subItems || [];
@@ -1498,10 +1654,9 @@ router.post('/:id/carry-forward', requireAuth, (req, res) => {
         row.subItems.push({ item: subject, responsible: clean(it.responsible, 160) });
       }
     });
-    next._added = added;
     return next;
   });
-  res.json({ doc: updated, added: updated._added || 0 });
+  res.json({ doc: updated, added, revs: PARTS.revsOf(updated) });
 });
 
 // ---- Presbyters on Duty roster ---------------------------------------------
@@ -1648,7 +1803,8 @@ router.post('/:id/schedule', requireAuth, async (req, res) => {
     sessionMinutesId: doc.id,
   };
 
-  const existing = doc.meetingId ? db.findById('meetings', doc.meetingId) : null;
+  // Its own entry — never the committee meeting a roll was pulled from.
+  const existing = linkedMeetings(doc).find(m => m.status !== 'cancelled') || linkedMeetings(doc)[0] || null;
   let meeting;
   if (existing) {
     meeting = db.update('meetings', existing.id, {
@@ -1658,17 +1814,20 @@ router.post('/:id/schedule', requireAuth, async (req, res) => {
     });
   } else {
     meeting = db.insert('meetings', { ...payload, attendance: null, minutes: null });
-    db.update('minutes_docs', doc.id, { meetingId: meeting.id });
   }
+  db.update('minutes_docs', doc.id, { meetingId: meeting.id, calledAs: null });
   logActivity({ ...actor(req), action: existing ? 'Updated the Session meeting' : 'Scheduled the Session meeting', entityType: 'meeting', entityId: meeting.id, entityLabel: `Session ${doc.date}` });
 
   // Tell the Session it has been called — the same notice a committee gets when
   // its meeting is scheduled. Only on the first scheduling, or when the WHEN or
   // WHERE actually changes: pressing the button again to pick up an agenda edit
   // must not text everybody a second time. Never blocks scheduling.
+  // The entry follows a change of date by itself, so what matters is what it
+  // said before that (doc.calledAs — see moveLinkedMeeting).
+  const told = doc.calledAs || existing;
   const movedOrChanged = existing && (
-    existing.date !== payload.date || existing.time !== payload.time ||
-    (existing.venueName || '') !== (payload.venueName || ''));
+    told.date !== payload.date || told.time !== payload.time ||
+    (told.venueName || '') !== (payload.venueName || ''));
 
   // Notifying is now the caller's decision, because a meeting is often put in
   // the diary before the Session is ready to be told:
@@ -1763,7 +1922,7 @@ async function noticeToSession(doc, meeting, isUpdate) {
 router.put('/:id/finance', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
+  if (!openForWriting(res, doc)) return;
   const b = req.body || {};
   const accounts = (Array.isArray(b.accounts) && b.accounts.length ? b.accounts : SM.DEFAULT_ACCOUNTS)
     .map(a => ({ key: clean(a.key, 24).replace(/[^a-z0-9_]/gi, '').toLowerCase(), label: clean(a.label, 40) }))
@@ -1782,7 +1941,7 @@ router.put('/:id/finance', requireAuth, (req, res) => {
     stated[k] = (v === '' || v === null || v === undefined) ? null : SM.num(v);
   });
   const finance = { asOf: clean(b.asOf, 10), accounts, values, stated, note: clean(b.note, 2000) };
-  const updated = db.update('minutes_docs', doc.id, { finance });
+  const { doc: updated } = changeDoc(req, doc.id, cur => ({ ...cur, finance }));
   // Make sure the Reports section is on and has a Church Finance slot, so the
   // figures actually have somewhere to print.
   if (SM.hasFinanceFigures(finance)) {
@@ -1792,7 +1951,7 @@ router.put('/:id/finance', requireAuth, (req, res) => {
       if (!children.some(c => /finance/i.test(c.subject || ''))) children.unshift({ subject: 'Church Finance', body: '', action: '' });
       return { ...s, enabled: true, children };
     });
-    db.update('minutes_docs', doc.id, { sections });
+    changeDoc(req, doc.id, cur => ({ ...cur, sections }));
   }
   const computed = SM.computeFinance(finance);
   res.json({ finance, grid: SM.financeGrid(finance), warnings: computed.warnings });
@@ -1934,9 +2093,9 @@ function mergePreview(doc, loc, ch) {
   return { current, text: m.text, applied: m.applied, failed: m.failed, total: m.total };
 }
 // Replace one line of an item, but only if it still says what it said.
-function applyLine(doc, loc, expected, replacement) {
+function applyLine(req, doc, loc, expected, replacement) {
   let ok = false;
-  const updated = db.mutate('minutes_docs', doc.id, cur => ({
+  const { doc: updated } = changeDoc(req, doc.id, cur => ({
     ...cur,
     sections: (cur.sections || []).map(sec => {
       if (sec.key !== loc.key) return sec;
@@ -1998,7 +2157,7 @@ router.post('/:id/proofread', requireAuth, (req, res) => {
     if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'That file is larger than 20 MB.' : err.message });
     const doc = db.findById('minutes_docs', req.params.id);
     if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-    if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
+    if (!openForWriting(res, doc)) return;
     if (!req.file) return res.status(400).json({ error: 'Choose the proofread Word file (.docx).' });
     let parsed;
     try { parsed = await PR.parseProofread(req.file.buffer); }
@@ -2038,7 +2197,7 @@ function prFind(req, res) {
   if (!rec) { res.status(404).json({ error: 'That proofreading is not on record.' }); return null; }
   const doc = db.findById('minutes_docs', rec.docId);
   if (!doc) { res.status(404).json({ error: 'Minutes not found.' }); return null; }
-  if (doc.locked) { res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' }); return null; }
+  if (!openForWriting(res, doc)) return null;
   return { rec, doc };
 }
 function prSave(rec, patch) { return db.update('minutes_proofreads', rec.id, patch); }
@@ -2058,13 +2217,13 @@ router.post('/proofreads/:pid/changes/:cid', requireAuth, (req, res) => {
   if (action === 'undo') {
     if (ch.status === 'merged') {
       const loc = relocate(doc, ch.mergedTo);
-      if (loc.match !== 'exact' || !applyLine(doc, loc, ch.mergedTo, ch.mergedFrom)) {
+      if (loc.match !== 'exact' || !applyLine(req, doc, loc, ch.mergedTo, ch.mergedFrom)) {
         return res.status(409).json({ error: 'That paragraph has been edited since the merge, so it cannot be put back automatically. Change it by hand on the Minutes tab if you need to.' });
       }
     }
     if (ch.status === 'accepted') {
       const loc = relocate(doc, ch.after);
-      if (loc.match !== 'exact' || !applyLine(doc, loc, ch.after, ch.before)) {
+      if (loc.match !== 'exact' || !applyLine(req, doc, loc, ch.after, ch.before)) {
         return res.status(409).json({ error: `That paragraph has been edited since you accepted the change, so it cannot be put back automatically. Change it by hand on the Minutes tab if you need to.` });
       }
     }
@@ -2077,7 +2236,7 @@ router.post('/proofreads/:pid/changes/:cid', requireAuth, (req, res) => {
     const mm = mergeFor(doc, ch);
     if (!mm) return res.status(409).json({ error: 'None of the corrections fit your wording any more, so make them by hand on the Minutes tab, then mark it done.' });
     const { loc, m } = mm;
-    if (!applyLine(doc, loc, m.current, m.text)) return res.status(409).json({ error: 'The item changed while you were working. Reload and try again.' });
+    if (!applyLine(req, doc, loc, m.current, m.text)) return res.status(409).json({ error: 'The item changed while you were working. Reload and try again.' });
     const updated = prSave(rec, { changes: rec.changes.map(c => (c.id === ch.id ? { ...c, status: 'merged', decidedAt: new Date().toISOString(), mergedFrom: m.current, mergedTo: m.text, mergeFailed: m.failed } : c)) });
     logActivity({ ...actor(req), action: `Merged a proofreading correction into edited text${m.failed.length ? ` (${m.failed.length} left to do by hand)` : ''}`, entityType: 'minutes', entityId: doc.id, entityLabel: doc.date });
     return res.json(prOut(updated));
@@ -2090,7 +2249,7 @@ router.post('/proofreads/:pid/changes/:cid', requireAuth, (req, res) => {
       // Changed since the export (perhaps after this page showed "Accept"):
       // amend just the portions he marked, in the wording as it is now.
       const mm = mergeFor(doc, ch);
-      if (mm && applyLine(doc, mm.loc, mm.m.current, mm.m.text)) {
+      if (mm && applyLine(req, doc, mm.loc, mm.m.current, mm.m.text)) {
         const updated = prSave(rec, { changes: rec.changes.map(c => (c.id === ch.id ? { ...c, status: 'merged', decidedAt: new Date().toISOString(), mergedFrom: mm.m.current, mergedTo: mm.m.text, mergeFailed: mm.m.failed } : c)) });
         logActivity({ ...actor(req), action: `Applied a proofreading correction to edited text${mm.m.failed.length ? ` (${mm.m.failed.length} left to do by hand)` : ''}`, entityType: 'minutes', entityId: doc.id, entityLabel: doc.date });
         return res.json({ ...prOut(updated), amended: { applied: mm.m.applied, failed: mm.m.failed.length } });
@@ -2099,7 +2258,7 @@ router.post('/proofreads/:pid/changes/:cid', requireAuth, (req, res) => {
         ? `Item ${loc.no} has been edited since the minutes were exported, so this change cannot be applied safely. Make it by hand on the Minutes tab, then mark it done.`
         : 'This paragraph is written by the app from the meeting details (or could not be found), so it cannot be changed here. Make the change in the meeting details, then mark it done.' });
     }
-    if (!applyLine(doc, loc, ch.before, ch.after)) return res.status(409).json({ error: 'The item changed while you were working. Reload and try again.' });
+    if (!applyLine(req, doc, loc, ch.before, ch.after)) return res.status(409).json({ error: 'The item changed while you were working. Reload and try again.' });
     status = 'accepted';
   } else return res.status(400).json({ error: 'Accept, reject or done?' });
   const updated = prSave(rec, { changes: rec.changes.map(c => (c.id === ch.id ? { ...c, status, decidedAt: new Date().toISOString() } : c)) });
@@ -2120,11 +2279,11 @@ router.post('/proofreads/:pid/accept-all', requireAuth, (req, res) => {
       // "Merge all that fit": edited paragraphs where every correction fits.
       const mm = loc.match === 'exact' ? null : mergeFor(doc, c);
       const m = mm && mm.m;
-      if (!m || !m.applied || m.failed.length || !applyLine(doc, mm.loc, m.current, m.text)) return c;
+      if (!m || !m.applied || m.failed.length || !applyLine(req, doc, mm.loc, m.current, m.text)) return c;
       n += 1;
       return { ...c, status: 'merged', decidedAt: new Date().toISOString(), mergedFrom: m.current, mergedTo: m.text, mergeFailed: [] };
     }
-    if (loc.match !== 'exact' || !applyLine(doc, loc, c.before, c.after)) return c;
+    if (loc.match !== 'exact' || !applyLine(req, doc, loc, c.before, c.after)) return c;
     n += 1;
     return { ...c, status: 'accepted', decidedAt: new Date().toISOString() };
   });
@@ -2170,7 +2329,7 @@ router.post('/proofreads/:pid/comments/:cid/resolve', requireAuth, (req, res) =>
     if (cm.status === 'applied') {
       const back = cm.proposalFrom || cm.paragraph;
       const loc = relocate(doc, cm.resolution);
-      if (loc.match !== 'exact' || !applyLine(doc, loc, cm.resolution, back)) {
+      if (loc.match !== 'exact' || !applyLine(req, doc, loc, cm.resolution, back)) {
         return res.status(409).json({ error: 'That paragraph has been edited since the change was applied, so it cannot be put back automatically. Change it by hand on the Minutes tab if you need to.' });
       }
     }
@@ -2180,11 +2339,12 @@ router.post('/proofreads/:pid/comments/:cid/resolve', requireAuth, (req, res) =>
     return res.json(prOut(updated));
   }
   if (action === 'apply') {
-    const text = clean(req.body.text || cm.proposal, 20000);
+    if (tooLong(res, [[req.body.text, 'That paragraph']])) return;
+    const text = clean(req.body.text || cm.proposal, LONG);
     const from = cm.proposalFrom || cm.paragraph;
     if (!text) return res.status(400).json({ error: 'There is no new text to apply.' });
     const loc = relocate(doc, from);
-    if (loc.match !== 'exact' || !applyLine(doc, loc, from, text)) {
+    if (loc.match !== 'exact' || !applyLine(req, doc, loc, from, text)) {
       return res.status(409).json({ error: 'That paragraph is not in the app in that form (it is written from the meeting details, or has been edited). Copy the text and make the change by hand, then mark the comment done.' });
     }
     patch = { status: 'applied', resolution: text, directive: clean(req.body.directive, 2000) || cm.directive };
@@ -2493,20 +2653,20 @@ function computeRoll(body, doc) {
 router.put('/:id/roll', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Meeting not found.' });
-  if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
+  if (!openForWriting(res, doc)) return;
   if (doc.roll && doc.roll.locked) {
     return res.status(400).json({ error: 'The attendance is confirmed and locked. Unlock it first to make a correction.' });
   }
   const next = computeRoll((req.body && req.body.roll) || {}, doc);
-  const updated = db.mutate('minutes_docs', doc.id, cur => ({ ...cur, roll: { ...next, locked: false } }));
-  res.json({ roll: updated.roll });
+  const { doc: updated, clash } = changeDoc(req, doc.id, cur => ({ ...cur, roll: { ...next, locked: false } }), ['roll']);
+  if (clash) return res.status(409).json(clash);
+  res.json({ roll: updated.roll, rev: PARTS.revOf(updated, 'roll') });
 });
 
 router.post('/:id/roll/lock', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Meeting not found.' });
+  if (!openForWriting(res, doc)) return;
   const a = actor(req);
   const updated = db.mutate('minutes_docs', doc.id, cur => ({
     ...cur,
@@ -2521,8 +2681,7 @@ router.post('/:id/roll/lock', requireAuth, (req, res) => {
 router.post('/:id/roll/unlock', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Meeting not found.' });
-  if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
+  if (!openForWriting(res, doc)) return;
   const a = actor(req);
   const updated = db.mutate('minutes_docs', doc.id, cur => ({
     ...cur, roll: { ...(cur.roll || {}), locked: false, unlockedBy: a.userName, unlockedAt: new Date().toISOString() },
@@ -2574,8 +2733,7 @@ function firstSentences(text, max = 400) {
 router.post('/:id/to-matters', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
+  if (!openForWriting(res, doc)) return;
   const key = clean(req.body.key, 40);
   const ci = Number.isInteger(Number(req.body.ci)) ? Number(req.body.ci) : -1;
   const sec = (doc.sections || []).find(x => x.key === key);
@@ -2627,7 +2785,7 @@ router.post('/:id/to-matters', requireAuth, (req, res) => {
     link = null;
   }
 
-  db.mutate('minutes_docs', doc.id, cur => ({
+  const { doc: saved } = changeDoc(req, doc.id, cur => ({
     ...cur,
     sections: (cur.sections || []).map(x => {
       if (x.key !== key) return x;
@@ -2636,17 +2794,16 @@ router.post('/:id/to-matters', requireAuth, (req, res) => {
     }),
   }));
   const matter = link ? db.findById('session_matters', link.matterId) : null;
-  res.json({ toMatters: link, matter: matter ? matterOut(matter) : null });
+  res.json({ toMatters: link, matter: matter ? matterOut(matter) : null, rev: PARTS.revOf(saved, `sec:${key}`) });
 });
 
 router.put('/:id/section', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
-  if (doc.status === 'final') return res.status(400).json({ error: 'These minutes are final. Reopen them before editing.' });
+  if (!openForWriting(res, doc)) return;
   const key = clean(req.body.key, 40);
   if (!key) return res.status(400).json({ error: 'Which section?' });
+  if (rowsTooLong(res, [req.body])) return;
 
   const rowFields = r => ({
     subject: clean(r.subject, 200),
@@ -2673,6 +2830,28 @@ router.put('/:id/section', requireAuth, (req, res) => {
     return m.length ? { motions: m } : {};
   }
 
+  const { doc: updated, clash } = changeDoc(req, doc.id, cur => {
+    const sections = (cur.sections || []).map(sec => {
+      if (sec.key !== key) return sec;
+      const next = { ...sec };
+      if (req.body.enabled !== undefined) next.enabled = !!req.body.enabled;
+      if (req.body.subject !== undefined) next.subject = clean(req.body.subject, 200);
+      if (req.body.body !== undefined) next.body = clean(req.body.body, 20000);
+      if (req.body.action !== undefined) next.action = clean(req.body.action, 2000);
+      if (req.body.motions !== undefined) { delete next.motions; Object.assign(next, motionsOf(req.body.motions)); }
+      if (req.body.tidiedWords !== undefined || req.body.handChecked !== undefined) Object.assign(next, tidyMarks(req.body));
+      Object.assign(next, tidyHistory(req.body));
+      if (Array.isArray(req.body.children)) {
+        next.children = req.body.children.map(c => ({
+          ...rowFields(c),
+          carriedFrom: c.carriedFrom && c.carriedFrom.date ? c.carriedFrom : undefined,
+        }));
+      }
+      return next;
+    });
+    return { ...cur, sections };
+  }, [`sec:${key}`]);
+  if (clash) return res.status(409).json(clash);
   // Learn short forms from the Clerk's corrections to tidied text. Only rows
   // that HAD been tidied and whose text the Clerk has now changed are looked
   // at: a correction to the tidy-up's wording is the signal, nothing else.
@@ -2697,29 +2876,28 @@ router.put('/:id/section', requireAuth, (req, res) => {
     }
   } catch (e) { /* learning is a nicety; never block a save */ }
 
-  const updated = db.mutate('minutes_docs', doc.id, cur => {
-    const sections = (cur.sections || []).map(sec => {
-      if (sec.key !== key) return sec;
-      const next = { ...sec };
-      if (req.body.enabled !== undefined) next.enabled = !!req.body.enabled;
-      if (req.body.subject !== undefined) next.subject = clean(req.body.subject, 200);
-      if (req.body.body !== undefined) next.body = clean(req.body.body, 20000);
-      if (req.body.action !== undefined) next.action = clean(req.body.action, 2000);
-      if (req.body.motions !== undefined) { delete next.motions; Object.assign(next, motionsOf(req.body.motions)); }
-      if (req.body.tidiedWords !== undefined || req.body.handChecked !== undefined) Object.assign(next, tidyMarks(req.body));
-      Object.assign(next, tidyHistory(req.body));
-      if (Array.isArray(req.body.children)) {
-        next.children = req.body.children.map(c => ({
-          ...rowFields(c),
-          carriedFrom: c.carriedFrom && c.carriedFrom.date ? c.carriedFrom : undefined,
-        }));
-      }
-      return next;
-    });
-    return { ...cur, sections };
-  });
-  res.json({ section: (updated.sections || []).find(x => x.key === key) || null });
+  res.json({ section: (updated.sections || []).find(x => x.key === key) || null, rev: PARTS.revOf(updated, `sec:${key}`) });
 });
+
+// Refuse a section, or any of its items, whose text would not fit.
+function rowsTooLong(res, sections) {
+  const pairs = [];
+  (Array.isArray(sections) ? sections : []).forEach(x => [x].concat(Array.isArray(x && x.children) ? x.children : []).forEach(row => {
+    if (!row) return;
+    const name = clean(row.subject, 60) ? `“${clean(row.subject, 60)}”` : 'That item';
+    pairs.push([row.body, name], [row.action, `The Action of ${name}`, 2000]);
+    (Array.isArray(row.motions) ? row.motions : []).forEach(m => pairs.push([m && m.text, `A motion under ${name}`, 2000]));
+  }));
+  return tooLong(res, pairs);
+}
+function reviewsTooLong(res, reviews) {
+  const pairs = [];
+  (Array.isArray(reviews) ? reviews : []).forEach(x => {
+    pairs.push([x && x.note, 'The note on that review']);
+    (Array.isArray(x && x.corrections) ? x.corrections : []).forEach(c => ['was', 'now', 'note'].forEach(k => pairs.push([c && c[k], 'That correction', 2000])));
+  });
+  return tooLong(res, pairs);
+}
 
 // Proceedings merge field by field for the same reason.
 // Each set of minutes reviewed on the night, in the order the Session took
@@ -2733,13 +2911,16 @@ function cleanReviews(list) {
     readBy: clean(r.readBy, 160),
     movedBy: clean(r.movedBy, 160),
     secondedBy: clean(r.secondedBy, 160),
-    note: clean(r.note, 4000),
+    note: clean(r.note, LONG),
     corrections: (Array.isArray(r.corrections) ? r.corrections : []).map(c => ({
       where: clean(c.where, 200),
       ref: clean(c.ref, 12),
       was: clean(c.was, 2000),
       now: clean(c.now, 2000),
       note: clean(c.note, 2000),
+      // Already made in the earlier minutes — while it still says the same.
+      ...(c.applied && clean(c.applied.was, 2000) === clean(c.was, 2000) && clean(c.applied.now, 2000) === clean(c.now, 2000)
+        ? { applied: { was: clean(c.was, 2000), now: clean(c.now, 2000), at: clean(c.applied.at, 40), by: clean(c.applied.by, 120), places: Number(c.applied.places) || 0 } } : {}),
     })).filter(c => c.where || c.was || c.now || c.note),
   })).filter(r => r.date || r.readBy || r.movedBy || r.secondedBy || r.note || r.corrections.length);
 }
@@ -2747,8 +2928,8 @@ function cleanReviews(list) {
 router.put('/:id/reviews', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
+  if (!openForWriting(res, doc)) return;
+  if (reviewsTooLong(res, req.body.reviews)) return;
   const all = roster();
   const reviews = cleanReviews(req.body.reviews).map(r => ({
     ...r,
@@ -2757,21 +2938,27 @@ router.put('/:id/reviews', requireAuth, (req, res) => {
     movedBy: SM.resolveName(all, r.movedBy),
     secondedBy: SM.resolveName(all, r.secondedBy),
   }));
-  const updated = db.mutate('minutes_docs', doc.id, cur => ({ ...cur, reviews }));
-  res.json({ reviews: updated.reviews });
+  const { doc: updated, clash } = changeDoc(req, doc.id, cur => ({ ...cur, reviews }), ['reviews']);
+  if (clash) return res.status(409).json(clash);
+  res.json({ reviews: updated.reviews, rev: PARTS.revOf(updated, 'reviews') });
 });
 
 router.put('/:id/proceedings', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
+  if (!openForWriting(res, doc)) return;
   const patch = (req.body && req.body.proceedings) || {};
+  if (tooLong(res, [[(patch.prayers || {}).note, 'The note on the prayers']]
+    .concat((Array.isArray((patch.prayers || {}).points) ? patch.prayers.points : []).map(x => [x, 'That prayer point', 2000]))
+    .concat((Array.isArray(patch.visitors) ? patch.visitors : []).flatMap(g => [[g && g.details, 'What the visitors said'], [g && g.response, 'The Session’s response'], [g && g.why, 'Why they came', 2000]]
+      .concat((Array.isArray(g && g.events) ? g.events : []).map(e => [e && e.note, 'That arrangement', 2000])))))) return;
+  // Saved whole, so checked like a section; the plain fields merge one by one.
+  const parts = ['visitors', 'prayers', 'chairChanges'].filter(k => patch[k] !== undefined);
   // Whoever is named gets their full name as the roster has it, so a hurried
   // "A. Twum" typed during the meeting prints as Mr Emmanuel Adjei Twum. A name
   // the roster does not recognise is left exactly as it was typed.
   const all = roster();
-  const updated = db.mutate('minutes_docs', doc.id, cur => {
+  const { doc: updated, clash } = changeDoc(req, doc.id, cur => {
     const next = { ...(cur.proceedings || {}) };
     Object.keys(patch).forEach(k => {
       // graceSaid is a tick, not a name — the Grace is said by the meeting
@@ -2790,8 +2977,8 @@ router.put('/:id/proceedings', requireAuth, (req, res) => {
         next[k] = {
           ledBy: SM.resolveName(all, clean(v.ledBy, 120)),
           points: (Array.isArray(v.points) ? v.points : []).slice(0, 40)
-            .map(x => clean(x, 300)).filter(Boolean),
-          note: clean(v.note, 1500),
+            .map(x => clean(x, 2000)).filter(Boolean),
+          note: clean(v.note, LONG),
           ...tidyMarks(v),
         };
         return;
@@ -2817,11 +3004,11 @@ router.put('/:id/proceedings', requireAuth, (req, res) => {
             // '__self__' — they introduced themselves.
             introducedBy: g.introducedBy === '__self__' ? '__self__' : SM.resolveName(all, clean(g.introducedBy, 120)),
             introducedByLinguist: !!g.introducedByLinguist,
-            why: clean(g.why, 400),
+            why: clean(g.why, 2000),
             deceased: clean(g.deceased, 160), relation: clean(g.relation, 60), funeralDetails: clean(g.funeralDetails, 400),
             events: (Array.isArray(g.events) ? g.events : []).slice(0, 8).map(e => ({
               what: clean(e && e.what, 80), date: day(e && e.date), time: clean(e && e.time, 20),
-              venue: clean(e && e.venue, 200), note: clean(e && e.note, 600),
+              venue: clean(e && e.venue, 200), note: clean(e && e.note, 2000),
             })).filter(e => e.what || e.date || e.venue || e.note),
             groom: clean(g.groom, 120), bride: clean(g.bride, 120), weddingDate: day(g.weddingDate),
             marriageCaseId: clean(g.marriageCaseId, 60),
@@ -2836,8 +3023,8 @@ router.put('/:id/proceedings', requireAuth, (req, res) => {
             letterHeading: clean(g.letterHeading, 200),
             letterDate: day(g.letterDate),
             letterPages: Math.max(0, Math.min(50, Number(g.letterPages) || 0)),
-            details: clean(g.details, 3000),
-            response: clean(g.response, 1500), responseIsDecision: !!g.responseIsDecision,
+            details: clean(g.details, LONG),
+            response: clean(g.response, LONG), responseIsDecision: !!g.responseIsDecision,
             withdrew: !!g.withdrew,
             // Prayed for before they left; by a member present (roster form) or a typed name.
             prayedFor: !!g.prayedFor,
@@ -2852,8 +3039,11 @@ router.put('/:id/proceedings', requireAuth, (req, res) => {
         : v;
     });
     return { ...cur, proceedings: next };
-  });
-  res.json({ proceedings: updated.proceedings });
+  }, parts);
+  if (clash) return res.status(409).json(clash);
+  const revs = {};
+  parts.forEach(k => { revs[k] = PARTS.revOf(updated, k); });
+  res.json({ proceedings: updated.proceedings, revs });
 });
 
 // The agenda drives the minutes, in one direction only:
@@ -2897,13 +3087,16 @@ router.get('/:id/agenda-sync', requireAuth, (req, res) => {
 router.post('/:id/agenda-sync', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
+  if (!openForWriting(res, doc)) return;
 
   const diff = agendaDiff(doc);
-  if (!diff.add.length) return res.json({ added: 0, orphans: diff.orphans, sections: doc.sections });
+  if (!diff.add.length) return res.json({ added: 0, orphans: diff.orphans, sections: doc.sections, revs: PARTS.revsOf(doc) });
 
-  const updated = db.mutate('minutes_docs', doc.id, cur => {
+  // `was`: each part before this, so a page in the middle of a section can tell
+  // these additions from somebody else's changes.
+  let was = {};
+  const { doc: updated } = changeDoc(req, doc.id, cur => {
+    was = PARTS.revsOf(cur);
     const sections = SM.seedSectionsFromAgenda(
       cur.sections && cur.sections.length ? cur.sections : SM.newSections(), cur.agenda || []);
     return { ...cur, sections, seededFromAgenda: true };
@@ -2915,6 +3108,8 @@ router.post('/:id/agenda-sync', requireAuth, (req, res) => {
     added: diff.add.length, items: diff.add,
     orphans: SM.orphanedFromAgenda(updated.sections, updated.agenda || []),
     sections: updated.sections,
+    revs: PARTS.revsOf(updated),
+    was,
   });
 });
 
@@ -2929,8 +3124,7 @@ router.post('/:id/agenda-sync', requireAuth, (req, res) => {
 router.post('/:id/seed-from-agenda', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  if (doc.locked) return res.status(400).json({ error: 'These minutes have been adopted and can no longer be altered.' });
+  if (!openForWriting(res, doc)) return;
 
   const auto = req.body && req.body.auto === true;
   if (auto && (doc.seededFromAgenda || !(doc.agenda || []).length)) {
@@ -2941,7 +3135,7 @@ router.post('/:id/seed-from-agenda', requireAuth, (req, res) => {
     doc.sections && doc.sections.length ? doc.sections : SM.newSections(), doc.agenda || []);
   const patch = { sections };
   if (auto) patch.seededFromAgenda = true;
-  const saved = db.update('minutes_docs', doc.id, patch);
+  const { doc: saved } = changeDoc(req, doc.id, cur => ({ ...cur, ...patch }));
   res.json({ ...saved, seeded: JSON.stringify(sections) !== before });
 });
 
@@ -2950,7 +3144,8 @@ router.post('/:id/seed-from-agenda', requireAuth, (req, res) => {
 router.post('/:id/pull-attendance', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
+  if (!openForWriting(res, doc)) return;
+  if (doc.roll && doc.roll.locked) return res.status(400).json({ error: 'The attendance is confirmed and locked. Unlock it first to make a correction.' });
   const meetingId = Number(req.body.meetingId) || doc.meetingId;
   const meeting = meetingId ? db.findById('meetings', meetingId) : null;
   if (!meeting || !meeting.attendance || !meeting.attendance.locked) {
@@ -2966,17 +3161,18 @@ router.post('/:id/pull-attendance', requireAuth, (req, res) => {
   const apologyIds = map(meeting.attendance.apologyMemberIds).filter(i => !presentIds.includes(i));
   const known = new Set([...presentIds, ...apologyIds]);
   const absentIds = roster().map(m => m.id).filter(i => !known.has(i));
-  const updated = db.update('minutes_docs', doc.id, {
-    meetingId,
-    roll: { ...(doc.roll || {}), presentIds, apologyIds, absentIds },
-  });
-  res.json({ doc: updated, matched: presentIds.length + apologyIds.length });
+  const { doc: updated } = changeDoc(req, doc.id, cur => ({
+    ...cur,
+    meetingId: cur.meetingId || meetingId,
+    roll: { ...(cur.roll || {}), presentIds, apologyIds, absentIds },
+  }));
+  res.json({ doc: updated, revs: PARTS.revsOf(updated), matched: presentIds.length + apologyIds.length });
 });
 
 router.post('/:id/finalise', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
+  if (!openForWriting(res, doc)) return;
   const updated = db.update('minutes_docs', doc.id, { status: 'final', finalisedBy: actor(req).userName, finalisedAt: new Date().toISOString() });
   logActivity({ ...actor(req), action: 'Finalised Session minutes', entityType: 'minutes', entityId: doc.id, entityLabel: doc.date });
   res.json(updated);
@@ -2985,14 +3181,27 @@ router.post('/:id/finalise', requireAuth, (req, res) => {
 router.delete('/:id', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
+  // A signed or final record is not deleted: reopen it first, if it can be.
+  if (!openForWriting(res, doc)) return;
+  let sentBack = 0;
   correspondenceFor(doc.id).forEach(c => {
+    // A letter the office scanned in is the congregation's, not these minutes':
+    // it goes back to wait for the next meeting.
+    if (c.fromInbox) {
+      db.update('correspondence', c.id, { minutesId: null, status: 'session', order: 0, returnedFrom: { minutesId: doc.id, date: doc.date } });
+      sentBack += 1;
+      return;
+    }
     unlinkPages(c);
     db.remove('correspondence', c.id);
   });
+  // Its entry on the Meetings page would go on sending reminders. Cancelled
+  // quietly: nobody is written to.
+  linkedMeetings(doc).filter(m => m.status !== 'cancelled' && !(m.attendance && m.attendance.locked))
+    .forEach(m => db.update('meetings', m.id, { status: 'cancelled' }));
   db.remove('minutes_docs', doc.id);
   logActivity({ ...actor(req), action: 'Deleted Session minutes', entityType: 'minutes', entityId: doc.id, entityLabel: doc.date });
-  res.json({ ok: true });
+  res.json({ ok: true, lettersSentBack: sentBack });
 });
 
 // ---------------------------------------------------- correspondence inbox ----
@@ -3013,15 +3222,24 @@ function nextSessionDate() {
   const ahead = db.findAll('minutes_docs').map(d => String(d.date || '')).filter(d => d >= today).sort();
   return ahead[0] || '';
 }
-function inboxView(c, dates) {
-  return { ...c, status: letterStatus(c), pages: pagesOf(c).length, meetingDate: (dates && dates[c.minutesId]) || '' };
+// Someone who only looks after the inbox sees the letters, not what the Session
+// did with them: its deliberation always, and the Action once the letter has
+// been before it, are left out unless they may read the minutes.
+function letterFor(req, c) {
+  if (!c || canView(req)) return c;
+  const { deliberation, delibTidiedWords, delibHandChecked, ...rest } = c;
+  if (rest.minutesId || rest.returnedFrom) rest.action = '';
+  return rest;
+}
+function inboxView(req, c, dates) {
+  return { ...letterFor(req, c), status: letterStatus(c), pages: pagesOf(c).length, meetingDate: (dates && dates[c.minutesId]) || '' };
 }
 
 router.get('/correspondence/inbox', requireAuth, (req, res) => {
   if (!canIntake(req)) return res.status(403).json({ error: 'You do not have access to the correspondence inbox.' });
   const dates = {};
   db.findAll('minutes_docs').forEach(d => { dates[d.id] = d.date; });
-  const all = db.findAll('correspondence').map(c => inboxView(c, dates));
+  const all = db.findAll('correspondence').map(c => inboxView(req, c, dates));
   const waiting = all.filter(c => c.status !== 'tabled')
     .sort((a, b) => String(a.receivedOn || '').localeCompare(String(b.receivedOn || '')) || a.id - b.id);
   const tabled = all.filter(c => c.status === 'tabled' && c.fromInbox)
@@ -3055,7 +3273,7 @@ router.post('/correspondence/inbox', requireAuth, (req, res) => {
       addedBy: actor(req).userName,
     });
     logActivity({ ...actor(req), action: 'Scanned in a letter', entityType: 'correspondence', entityId: rec.id, entityLabel: rec.heading });
-    res.status(201).json(inboxView(rec));
+    res.status(201).json(inboxView(req, rec));
   });
 });
 
@@ -3071,7 +3289,7 @@ router.post('/correspondence/:cid/sort', requireAuth, (req, res) => {
   if (to === 'handled') patch.handledNote = clean(req.body.note, 500);
   const updated = db.update('correspondence', rec.id, patch);
   logActivity({ ...actor(req), action: to === 'handled' ? 'Handled a letter without the Session' : to === 'session' ? 'Sent a letter to the Session' : 'Returned a letter to the inbox', entityType: 'correspondence', entityId: rec.id, entityLabel: rec.heading });
-  res.json(inboxView(updated));
+  res.json(inboxView(req, updated));
 });
 
 // Bring letters from the inbox into these minutes. They join after any letter
@@ -3079,8 +3297,7 @@ router.post('/correspondence/:cid/sort', requireAuth, (req, res) => {
 router.post('/:id/correspondence/bring', requireAuth, (req, res) => {
   if (!requireEdit(req, res)) return;
   const doc = db.findById('minutes_docs', req.params.id);
-  if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
-  if (doc.locked || doc.status === 'final') return res.status(400).json({ error: 'These minutes are final. Reopen them before bringing in letters.' });
+  if (!openForWriting(res, doc)) return;
   const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(Number).filter(Boolean))];
   const picked = ids.map(i => db.findById('correspondence', i)).filter(c => c && !c.minutesId)
     .sort((a, b) => String(a.receivedOn || '').localeCompare(String(b.receivedOn || '')) || a.id - b.id);
@@ -3102,13 +3319,13 @@ router.post('/correspondence/:cid/return', requireAuth, (req, res) => {
   if (!rec) return res.status(404).json({ error: 'Correspondence not found.' });
   const doc = rec.minutesId && db.findById('minutes_docs', rec.minutesId);
   if (!doc) return res.status(400).json({ error: 'That letter is not in any minutes.' });
-  if (doc.locked || doc.status === 'final') return res.status(400).json({ error: 'Those minutes are final — the letter stays where it was read.' });
+  if (doc.locked || doc.status === 'final') return res.status(423).json({ error: 'Those minutes are final — the letter stays where it was read.' });
   const updated = db.update('correspondence', rec.id, {
     minutesId: null, status: 'session', order: 0,
     returnedFrom: { minutesId: doc.id, date: doc.date },
   });
   logActivity({ ...actor(req), action: 'Sent a letter back to the inbox', entityType: 'correspondence', entityId: rec.id, entityLabel: rec.heading });
-  res.json(inboxView(updated));
+  res.json(inboxView(req, updated));
 });
 
 // -------------------------------------------------------- correspondence ----
@@ -3144,7 +3361,7 @@ router.get('/correspondence/export', requireAuth, async (req, res) => {
   }
   const dates = {};
   db.findAll('minutes_docs').forEach(d => { dates[d.id] = d.date; });
-  const view = c => ({ ...inboxView(c, dates), pageCount: pagesOf(c).length, files: pagesOf(c) });
+  const view = c => ({ ...inboxView(req, c, dates), pageCount: pagesOf(c).length, files: pagesOf(c) });
   const byReceived = (a, b) => String(a.receivedOn || '').localeCompare(String(b.receivedOn || '')) || a.id - b.id;
   let letters = [], title = 'Correspondence', subtitle = '', stem = 'Correspondence';
   const VIEW_TITLE = { new: 'Letters to be sorted', session: 'Letters for the Session', handled: 'Letters handled without the Session', tabled: 'Letters brought into minutes', all: 'All letters in the inbox' };
@@ -3226,7 +3443,8 @@ router.post('/:id/correspondence', requireAuth, (req, res) => {
   upload.array('letter', MAX_PAGES)(req, res, (err) => {
     if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'One of those files is larger than 12 MB.' : err.message });
     const doc = db.findById('minutes_docs', req.params.id);
-    if (!doc) return res.status(404).json({ error: 'Minutes not found.' });
+    if (!openForWriting(res, doc)) return;
+    if (tooLong(res, [[req.body.summary, 'The summary']])) return;
     // A letter may be opened as an empty entry and filled in afterwards, so a
     // heading is not demanded up front — only that it has one by the time the
     // minutes are produced.
@@ -3237,8 +3455,8 @@ router.post('/:id/correspondence', requireAuth, (req, res) => {
     const rec = db.insert('correspondence', {
       minutesId: doc.id,
       heading,
-      summary: clean(req.body.summary, 4000),
-      action: clean(req.body.action, 60),
+      summary: clean(req.body.summary, LONG),
+      action: clean(req.body.action, 200),
       from: clean(req.body.from, 200),
       letterDate: /^\d{4}-\d{2}-\d{2}$/.test(clean(req.body.letterDate, 10)) ? clean(req.body.letterDate, 10) : '',
       draftedByAi: req.body.draftedByAi === 'true' || req.body.draftedByAi === true,
@@ -3298,7 +3516,8 @@ router.post('/correspondence/:cid/visitors-read', requireAuth, async (req, res) 
     if (!sameMeeting) return res.json({ read, letter: rec });
     if ((!rec.heading || /^(new correspondence|letter from visitors)$/i.test(rec.heading)) && read.heading) patch.heading = read.heading;
     if (!String(rec.summary || '').trim() && read.summary) { patch.summary = read.summary; patch.draftedByAi = true; }
-    const letter = Object.keys(patch).length ? db.update('correspondence', rec.id, patch) : rec;
+    const kept = rec.minutesId && db.findById('minutes_docs', rec.minutesId);
+    const letter = Object.keys(patch).length && !(kept && (kept.locked || kept.status === 'final')) ? db.update('correspondence', rec.id, patch) : rec;
     res.json({ read, letter });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message || 'Could not read the letter.' });
@@ -3310,6 +3529,7 @@ router.post('/correspondence/:cid/pages', requireAuth, (req, res) => {
   const pre = db.findById('correspondence', req.params.cid);
   if (!pre) return res.status(404).json({ error: 'Correspondence not found.' });
   if (!requireLetterEdit(req, res, pre)) return;
+  if (!letterOpen(res, pre)) return;
   upload.array('letter', MAX_PAGES)(req, res, (err) => {
     if (err) return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'One of those files is larger than 12 MB.' : err.message });
     const rec = db.findById('correspondence', req.params.cid);
@@ -3321,7 +3541,7 @@ router.post('/correspondence/:cid/pages', requireAuth, (req, res) => {
       return res.status(400).json({ error: `A letter can hold at most ${MAX_PAGES} pages.` });
     }
     const files = existing.concat(storePages(req.files, `corr-${rec.minutesId || 'inbox'}`));
-    res.json(db.update('correspondence', rec.id, { files, file: files[0] || null }));
+    res.json(letterFor(req, db.update('correspondence', rec.id, { files, file: files[0] || null })));
   });
 });
 
@@ -3330,25 +3550,28 @@ router.delete('/correspondence/:cid/pages/:idx', requireAuth, (req, res) => {
   const rec = db.findById('correspondence', req.params.cid);
   if (!rec) return res.status(404).json({ error: 'Correspondence not found.' });
   if (!requireLetterEdit(req, res, rec)) return;
+  if (!letterOpen(res, rec)) return;
   const files = pagesOf(rec).slice();
   const i = Number(req.params.idx);
   if (!files[i]) return res.status(404).json({ error: 'That page was not found.' });
   try { fs.unlinkSync(path.join(FILES_DIR, path.basename(files[i].filename))); } catch (e) {}
   files.splice(i, 1);
-  res.json(db.update('correspondence', rec.id, { files, file: files[0] || null }));
+  res.json(letterFor(req, db.update('correspondence', rec.id, { files, file: files[0] || null })));
 });
 
 router.put('/correspondence/:cid', requireAuth, (req, res) => {
   const rec = db.findById('correspondence', req.params.cid);
   if (!rec) return res.status(404).json({ error: 'Correspondence not found.' });
   if (!requireLetterEdit(req, res, rec)) return;
+  if (!letterOpen(res, rec)) return;
+  if (tooLong(res, [[req.body.summary, 'The summary'], [req.body.deliberation, 'What the Session said'], [req.body.action, 'The Action', 200]])) return;
   const patch = {};
   ['heading', 'from', 'action', 'actionSuggested'].forEach(k => { if (req.body[k] !== undefined) patch[k] = clean(req.body[k], 200); });
-  if (req.body.summary !== undefined) patch.summary = clean(req.body.summary, 4000);
+  if (req.body.summary !== undefined) patch.summary = clean(req.body.summary, LONG);
   // What the Session said when the letter was read. Kept apart from the summary
   // while editing — the drafting rewrites the summary and must never touch this
   // — but printed as a continuation of the same paragraph.
-  if (req.body.deliberation !== undefined) patch.deliberation = clean(req.body.deliberation, 4000);
+  if (req.body.deliberation !== undefined && canEdit(req)) patch.deliberation = clean(req.body.deliberation, LONG);
   // Tidy marks for "What the Session said" — see tidyMarks. Never printed.
   if (req.body.delibTidiedWords !== undefined) patch.delibTidiedWords = tidyMarks({ tidiedWords: req.body.delibTidiedWords }).tidiedWords;
   if (req.body.delibHandChecked !== undefined) patch.delibHandChecked = !!req.body.delibHandChecked;
@@ -3363,13 +3586,14 @@ router.put('/correspondence/:cid', requireAuth, (req, res) => {
     patch[k] = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
   });
   if (req.body.order !== undefined) patch.order = Number(req.body.order) || rec.order;
-  res.json(db.update('correspondence', rec.id, patch));
+  res.json(letterFor(req, db.update('correspondence', rec.id, patch)));
 });
 
 router.delete('/correspondence/:cid', requireAuth, (req, res) => {
   const rec = db.findById('correspondence', req.params.cid);
   if (!rec) return res.status(404).json({ error: 'Correspondence not found.' });
   if (!requireLetterEdit(req, res, rec)) return;
+  if (!letterOpen(res, rec)) return;
   unlinkPages(rec);
   db.remove('correspondence', rec.id);
   res.json({ ok: true });
@@ -3709,6 +3933,9 @@ function clearDefaultActions() {
 setImmediate(clearDefaultActions);
 
 module.exports = router;
+// Who may read the Session's papers — for routes/meetings.js, whose entry for a
+// Session meeting carries its agenda.
+module.exports.canView = canView;
 module.exports._attendanceList = attendanceList;
 // For the Home page (routes/home.js): the same rules this file uses, so Home
 // never shows a Session item to someone the Session pages would turn away.

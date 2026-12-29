@@ -2,6 +2,8 @@
 let me, activities = [], goals = [], committees = [], groups = [];
 let currentEntity = null; // {type, id, code, name}
 let editingId = null;
+// One year's plan at a time: the active year, or the one chosen at the top.
+let viewYear = null, planSeq = 0;
 
 function canPlan() {
   if (!me) return false;
@@ -21,11 +23,25 @@ function entityLabel(a) {
 }
 
 async function load() {
-  [committees, groups, goals] = await Promise.all([
+  try { await loadAll(); } catch (e) { showProblem(e); }
+}
+function showProblem(e) {
+  document.getElementById('planBody').innerHTML = `<div class="card"><p class="sub">The plan could not be shown: ${esc(e.message)}</p></div>`;
+}
+async function loadAll() {
+  let years;
+  [committees, groups, years] = await Promise.all([
     api('/setup/committees').catch(() => []),
     api('/setup/groups').catch(() => []),
-    api('/setup/goals'),
+    api('/setup/years').catch(() => []),
   ]);
+  if (!viewYear) {
+    viewYear = (years.find(y => y.active) || years[0] || { year: new Date().getFullYear() }).year;
+    const sel = document.getElementById('yearFilter');
+    sel.innerHTML = (years.length ? years : [{ year: viewYear, active: true }]).map(y => `<option value="${y.year}">${y.year}${y.active ? ' (active)' : ''}</option>`).join('');
+    sel.value = String(viewYear);
+    sel.onchange = () => { viewYear = Number(sel.value); loadActivities().catch(showProblem); };
+  }
 
   const filter = document.getElementById('entityFilter');
   if (isElevated(me) || (me.permissions || []).includes('congregation.view')) {
@@ -47,13 +63,20 @@ async function load() {
     currentEntity = { type: window.myEntity.type, id: Number(window.myEntity.id), code: window.myEntity.code, name: window.myEntity.name };
     const h1 = document.querySelector('.page-header h1');
     if (h1) h1.textContent = `${currentEntity.name} — Annual Plan`;
+  } else {
+    document.getElementById('addBtn').style.display = 'none';
+    document.getElementById('planBody').innerHTML = '<div class="card"><p class="sub">Your account is not attached to a committee or group, so there is no plan to show.</p></div>';
+    return;
   }
   await loadActivities();
 }
 
 async function loadActivities() {
-  const q = currentEntity ? `?entityType=${currentEntity.type}&entityId=${currentEntity.id}` : '';
-  activities = await api('/planning/activities' + q);
+  const seq = ++planSeq;
+  const q = currentEntity ? `&entityType=${currentEntity.type}&entityId=${currentEntity.id}` : '';
+  const got = await Promise.all([api(`/planning/activities?year=${viewYear}${q}`), api(`/setup/goals?year=${viewYear}`)]);
+  if (seq !== planSeq) return; // another year or committee has been chosen
+  [activities, goals] = got;
   render();
 }
 
@@ -63,22 +86,24 @@ function myGoals() {
 }
 
 function render() {
-  const linked = activities.filter(a => a.goalId);
+  // An activity filed under a goal of another year is under none of these.
+  const goalIds = new Set(myGoals().map(g => g.id));
+  const linked = activities.filter(a => goalIds.has(a.goalId));
   const cost = activities.reduce((n, a) => n + (a.annualCost || 0), 0);
   document.getElementById('statActs').textContent = activities.length;
   document.getElementById('statLinked').textContent = linked.length;
   document.getElementById('statUnlinked').textContent = activities.length - linked.length;
   document.getElementById('statCost').textContent = cost.toLocaleString();
   document.getElementById('countLabel').textContent = currentEntity
-    ? `${currentEntity.name} · ${new Date().getFullYear()} plan` : '';
+    ? `${currentEntity.name} · ${viewYear} plan` : '';
 
   const body = document.getElementById('planBody');
   const gl = myGoals();
   const sections = [];
 
-  const unassigned = activities.filter(a => !a.goalId);
+  const unassigned = activities.filter(a => !goalIds.has(a.goalId));
   if (unassigned.length) {
-    sections.push(card('⚠ Not yet linked to a goal — imported from the Excel plan; edit each one to choose its goal', unassigned, true));
+    sections.push(card(`⚠ Not yet linked to a ${viewYear} goal — edit each one to choose its goal`, unassigned, true));
   }
   gl.forEach(g => {
     const list = activities.filter(a => a.goalId === g.id);
@@ -86,7 +111,7 @@ function render() {
       sections.push(card(`${g.code} — ${g.description}`, list, false, g.id));
     }
   });
-  body.innerHTML = sections.join('') || '<div class="card"><p class="sub">No goals found for this committee/group.</p></div>';
+  body.innerHTML = sections.join('') || `<div class="card"><p class="sub">No ${viewYear} goals for this committee/group.</p></div>`;
 }
 
 function card(title, list, warn, goalId) {
@@ -108,7 +133,9 @@ function card(title, list, warn, goalId) {
 }
 
 function goalOptions(selected) {
-  return '<option value="">— choose a goal —</option>' + myGoals()
+  // Keep a link to a goal that is not on this year's list, unless it is changed.
+  const other = selected && !myGoals().some(g => g.id === Number(selected)) ? `<option value="${Number(selected)}" selected>— the goal it is filed under now (another year) —</option>` : '';
+  return '<option value="">— choose a goal —</option>' + other + myGoals()
     .map(g => `<option value="${g.id}" ${Number(selected) === g.id ? 'selected' : ''}>${esc(g.code)} — ${esc(g.description.slice(0, 60))}</option>`).join('');
 }
 
@@ -145,7 +172,7 @@ document.getElementById('actForm').addEventListener('submit', async e => {
   };
   try {
     if (editingId) await api(`/planning/activities/${editingId}`, { method: 'PUT', body });
-    else await api('/planning/activities', { method: 'POST', body: { ...body, entityType: currentEntity.type, entityId: currentEntity.id } });
+    else await api('/planning/activities', { method: 'POST', body: { ...body, year: viewYear, entityType: currentEntity.type, entityId: currentEntity.id } });
     toast('Saved');
     document.getElementById('actOverlay').style.display = 'none';
     loadActivities();
@@ -157,18 +184,19 @@ document.getElementById('entityFilter').onchange = e => {
   const list = type === 'committee' ? committees : groups;
   const rec = list.find(x => x.id === Number(id));
   currentEntity = { type, id: Number(id), code: type === 'congregation' ? 'OG' : (rec ? rec.code : null), name: rec ? rec.name : 'Congregation (Overarching)' };
-  loadActivities();
+  loadActivities().catch(showProblem);
 };
 document.getElementById('actCancelBtn').onclick = () => document.getElementById('actOverlay').style.display = 'none';
 document.getElementById('addBtn').onclick = () => {
   editingId = null;
-  document.getElementById('actTitle').textContent = 'Add activity';
+  document.getElementById('actTitle').textContent = `Add activity to the ${viewYear} plan`;
   document.getElementById('actForm').reset();
   document.getElementById('aGoal').innerHTML = goalOptions(null);
   document.getElementById('actOverlay').style.display = 'flex';
 };
 
 requireAuthAndRenderShell().then(u => {
+  if (!u) return;
   me = u;
   if (canPlan()) document.getElementById('addBtn').style.display = '';
   load();

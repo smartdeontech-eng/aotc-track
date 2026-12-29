@@ -1,41 +1,77 @@
 // Reports page (Phase 4).
 let me, committees = [], groups = [];
-let quarter = Math.min(4, Math.floor(new Date().getMonth() / 3) + 1);
+let year = null, quarter = null;
 let currentEntity = null;
+let loadSeq = 0;
 
 function qs() {
   const e = currentEntity ? `&entityType=${currentEntity.type}&entityId=${currentEntity.id}` : '';
-  return `?quarter=${quarter}${e}`;
+  return `?year=${year}&quarter=${quarter}${e}`;
+}
+
+// Who may do what here. Must match the server (routes/reports.js), or a button
+// opens a page that only says "you have not been given permission":
+//   see everyone's   canViewAll() in utils/scope.js
+//   make a report    reports.generate
+//   save the notes   entry.manage, for their own body - or anyone's, for an
+//                    administrator, the Session Clerk or congregation.manage
+const may = p => isElevated(me) || (me.permissions || []).includes(p);
+const seesAll = () => may('congregation.view') || may('approvals.manage');
+const canGenerate = () => !!currentEntity && may('reports.generate');
+function canSaveNotes() {
+  if (!currentEntity || !may('entry.manage')) return false;
+  const own = me.entity && me.entity.type === currentEntity.type && Number(me.entity.id) === Number(currentEntity.id);
+  return own || may('approvals.manage') || (me.permissions || []).includes('congregation.manage');
+}
+function paintRights() {
+  const show = (id, on) => { document.getElementById(id).style.display = on ? '' : 'none'; };
+  ['pdfBtn', 'wordBtn', 'genNote', 'confPdfBtn'].forEach(id => show(id, canGenerate()));
+  show('confSaveBtn', canSaveNotes());
+  ['cfPreamble', 'cfAchievements', 'cfChallenges', 'cfFocus'].forEach(id => { document.getElementById(id).disabled = !canSaveNotes(); });
 }
 
 async function load() {
+  const seq = ++loadSeq;
+  document.getElementById('yearFilter').value = String(year);
+  paintRights();
+  document.getElementById('confTitle').textContent = `Congregational Conference report ${year} (annual)`;
+  document.getElementById('congTitle').textContent = `Congregational report & District submission — Q${quarter} ${year}`;
   document.querySelectorAll('#quarterToggle button').forEach(b => b.classList.toggle('active', Number(b.dataset.q) === quarter));
   try {
     const d = await api('/reports/data' + qs());
+    if (seq !== loadSeq) return;
     document.getElementById('genTitle').textContent = `${d.entity.name} — ${d.ordinal} Quarter Report ${d.year}`;
-    document.getElementById('genStatus').textContent = d.submission
-      ? `✓ Q${d.quarter} data was submitted & locked by ${d.submission.submittedBy} — this will be a FINAL report.`
-      : `Q${d.quarter} data has not been submitted yet — this will be a DRAFT report (you can still generate it).`;
+    // Open again for changes (a change window, or an admin unlock) is not final.
+    const sub = d.submission;
+    const open = sub && (sub.status !== 'submitted' || (sub.reopenedUntil && new Date(sub.reopenedUntil) > new Date()));
+    const name = `Q${d.quarter} ${d.year}`;
+    const can = canGenerate();
+    document.getElementById('genStatus').textContent = sub && !open
+      ? `✓ ${name} was submitted & locked by ${sub.submittedBy}${can ? ' — this will be a FINAL report' : ''}.`
+      : open ? `${name} was submitted by ${sub.submittedBy} and is open again for changes${can ? ' — this will be a DRAFT report' : ''}.`
+      : `${name} has not been submitted yet${can ? ' — this will be a DRAFT report (you can still generate it)' : ''}.`;
     document.getElementById('countLabel').textContent = `${d.entity.name} · reports & archive`;
   } catch (e) {
+    if (seq !== loadSeq) return;
+    document.getElementById('genTitle').textContent = `Q${quarter} ${year} report`;
     document.getElementById('genStatus').textContent = e.message;
   }
   loadHistory();
   loadConference();
-  loadBoard();
+  loadBoard(year);
 }
 
 async function loadHistory() {
   const list = await api('/reports/history').catch(() => []);
   const mine = currentEntity ? list.filter(r => r.entityType === currentEntity.type && Number(r.entityId) === Number(currentEntity.id)) : list;
   document.getElementById('historyRows').innerHTML = mine.map(r => `<tr>
-    <td>${esc(r.entityName)} — Q${r.quarter} ${r.year}${r.submittedAtGeneration ? ' <span class="badge badge-done">final</span>' : ' <span class="badge badge-progress">draft</span>'}</td>
+    <td>${esc(r.entityName)} — ${r.quarter ? `Q${r.quarter}` : 'Conference report'} ${r.year}${!r.quarter || r.entityType === 'congregation' ? '' : r.submittedAtGeneration ? ' <span class="badge badge-done">final</span>' : ' <span class="badge badge-progress">draft</span>'}</td>
     <td class="mono">v${r.version}</td>
     <td>${esc(r.generatedBy)}</td>
     <td>${fmtDate(r.generatedAt)}</td>
-    <td class="mono">${r.filename.endsWith('.pdf') ? 'PDF' : 'Word'}</td>
+    <td class="mono">${r.filename.endsWith('.pdf') ? 'PDF' : r.filename.endsWith('.xlsx') ? 'Excel' : 'Word'}</td>
     <td><a class="btn btn-secondary btn-sm" href="/api/reports/download/${r.id}" ${r.filename.endsWith('.pdf') ? 'target="_blank"' : ''}>${r.filename.endsWith('.pdf') ? 'View' : 'Download'}</a></td>
-  </tr>`).join('') || '<tr><td colspan="5" class="sub">No reports generated yet.</td></tr>';
+  </tr>`).join('') || '<tr><td colspan="6" class="sub">No reports generated yet.</td></tr>';
 }
 
 document.getElementById('pdfBtn').onclick = () => {
@@ -43,16 +79,25 @@ document.getElementById('pdfBtn').onclick = () => {
   setTimeout(loadHistory, 1500);
 };
 // ---- Conference notes + PDF ----
+// Whose notes, for which year, are in the boxes: Save writes to exactly that,
+// never to a committee or year picked since and still loading.
+let notesFor = null;
 async function loadConference() {
+  const card = document.getElementById('confCard');
+  if (!currentEntity) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  const seq = loadSeq;
+  notesFor = null;
   try {
-    const entQ = currentEntity ? `?entityType=${currentEntity.type}&entityId=${currentEntity.id}` : '?';
     const [notes, goals] = await Promise.all([
-      api('/reports/conference-notes' + entQ.replace('?&', '?')),
-      api('/setup/goals' + (currentEntity && (isElevated(me) || (me.permissions || []).includes('congregation.view')) ? `?ownerCode=` : '')),
+      api('/reports/conference-notes' + qs()),
+      api(`/setup/goals?year=${year}`),
     ]);
+    if (seq !== loadSeq) return;
+    notesFor = { year, entityType: currentEntity.type, entityId: currentEntity.id };
     // goals for current entity
     let entGoals = goals;
-    if (currentEntity && (isElevated(me) || (me.permissions || []).includes('congregation.view'))) {
+    if (seesAll()) {
       const list = currentEntity.type === 'committee' ? committees : groups;
       const rec = list.find(x => x.id === Number(currentEntity.id));
       entGoals = goals.filter(g => rec && g.ownerCode === rec.code);
@@ -65,12 +110,15 @@ async function loadConference() {
     document.getElementById('cfGoals').innerHTML = entGoals.map(g => `
       <div style="border:1px solid var(--rule); border-radius:8px; padding:10px 12px; margin-bottom:10px;">
         <p style="margin:0 0 6px;"><b class="mono">${esc(g.code)}</b> <span class="sub">${esc(g.description.slice(0, 90))}</span></p>
-        <div class="field"><label>Performance narrative</label><textarea data-gperf="${g.id}" rows="2">${esc((gn[g.id] || {}).performance || '')}</textarea></div>
-        <div class="field"><label>Way forward</label><textarea data-gway="${g.id}" rows="1">${esc((gn[g.id] || {}).wayForward || '')}</textarea></div>
-      </div>`).join('') || '<p class="sub">No goals found.</p>';
-  } catch (e) { /* scoped users without access */ }
+        <div class="field"><label>Performance narrative</label><textarea data-gperf="${g.id}" rows="2"${canSaveNotes() ? '' : ' disabled'}>${esc((gn[g.id] || {}).performance || '')}</textarea></div>
+        <div class="field"><label>Way forward</label><textarea data-gway="${g.id}" rows="1"${canSaveNotes() ? '' : ' disabled'}>${esc((gn[g.id] || {}).wayForward || '')}</textarea></div>
+      </div>`).join('') || `<p class="sub">No goals for ${year}.</p>`;
+  } catch (e) {
+    if (seq === loadSeq) document.getElementById('cfGoals').innerHTML = `<p class="sub">The conference notes could not be shown: ${esc(e.message)}</p>`;
+  }
 }
 document.getElementById('confSaveBtn').onclick = async () => {
+  if (!notesFor) { toast('The notes are still loading. Try again in a moment.', true); return; }
   const goalNotes = {};
   document.querySelectorAll('[data-gperf]').forEach(el => {
     const id = el.dataset.gperf;
@@ -89,14 +137,13 @@ document.getElementById('confSaveBtn').onclick = async () => {
       challenges: document.getElementById('cfChallenges').value,
       emergingFocus: document.getElementById('cfFocus').value,
       goalNotes,
-      ...(currentEntity ? { entityType: currentEntity.type, entityId: currentEntity.id } : {}),
+      ...notesFor,
     } });
     toast('Conference notes saved');
   } catch (e) { toast(e.message, true); }
 };
 document.getElementById('confPdfBtn').onclick = () => {
-  const entQ = currentEntity ? `&entityType=${currentEntity.type}&entityId=${currentEntity.id}` : '';
-  window.open(`/api/reports/conference/pdf?x=1${entQ}`, '_blank');
+  window.open('/api/reports/conference/pdf' + qs(), '_blank');
   setTimeout(loadHistory, 1500);
 };
 
@@ -106,19 +153,25 @@ document.getElementById('wordBtn').onclick = () => {
 };
 
 document.querySelectorAll('#quarterToggle button').forEach(b => b.onclick = () => { quarter = Number(b.dataset.q); load(); });
+document.getElementById('yearFilter').onchange = e => { year = Number(e.target.value); load(); };
 
 requireAuthAndRenderShell().then(async u => {
+  if (!u) return;
   me = u;
   const clerkish = isElevated(me) || (me.permissions || []).includes('approvals.manage');
   if (clerkish) {
     document.getElementById('congCard').style.display = '';
-    document.getElementById('congPdfBtn').onclick = () => { window.open(`/api/reports/congregation/pdf?quarter=${quarter}`, '_blank'); setTimeout(loadHistory, 1500); };
-    document.getElementById('congWordBtn').onclick = () => { window.location.href = `/api/reports/congregation/docx?quarter=${quarter}`; setTimeout(loadHistory, 1500); };
-    document.getElementById('congExcelBtn').onclick = () => { window.location.href = `/api/reports/district-excel?quarter=${quarter}`; setTimeout(loadHistory, 1500); };
+    document.getElementById('congPdfBtn').onclick = () => { window.open(`/api/reports/congregation/pdf?year=${year}&quarter=${quarter}`, '_blank'); setTimeout(loadHistory, 1500); };
+    document.getElementById('congWordBtn').onclick = () => { window.location.href = `/api/reports/congregation/docx?year=${year}&quarter=${quarter}`; setTimeout(loadHistory, 1500); };
+    document.getElementById('congExcelBtn').onclick = () => { window.location.href = `/api/reports/district-excel?year=${year}&quarter=${quarter}`; setTimeout(loadHistory, 1500); };
   }
-  [committees, groups] = await Promise.all([api('/setup/committees').catch(() => []), api('/setup/groups').catch(() => [])]);
+  let yearRows;
+  [committees, groups, yearRows] = await Promise.all([api('/setup/committees').catch(() => []), api('/setup/groups').catch(() => []), api('/setup/years').catch(() => [])]);
+  // Early in January this is still Q4 of last year, until its report is due.
+  ({ year, quarter } = ReportFigures.reportPeriod(new Date(), yearRows.map(y => y.year), (yearRows.find(y => y.active) || {}).year));
+  document.getElementById('yearFilter').innerHTML = (yearRows.length ? yearRows : [{ year }]).map(y => `<option value="${y.year}">${y.year}</option>`).join('');
   const filter = document.getElementById('entityFilter');
-  if (isElevated(me) || (me.permissions || []).includes('congregation.view')) {
+  if (seesAll()) {
     filter.style.display = '';
     filter.innerHTML = committees.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`)
       .concat(groups.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`)).join('');
@@ -203,7 +256,8 @@ async function downloadBoardImage() {
   }
 }
 
-async function openReopen(entityType, entityId, name) {
+async function openReopen(entityType, entityId) {
+  const name = (boardRows.find(r => r.entityType === entityType && Number(r.entityId) === Number(entityId)) || {}).name;
   const body = document.createElement('div');
   body.innerHTML = `<div class="modal-overlay app-dialog"><div class="modal" style="max-width:520px;">
     <h2>Reopen ${esc(name)}</h2>
@@ -231,13 +285,13 @@ async function openReopen(entityType, entityId, name) {
         year: boardYear, quarter, entityType, entityId,
         window: body.querySelector('#roWindow').value, reason,
       } });
-      body.remove(); toast('Reopened \u2014 they have been told'); loadBoard();
+      body.remove(); toast('Reopened \u2014 they have been told'); loadBoard(boardYear);
     } catch (e) { toast(e.message, true); }
   };
 }
 
-let boardYear = null;
-async function loadBoard() {
+let boardYear = null, boardRows = [];
+async function loadBoard(forYear) {
   const host = document.getElementById('boardCard');
   if (!host) return;
   // Must match canViewAll() on the server exactly - admin tier, congregation.view
@@ -248,10 +302,10 @@ async function loadBoard() {
   const perms = me.permissions || [];
   if (!(isElevated(me) || perms.includes('congregation.view') || perms.includes('approvals.manage'))) { host.innerHTML = ''; return; }
   let b;
-  try { b = await api(`/entry/submission-board?quarter=${quarter}`); }
+  try { b = await api(`/entry/submission-board?quarter=${quarter}${forYear ? `&year=${forYear}` : ''}`); }
   catch (e) { host.innerHTML = `<div class="card" style="margin-bottom:20px;"><p class="sub">Submission board unavailable \u2014 ${esc(e.message)}</p></div>`; return; }
 
-  boardYear = b.year;
+  boardYear = b.year; boardRows = b.rows;
   boardDeadlineAhead = b.daysLeft >= 0;
   const perms2 = me.permissions || [];
   boardCanReopen = isElevated(me) || perms2.includes('approvals.manage');
@@ -264,7 +318,7 @@ async function loadBoard() {
         r.openEnded ? '<br><span style="font-size:11px;">unlocked by an admin \u2014 no expiry</span>'
         : r.reopenedUntil ? `<br><span style="font-size:11px;">open until ${when(r.reopenedUntil)}</span>` : ''}</td>
       <td>${r.canReopen && boardCanReopen
-        ? `<button class="btn btn-secondary btn-sm" onclick="openReopen('${r.entityType}',${r.entityId},${JSON.stringify(r.name).replace(/"/g, '&quot;')})">Reopen</button>`
+        ? `<button class="btn btn-secondary btn-sm" onclick="openReopen('${r.entityType === 'group' ? 'group' : 'committee'}',${Number(r.entityId)})">Reopen</button>`
         : ''}</td>
     </tr>`;
   // Submitted, then reopened, then not submitted. The list reads as progress

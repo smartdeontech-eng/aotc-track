@@ -80,6 +80,14 @@ function mergeSectionCounts(date, service, section, values) {
 
 const { actor, userEntity, isAdmin, isClerkOrAdmin } = require('../utils/scope');
 function quarterOf(d) { return quarterOfDay(d); }
+// A headcount is a whole number from 0 up. Said, not quietly turned into 0.
+function badCount(...sets) {
+  const bad = sets.flatMap(x => Object.values(x && typeof x === 'object' ? x : {}))
+    .filter(v => v !== '' && v !== null && v !== undefined)
+    .find(v => !['number', 'string'].includes(typeof v) || !Number.isInteger(Number(v)) || Number(v) < 0);
+  return bad === undefined ? null : `Attendance figures must be whole numbers, 0 or more ("${String(bad).slice(0, 20)}" is not).`;
+}
+const NOT_A_DAY = 'That date does not exist. Choose the date again.';
 function n(v) { return v === '' || v === null || v === undefined ? 0 : Number(v) || 0; }
 
 // ============ Sectioned Sunday flow ============
@@ -125,31 +133,44 @@ router.get('/days', requireAuth, (req, res) => {
     }
     return res.json({ day, entries, bible, prev, sections: mine, clerk: isClerkOrAdmin(req) });
   }
-  const days = db.findAll('service_days').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
-  res.json({ days, sections: mine, clerk: isClerkOrAdmin(req) });
+  // The Clerk's list of Sundays goes back to the first one, and needs to know
+  // that the old ones are locked too; a recorder's list is the recent ones.
+  const clerk = isClerkOrAdmin(req);
+  const days = db.findAll('service_days').sort((a, b) => b.date.localeCompare(a.date)).slice(0, clerk ? undefined : 30);
+  res.json({ days, sections: mine, clerk });
 });
 
 // 1. Day setup — Clerk/admin fixes the shape (joint | dual).
 router.post('/days', requireAuth, (req, res) => {
   if (!isClerkOrAdmin(req)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can set up the day.' });
   const { date, shape } = req.body;
-  const special = date ? serviceDays.specialOn(date) : null;
   if (!date || !['joint', 'dual'].includes(shape)) return res.status(400).json({ error: 'Date and shape (joint/dual) are required.' });
+  if (!serviceDays.isDay(date)) return res.status(400).json({ error: NOT_A_DAY });
+  const special = serviceDays.specialOn(date);
   const existing = dayMeta(date);
   if (existing && existing.status === 'confirmed') return res.status(400).json({ error: 'This day is confirmed and locked. An admin must unlock it first.' });
-  // Changing shape after entries exist for the other shape would orphan them.
+  // Figures entered for the other shape cannot be carried over (nobody can say
+  // which service a joint figure belongs to). The Clerk may clear them and start
+  // the day again; the page asks first and sends `clearFigures`.
   const sameDay = db.findAll('service_attendance', s => s.date === date);
-  if (shape === 'joint' && sameDay.some(s => s.service !== 'joint')) {
-    return res.status(400).json({ error: 'This date already has 1st/2nd figures. Delete them first if the day was actually joint.' });
+  const wrong = sameDay.filter(s => (s.service === 'joint') !== (shape === 'joint'));
+  if (wrong.length && req.body.clearFigures !== true) {
+    return res.status(400).json({
+      error: `This date already has ${shape === 'joint' ? '1st/2nd' : 'joint-service'} figures. They must be cleared before the day can be changed.`,
+      needsClear: true,
+    });
   }
-  if (shape === 'dual' && sameDay.some(s => s.service === 'joint')) {
-    return res.status(400).json({ error: 'This date already has joint-service figures. Delete them first if the day actually had two services.' });
+  if (wrong.length) {
+    wrong.forEach(s => db.remove('service_attendance', s.id));
+    logActivity({ ...actor(req), action: `CLEARED the day's figures to change it to ${shape === 'joint' ? 'a joint service' : '1st + 2nd services'}`, entityType: 'service_day', entityId: existing ? existing.id : null, entityLabel: date, snapshot: { day: existing, services: wrong } });
   }
+  // With no figures left there is nothing saved or submitted either.
+  const keepSections = existing && existing.shape === shape && sameDay.length > wrong.length;
   const payload = {
     date, shape,
     year: yearOfDay(date), quarter: quarterOf(date),
     status: 'open',
-    sections: existing ? existing.sections : emptySectionState(),
+    sections: keepSections ? existing.sections : emptySectionState(),
     setBy: actor(req).userName,
     ...(special ? { name: special.name, inAverage: special.inAverage } : {}),
   };
@@ -272,6 +293,7 @@ router.post('/days/request-setup', requireAuth, (req, res) => {
   if (!mine.length) return res.status(403).json({ error: 'You have no Sunday attendance access.' });
   const { date } = req.body;
   if (!date) return res.status(400).json({ error: 'Date is required.' });
+  if (!serviceDays.isDay(date)) return res.status(400).json({ error: NOT_A_DAY });
   if (dayMeta(date)) return res.status(400).json({ error: 'This day is already set up.' });
   const clerks = withCoordinators(clerkIds()).filter(id => id !== req.user.id);
   push.sendPushToUsers(clerks, {
@@ -297,6 +319,10 @@ router.post('/bible-study', requireAuth, (req, res) => {
   if (!day) return res.status(400).json({ error: 'Set the day up first.' });
   if (day.status === 'confirmed' && !isClerkOrAdmin(req)) {
     return res.status(400).json({ error: 'This day is confirmed and locked.' });
+  }
+  // Ticking a service the day did not have would leave it joint AND 1st/2nd.
+  if (!(day.shape === 'dual' ? ['1st', '2nd'] : ['joint']).includes(service)) {
+    return res.status(400).json({ error: 'That service was not held on this day.' });
   }
   let rec = db.findOne('service_attendance', s => s.date === date && s.service === service);
   if (rec) {
@@ -335,6 +361,8 @@ router.put('/sections', requireAuth, (req, res) => {
   if (!given.length || given.some(s => !wanted.includes(s))) {
     return res.status(400).json({ error: `This day is ${day.shape === 'dual' ? '1st + 2nd services' : 'a joint service'} — figures must match.` });
   }
+  const bad = badCount(...Object.values(entries));
+  if (bad) return res.status(400).json({ error: bad });
   wanted.forEach(svc => mergeSectionCounts(date, svc, section, (entries || {})[svc] || {}));
   const sections = { ...(day.sections || emptySectionState()) };
   sections[section] = { status: 'draft', by: actor(req).userName, at: new Date().toISOString() };
@@ -436,8 +464,17 @@ router.post('/days/unlock', requireAuth, (req, res) => {
 });
 
 // ---- Church services (admin / Session Clerk) ----
+// The whole congregation's figures: the Clerk, the admin tier and accounts with
+// the congregation view. A section recorder gets their own section only, as on
+// /days; nobody else has business here.
 router.get('/services', requireAuth, (req, res) => {
   let list = db.findAll('service_attendance');
+  const wide = isClerkOrAdmin(req) || ((db.findById('users', req.user.id) || {}).permissions || []).includes('congregation.view');
+  if (!wide) {
+    const mine = sectionsForUser(req);
+    if (!mine.length) return res.status(403).json({ error: 'You have no Sunday attendance access.' });
+    list = list.map(s => ({ ...s, counts: Object.fromEntries(mine.filter(k => (s.counts || {})[k]).map(k => [k, s.counts[k]])) }));
+  }
   const year = Number(req.query.year); const quarter = Number(req.query.quarter);
   if (year) list = list.filter(s => s.year === year);
   if (quarter) list = list.filter(s => s.quarter === quarter);
@@ -448,6 +485,9 @@ router.put('/services', requireAuth, (req, res) => {
   if (!isClerkOrAdmin(req)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can record service attendance.' });
   const { date, service } = req.body;
   if (!date || !['1st', '2nd', 'joint'].includes(service)) return res.status(400).json({ error: 'Date and service (1st/2nd/joint) are required.' });
+  if (!serviceDays.isDay(date)) return res.status(400).json({ error: NOT_A_DAY });
+  const bad = badCount(...Object.values(req.body.counts || {}));
+  if (bad) return res.status(400).json({ error: bad });
   const meta = dayMeta(date);
   if (meta && meta.status === 'confirmed') return res.status(400).json({ error: 'This day is confirmed and locked. An admin must unlock it first.' });
   const c = req.body.counts || {};
@@ -481,8 +521,21 @@ router.delete('/services/:id', requireAuth, (req, res) => {
   if (dMeta && dMeta.status === 'confirmed') return res.status(400).json({ error: 'This day is confirmed and locked. An admin must unlock it first.' });
   db.remove('service_attendance', rec.id);
   logActivity({ ...actor(req), action: 'Deleted service attendance entry', entityType: 'service_attendance', entityId: rec.id, entityLabel: `${rec.date} ${rec.service}`, snapshot: rec });
+  // The last figures of the day are gone: its sections are no longer in.
+  if (dMeta && !db.findOne('service_attendance', s => s.date === rec.date)) {
+    db.update('service_days', dMeta.id, { sections: emptySectionState() });
+  }
   res.json({ ok: true });
 });
+
+// A headcount recorded at a group's general meeting (Meetings page) is held on
+// the meeting too. It is changed there, which writes both: changed here, the two
+// would say different things.
+function sourceMeeting(rec) {
+  const m = rec && rec.meetingId ? db.findById('meetings', Number(rec.meetingId)) : null;
+  return m && m.status !== 'cancelled' && m.attendance && Number(m.attendance.groupAttendanceId) === Number(rec.id) ? m : null;
+}
+const fromMeeting = m => `These figures were recorded at the general meeting "${m.title}" on ${fmtDay(m.date)}. Change them on the Meetings page.`;
 
 // ---- Group meetings (group accounts; JY-style members/leaders log) ----
 router.get('/groups', requireAuth, (req, res) => {
@@ -494,7 +547,7 @@ router.get('/groups', requireAuth, (req, res) => {
   } else if (req.query.entityId) {
     list = list.filter(g => Number(g.entityId) === Number(req.query.entityId));
   }
-  res.json(list.sort((a, b) => b.date.localeCompare(a.date)));
+  res.json(list.sort((a, b) => b.date.localeCompare(a.date)).map(g => (sourceMeeting(g) ? { ...g, fromMeeting: true } : g)));
 });
 
 router.put('/groups', requireAuth, requirePermission('attendance.manage'), (req, res) => {
@@ -512,7 +565,13 @@ router.put('/groups', requireAuth, requirePermission('attendance.manage'), (req,
   }
   const { date } = req.body;
   if (!date) return res.status(400).json({ error: 'Date is required.' });
+  if (!serviceDays.isDay(date)) return res.status(400).json({ error: NOT_A_DAY });
+  const { membersMale, membersFemale, onlineMale, onlineFemale } = req.body;
+  const bad = badCount({ membersMale, membersFemale, onlineMale, onlineFemale });
+  if (bad) return res.status(400).json({ error: bad });
   const existing = db.findOne('group_attendance', g => g.date === date && Number(g.entityId) === entId);
+  const meeting = sourceMeeting(existing);
+  if (meeting) return res.status(400).json({ error: fromMeeting(meeting) });
   const payload = {
     entityType: 'group', entityId: entId, ownerCode: group.code, date,
     year: yearOfDay(date), quarter: quarterOf(date),
@@ -532,6 +591,8 @@ router.delete('/groups/:id', requireAuth, requirePermission('attendance.manage')
   if (!isAdmin(req) && (!ent || ent.type !== 'group' || Number(ent.id) !== Number(rec.entityId))) {
     return res.status(403).json({ error: 'You can only manage your own group\'s attendance.' });
   }
+  const meeting = sourceMeeting(rec);
+  if (meeting) return res.status(400).json({ error: fromMeeting(meeting) });
   db.remove('group_attendance', rec.id);
   res.json({ ok: true });
 });
@@ -655,3 +716,4 @@ router.get('/overview', requireAuth, (req, res) => {
 });
 
 module.exports = router;
+module.exports.badCount = badCount;

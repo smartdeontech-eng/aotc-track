@@ -5,7 +5,7 @@
 // into one PDF, or a ready PDF) → stage 'signed', which unlocks the
 // counselling phase (Phase 2, coming later).
 // CONFIDENTIAL: same access rule as counselling — CFL (counselling.manage)
-// and the admin tier only. Files live OUTSIDE public/ and are streamed
+// and the admin tier only; the Session Clerk gets a reduced view (sessionView). Files live OUTSIDE public/ and are streamed
 // through authenticated routes.
 const express = require('express');
 const router = express.Router();
@@ -34,6 +34,10 @@ function guard(req, res) {
   res.status(403).json({ error: 'Marriage records are confidential to CFL and administrators.' });
   return false;
 }
+// The signed interview form is the record from the moment it is filed: every
+// stage after these two is locked, and only the admin tier may still correct it.
+const OPEN_FORM = ['draft', 'with-session'];
+const adminTier = req => ['admin', 'localadmin'].includes(req.user.role);
 const manage = [requireAuth, requirePermission('counselling.manage')];
 const s = (x, max = 300) => String(x === null || x === undefined ? '' : x).trim().slice(0, max);
 
@@ -112,8 +116,51 @@ function summarise(k) {
   };
 }
 
+// ---- What the Session Clerk sees ----
+// The Clerk (approvals.manage) records the Session's approvals and marks banns
+// published, so they need the couple, the dates, the banns and the approvals —
+// and nothing else. Built field by field: a field added to a case later stays
+// hidden until it is listed here. No interview answers, recommendation,
+// counselling notes, clearance summary or files. A case still being interviewed
+// (draft) has not come to the Session yet and is not listed.
+function sessionOnly(req) {
+  if (allowed(req)) return false;
+  return ((db.findById('users', req.user.id) || {}).permissions || []).includes('approvals.manage');
+}
+const forSession = k => k.stage !== 'draft';
+function sessionSummary(k) {
+  const d = k.dates || {};
+  return {
+    limited: true, id: k.id, refNo: k.refNo, stage: k.stage, couple: coupleLabel(k),
+    marriageDate: d.marriageDate || '', marriageTime: d.marriageTime || '', marriageVenue: d.marriageVenue || '',
+    customaryDate: d.customaryDate || '', customaryTime: d.customaryTime || '', customaryVenue: d.customaryVenue || '',
+    thanksgivingDate: d.thanksgivingDate || '', thanksgivingTime: d.thanksgivingTime || '', thanksgivingVenue: d.thanksgivingVenue || '',
+    solemnisedDate: (k.solemnised || {}).date || '',
+    bannsPublished: Array.isArray(k.banns) ? k.banns.filter(b => b.published).length : null,
+  };
+}
+function sessionView(k) {
+  const approval = a => (a ? { date: a.date || '', minuteRef: a.minuteRef || '' } : null);
+  const so = k.solemnised;
+  return {
+    ...sessionSummary(k),
+    sessionApproval: approval(k.sessionApproval), finalApproval: approval(k.finalApproval),
+    banns: Array.isArray(k.banns) ? k.banns.map(b => ({ no: b.no, date: b.date, published: !!b.published, publishedBy: b.publishedBy || null })) : null,
+    solemnised: so ? { date: so.date || '', officiant: so.officiant || '', venue: so.venue || '' } : null,
+    // Recording the approval means naming a counsellor: the names to choose from.
+    counsellors: k.stage === 'signed' ? db.findAll('counsellors', c => c.active !== false).map(c => ({ id: c.id, name: c.name })) : [],
+  };
+}
+// Every answer to a step the Clerk may take goes back through here.
+const caseFor = (req, k) => (sessionOnly(req) ? sessionView(k) : k);
+
 // ---- Cases ----
 router.get('/cases', requireAuth, (req, res) => {
+  if (sessionOnly(req)) {
+    return res.json(db.findAll('marriage_cases', forSession)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      .map(sessionSummary));
+  }
   if (!guard(req, res)) return;
   res.json(db.findAll('marriage_cases')
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
@@ -121,6 +168,11 @@ router.get('/cases', requireAuth, (req, res) => {
 });
 
 router.get('/cases/:id', requireAuth, (req, res) => {
+  if (sessionOnly(req)) {
+    const k = db.findById('marriage_cases', Number(req.params.id));
+    if (!k || !forSession(k)) return res.status(404).json({ error: 'Case not found.' });
+    return res.json(sessionView(k));
+  }
   if (!guard(req, res)) return;
   const rec = db.findById('marriage_cases', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Case not found.' });
@@ -132,7 +184,11 @@ router.post('/cases', ...manage, (req, res) => {
   const wName = s((req.body || {}).wifeName, 120);
   if (!hName || !wName) return res.status(400).json({ error: 'Enter both the intended husband and intended wife names.' });
   const year = new Date().getFullYear();
-  const seq = db.findAll('marriage_cases', k => (k.refNo || '').includes(`-${year}-`)).length + 1;
+  // One more than the highest number ever given this year. Counting the cases
+  // gave a number out twice after a deletion; deleted ones are in the activity log.
+  const numberOf = ref => { const x = new RegExp(`^CFL-M-${year}-(\\d+)`).exec(ref || ''); return x ? Number(x[1]) : 0; };
+  const seq = Math.max(0, ...db.findAll('marriage_cases').map(k => numberOf(k.refNo)),
+    ...db.findAll('activity_logs', a => a.entityType === 'marriage_case').map(a => numberOf(a.entityLabel))) + 1;
   const form = normForm({ b: { husband: { name: hName, phone: s(req.body.husbandPhone, 30) }, wife: { name: wName, phone: s(req.body.wifePhone, 30) } } });
   const rec = db.insert('marriage_cases', {
     refNo: `CFL-M-${year}-${String(seq).padStart(3, '0')}`,
@@ -147,7 +203,7 @@ router.post('/cases', ...manage, (req, res) => {
 router.put('/cases/:id/form', ...manage, (req, res) => {
   const rec = db.findById('marriage_cases', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Case not found.' });
-  if (rec.stage === 'signed' && req.user.role !== 'admin') {
+  if (!OPEN_FORM.includes(rec.stage) && !adminTier(req)) {
     return res.status(423).json({ error: 'The signed copy has been filed — the interview form is locked. Ask an admin.' });
   }
   const form = normForm(req.body.form);
@@ -178,7 +234,7 @@ router.put('/cases/:id/form', ...manage, (req, res) => {
 router.post('/cases/:id/send-to-session', ...manage, (req, res) => {
   const rec = db.findById('marriage_cases', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Case not found.' });
-  if (rec.stage === 'signed') return res.status(400).json({ error: 'Already signed and filed.' });
+  if (!OPEN_FORM.includes(rec.stage)) return res.status(400).json({ error: 'Already signed and filed.' });
   const g = (rec.form || {}).g || {};
   if (!g.recommendation) return res.status(400).json({ error: 'Complete Section G (recommendation to Session) first.' });
   if (g.recommendation === 'concerns' && !g.details) return res.status(400).json({ error: 'Section G: describe the concerns for Session.' });
@@ -227,6 +283,9 @@ router.post('/cases/:id/signed', ...manage, (req, res) => {
     if (err) return res.status(400).json({ error: err.message });
     const rec = db.findById('marriage_cases', Number(req.params.id));
     if (!rec) return res.status(404).json({ error: 'Case not found.' });
+    // Filing it again later would send the case back to 'signed' and the
+    // approval after that would start the counselling record afresh.
+    if (!OPEN_FORM.includes(rec.stage)) return res.status(400).json({ error: 'The signed copy is already on file for this case.' });
     const files = req.files || [];
     if (!files.length) return res.status(400).json({ error: 'Attach the scanned pages (photos) or a PDF.' });
     try {
@@ -270,6 +329,8 @@ router.post('/cases/:id/consent/:side', ...manage, (req, res) => {
     const side = req.params.side === 'wife' ? 'wife' : 'husband';
     const rec = db.findById('marriage_cases', Number(req.params.id));
     if (!rec) return res.status(404).json({ error: 'Case not found.' });
+    // Part of the interview form: closed with it.
+    if (!OPEN_FORM.includes(rec.stage) && !adminTier(req)) return res.status(423).json({ error: 'The signed copy has been filed, so the consent forms are locked. Ask an admin.' });
     const files = req.files || [];
     if (!files.length) return res.status(400).json({ error: 'Attach the consent form (photos or a PDF).' });
     try {
@@ -298,6 +359,7 @@ router.post('/cases/:id/consent/:side', ...manage, (req, res) => {
 });
 
 router.get('/cases/:id/consent/:side.pdf', requireAuth, (req, res) => {
+  if (!guard(req, res)) return;
   const side = req.params.side === 'wife' ? 'wife' : 'husband';
   const rec = db.findById('marriage_cases', Number(req.params.id));
   if (!rec || !rec.consents || !rec.consents[side]) return res.status(404).json({ error: 'No consent form on file.' });
@@ -369,7 +431,9 @@ router.post('/cases/:id/session-approval', requireAuth, (req, res) => {
       counsellorId: counsellor.id, counsellorName: counsellor.name,
       recordedBy: who.userName, recordedAt: new Date().toISOString(),
     },
-    counselling: { meetings: [], summary: '', durationNote: '' },
+    // Recorded a second time (a case that was sent back): what is already
+    // written about the counselling stays.
+    counselling: rec.counselling || { meetings: [], summary: '', durationNote: '' },
   });
   // Tell the counsellor (never with case details over SMS) + the CFL team.
   const { sendSms } = require('../utils/sms');
@@ -377,7 +441,7 @@ router.post('/cases/:id/session-approval', requireAuth, (req, res) => {
   notifyCfl('Marriage case approved by Session',
     `${rec.refNo} (${coupleLabel(rec)}): approved ${date}, minute ${minuteRef}. Counsellor: ${counsellor.name}. Counselling phase open.`);
   logActivity({ ...who, action: 'Recorded Session approval (marriage)', entityType: 'marriage_case', entityId: rec.id, entityLabel: `${rec.refNo} — minute ${minuteRef}` });
-  res.json(updated);
+  res.json(caseFor(req, updated));
 });
 
 // ---- Counselling log ----
@@ -460,8 +524,10 @@ router.post('/cases/:id/final-approval', requireAuth, (req, res) => {
   const date = s(req.body.date, 10);
   const minuteRef = s(req.body.minuteRef, 60);
   if (!date || !minuteRef) return res.status(400).json({ error: 'Final approval date and minute/ref number are required.' });
-  const banns = bannsSundays((rec.dates || {}).marriageDate);
+  let banns = bannsSundays((rec.dates || {}).marriageDate);
   if (!banns) return res.status(400).json({ error: 'The proposed marriage date is missing or invalid.' });
+  // A bann already read on the same Sunday stays read.
+  banns = banns.map(b => (rec.banns || []).find(x => x.published && x.date === b.date && x.no === b.no) || b);
   const who = actor(req);
   const updated = db.update('marriage_cases', rec.id, {
     stage: 'approved',
@@ -476,7 +542,7 @@ router.post('/cases/:id/final-approval', requireAuth, (req, res) => {
   }).catch(() => {});
   notifyCfl('Session FINAL approval recorded', `${rec.refNo} (${coupleLabel(rec)}): approved ${date}, minute ${minuteRef}. Banns scheduled.`);
   logActivity({ ...who, action: 'Session FINAL approval — banns scheduled', entityType: 'marriage_case', entityId: rec.id, entityLabel: `${rec.refNo} — ${banns.map(b => b.date).join(', ')}` });
-  res.json(updated);
+  res.json(caseFor(req, updated));
 });
 
 // ---- Mark a bann as published ----
@@ -491,7 +557,7 @@ router.post('/cases/:id/banns/:no/published', requireAuth, (req, res) => {
   if (!banns.some(b => b.no === no)) return res.status(404).json({ error: 'Bann not found.' });
   const updated = db.update('marriage_cases', rec.id, { banns });
   logActivity({ ...actor(req), action: `Bann ${no} of 3 published`, entityType: 'marriage_case', entityId: rec.id, entityLabel: rec.refNo });
-  res.json(updated);
+  res.json(caseFor(req, updated));
 });
 
 // ==================== PHASE 3 ====================
@@ -524,7 +590,7 @@ router.post('/cases/:id/solemnised', requireAuth, (req, res) => {
   notifyCfl('Marriage solemnised 🎉',
     `${rec.refNo} (${coupleLabel(rec)}): solemnised ${date} by ${officiant}. Entered in the marriage register.`);
   logActivity({ ...who, action: 'Marriage SOLEMNISED — entered in register', entityType: 'marriage_case', entityId: rec.id, entityLabel: `${rec.refNo} — ${date}` });
-  res.json(updated);
+  res.json(caseFor(req, updated));
 });
 
 // ---- Marriage register (year) ----

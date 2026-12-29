@@ -81,13 +81,18 @@ router.post('/cases', requireAuth, requirePermission('counselling.manage'), (req
   res.json(rec);
 });
 
+// A signed-off case is a record: no edits, no new sessions, no new counsellor.
+function closed(rec, res) {
+  if (rec.status !== 'completed') return false;
+  res.status(423).json({ error: 'This case is completed and can no longer be changed.' });
+  return true;
+}
+
 // Correct a case's details. Closed once completed — a finished case is a record.
 router.put('/cases/:id', requireAuth, requirePermission('counselling.manage'), (req, res) => {
   const rec = db.findById('counselling_cases', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Case not found.' });
-  if (rec.status === 'completed') {
-    return res.status(423).json({ error: 'This case is completed and can no longer be edited.' });
-  }
+  if (closed(rec, res)) return;
   const patch = {};
   if (req.body.type !== undefined && ['marriage', 'grief', 'career', 'family', 'other'].includes(req.body.type)) patch.type = req.body.type;
   ['clients', 'phone', 'notes'].forEach(k => {
@@ -102,6 +107,7 @@ router.put('/cases/:id', requireAuth, requirePermission('counselling.manage'), (
 router.post('/cases/:id/assign', requireAuth, requirePermission('counselling.manage'), async (req, res) => {
   const rec = db.findById('counselling_cases', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Case not found.' });
+  if (closed(rec, res)) return;
   const counsellor = db.findById('counsellors', Number(req.body.counsellorId));
   if (!counsellor) return res.status(400).json({ error: 'Choose a counsellor from the list.' });
   const updated = db.update('counselling_cases', rec.id, {
@@ -118,6 +124,7 @@ router.post('/cases/:id/assign', requireAuth, requirePermission('counselling.man
 router.post('/cases/:id/sessions', requireAuth, requirePermission('counselling.manage'), (req, res) => {
   const rec = db.findById('counselling_cases', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Case not found.' });
+  if (closed(rec, res)) return;
   const note = String(req.body.note || '').trim();
   const date = req.body.date || new Date().toISOString().slice(0, 10);
   if (!note) return res.status(400).json({ error: 'Add a short session note.' });
@@ -131,6 +138,7 @@ router.post('/cases/:id/sessions', requireAuth, requirePermission('counselling.m
 router.post('/cases/:id/complete', requireAuth, requirePermission('counselling.manage'), (req, res) => {
   const rec = db.findById('counselling_cases', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Case not found.' });
+  if (closed(rec, res)) return;
   const updated = db.update('counselling_cases', rec.id, {
     status: 'completed', completedAt: new Date().toISOString(), signOff: String(req.body.signOff || '').trim(),
   });

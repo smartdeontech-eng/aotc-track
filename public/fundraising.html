@@ -25,9 +25,12 @@
           <h1>Harvest &amp; Fundraising</h1>
           <div class="sub" id="countLabel"></div>
         </div>
+        <div class="hv-actions">
+        <select id="yearPick" aria-label="Fundraising year" style="max-width:110px;"></select>
         <button class="btn btn-secondary" id="statementBtn">📄 Statement PDF</button>
         <button class="btn btn-primary" id="entryBtn"
           title="Set up the day, print its basket sheets, enter them as they come back, then tally and report">+ Record fundraising day</button>
+        </div>
       </div>
 
       <div class="stat-grid" style="margin-bottom:20px;">
@@ -38,12 +41,16 @@
         <div class="stat-card"><div class="label">IOUs Outstanding</div><div class="value" id="statIou">—</div></div>
       </div>
 
-      <div class="card" style="padding:0; margin-bottom:20px;">
-        <div class="section-title" style="padding:16px 16px 0; display:flex; justify-content:space-between; align-items:center; gap:10px;"><h3>Events</h3><span id="tgSwitchEvents"></span></div>
-        <table>
-          <thead><tr><th>Event</th><th>Target (GHS)</th><th>Raised</th><th>Expenses</th><th>Net</th><th></th></tr></thead>
-          <tbody id="eventRows"></tbody>
-        </table>
+      <!-- The year by quarter (29 Dec 2026): dates, targets and what each harvest
+           realised. Logic in page-fundraising-plan.js, figures from utils/harvestPlan.js. -->
+      <div class="card hv-card" style="margin-bottom:20px;">
+        <div class="hv-top"><h3 id="hvTitle">Harvest schedule</h3><span id="tgSwitchEvents"></span>
+          <button type="button" class="btn btn-primary" id="hvEditBtn" style="display:none;">Enter the year's harvest dates</button></div>
+        <div id="hvPlan"></div>
+      </div>
+      <div class="card" style="margin-bottom:20px;">
+        <div class="hv-top"><h3>Analysis of results</h3><div class="basis-toggle" id="hvPeriods" role="group" aria-label="Period"></div></div>
+        <div class="hv-two"><div><div id="hvAnalysis"></div><div id="hvPrint"></div></div><div id="hvToDo" class="hv-todo" hidden></div></div>
       </div>
 
       <!-- Inflows full width, expenses below (21 Nov 2026): side by side with the expenses
@@ -281,6 +288,7 @@
           <table>
             <thead id="catHead"></thead>
             <tbody id="catRows"></tbody>
+            <tbody id="catSpecials"></tbody>
             <tfoot id="catFoot"></tfoot>
           </table>
         </div>
@@ -292,6 +300,75 @@
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" id="eCancelBtn">Cancel</button>
           <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- The year's dates and targets -->
+  <div class="modal-overlay" id="hvOverlay" style="display:none;">
+    <div class="modal hv-modal">
+      <h2 id="hvEdTitle">Harvest dates and targets</h2>
+      <p class="sub" style="margin:-10px 0 14px;">Each harvest goes to its quarter by its date, and appears in that quarter's report with its target and the amount realised.</p>
+      <div id="hvRows"></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="hvAddBtn">+ Add a harvest</button>
+      <div class="hv-err" id="hvEdErr" role="alert"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="hvCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="hvSaveBtn">Save schedule</button>
+      </div>
+    </div>
+  </div>
+  <!-- The amount realised, as one figure -->
+  <div class="modal-overlay" id="hvAmOverlay" style="display:none;">
+    <div class="modal" style="max-width:460px;">
+      <h2 id="hvAmTitle">Amount realised</h2>
+      <form id="hvAmForm">
+        <p class="sub" id="hvAmTarget" style="margin:-10px 0 12px;"></p>
+        <div class="field-row">
+          <div class="field"><label for="hvAmount">Amount realised (GHS)</label><input id="hvAmount" inputmode="decimal" data-num autocomplete="off"></div>
+          <div class="field"><label for="hvAmDate">Held on</label><input type="date" id="hvAmDate"></div>
+        </div>
+        <p class="sub" style="margin:0 0 6px;">One figure for the whole harvest. If you have the figures for each basket, <button type="button" class="hv-link" id="hvAmSheets">record it by basket</button> instead: the analysis can then show where the money came from.</p>
+        <div class="hv-err" id="hvAmErr" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="hvAmCancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save amount</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Correct an expense -->
+  <div class="modal-overlay" id="xOverlay" style="display:none;">
+    <div class="modal" style="max-width:460px;">
+      <h2>Correct this expense</h2>
+      <form id="xEdForm" novalidate>
+        <div class="field"><label for="xEdDesc">Description</label><input type="text" id="xEdDesc" autocomplete="off"></div>
+        <div class="field-row">
+          <div class="field"><label for="xEdAmount">Amount (GHS)</label><input id="xEdAmount" inputmode="decimal" data-num autocomplete="off"></div>
+          <div class="field"><label for="xEdDate">Date</label><input type="date" id="xEdDate"></div>
+        </div>
+        <div class="hv-err" id="xEdErr" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="xEdCancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save expense</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <!-- A day recorded under the wrong date -->
+  <div class="modal-overlay" id="mvOverlay" style="display:none;">
+    <div class="modal" style="max-width:420px;">
+      <h2>Change the date</h2>
+      <form id="mvForm" novalidate>
+        <p class="sub" id="mvWhich" style="margin:-10px 0 12px;"></p>
+        <div class="field"><label for="mvDate">Right date</label><input type="date" id="mvDate"></div>
+        <p class="sub" style="margin:0 0 6px;">Everything recorded for the day moves with it.</p>
+        <div class="hv-err" id="mvErr" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="mvCancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Change the date</button>
         </div>
       </form>
     </div>
@@ -312,6 +389,7 @@
   <script src="/js/app.js"></script>
   <script src="/js/page-fundraising.js"></script>
 <script src="/js/page-fundraising-sheets.js"></script>
+<script src="/js/page-fundraising-plan.js"></script>
 <script src="/vendor/glass/glass.js" defer></script>
 </body>
 </html>

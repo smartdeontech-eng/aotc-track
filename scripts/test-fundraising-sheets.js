@@ -276,6 +276,8 @@ const server = app.listen(0, async () => {
     r = await a('PUT', '/fundraising/sheets/16', { eventId: ev.id, date, services: 'dual', cashCount: { n50: 2 }, writtenTotal: 100 });
     ok(r.status === 200, 'still editable while only submitted (pending)');
     await a('POST', '/fundraising/verify-day', { eventId: ev.id, date });
+    // An administrator may still correct a signed-off day; the desk may not.
+    db.update('users', db.findOne('users', u => u.email === 'desk2@test.com').id, { role: 'secretary' });
     r = await b('PUT', '/fundraising/sheets/17', { eventId: ev.id, date, services: 'dual', cashCount: { n50: 2 }, writtenTotal: 100 });
     ok(r.status === 423, 'once verified, sheets are locked');
   } catch (e) { fails++; console.log('FAIL: threw', e.stack); }

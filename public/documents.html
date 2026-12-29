@@ -100,7 +100,7 @@
       <p class="sub" style="margin:0 0 8px;">A role override beats the “everyone” level. Admins always have full access.</p>
       <div id="permRoles"></div>
       <div class="section-title" style="margin-top:14px;"><h3>Per-person overrides</h3></div>
-      <p class="sub" style="margin:0 0 8px;">A person-level override beats everything else (except the admin tier and the uploader).</p>
+      <p class="sub" style="margin:0 0 8px;">A person-level override beats everything else (except the admin tier and the uploader). “No access” on any one of a person’s accounts covers all of them.</p>
       <div id="permUsers" style="max-height:32vh; overflow-y:auto;"></div>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="permCancelBtn">Cancel</button>
@@ -124,8 +124,8 @@
     </div>
   </div>
 
-  <!-- In-app PDF viewer (works the same on phone and PC; view-only PDFs
-       arrive already watermarked by the server) -->
+  <!-- In-app viewer for Word, Excel, pictures and text (PDFs use the app's
+       shared viewer, openDocViewer; view-only ones arrive already watermarked) -->
   <div class="pdfviewer" id="pdfViewer" style="display:none;">
     <div class="pdfviewer-bar">
       <div class="pdfviewer-title" id="pdfViewerTitle"></div>

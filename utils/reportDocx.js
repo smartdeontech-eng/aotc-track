@@ -20,14 +20,14 @@ function t(text, opts = {}) {
 function p(text, opts = {}) {
   return new Paragraph({
     alignment: opts.center ? AlignmentType.CENTER : AlignmentType.LEFT,
-    spacing: { after: opts.after !== undefined ? opts.after : 120 },
+    spacing: { after: opts.after !== undefined ? opts.after : 120 }, keepNext: !!opts.keepNext,
     children: Array.isArray(text) ? text : [t(text, opts)],
   });
 }
-function heading(text) { return p(text, { bold: true, after: 80 }); }
+function heading(text) { return p(text, { bold: true, after: 80, keepNext: true }); }
 function cell(content, opts = {}) {
   const paras = (Array.isArray(content) ? content : [content]).map(x =>
-    x instanceof Paragraph ? x : new Paragraph({ alignment: opts.center ? AlignmentType.CENTER : AlignmentType.LEFT, children: [t(x, { bold: !!opts.bold, size: opts.size || 20 })] }));
+    x instanceof Paragraph ? x : new Paragraph({ keepNext: !!opts.keepNext, alignment: opts.center ? AlignmentType.CENTER : opts.right ? AlignmentType.RIGHT : AlignmentType.LEFT, children: [t(x, { bold: !!opts.bold, size: opts.size || 20 })] }));
   return new TableCell({
     children: paras, verticalAlign: VerticalAlign.CENTER,
     columnSpan: opts.colSpan, rowSpan: opts.rowSpan,
@@ -38,14 +38,8 @@ function cell(content, opts = {}) {
 function table(rows) {
   return new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows });
 }
-function fmtVal(v, unit) {
-  if (v === null || v === undefined || v === '') return '';
-  if (typeof v === 'number') {
-    if ((unit || '') === '%') return (Math.abs(v) <= 1 ? (v * 100) : v).toFixed(1).replace(/\.0$/, '');
-    return v.toLocaleString();
-  }
-  return String(v);
-}
+// Percentages, counts and blanks: one rule for every document and page.
+const fmtVal = require('../public/js/report-figures').valueText;
 function today() {
   const d = new Date();
   const day = d.getDate();
@@ -56,7 +50,8 @@ function today() {
 function buildReport(data, kind /* 'quarterly' */) {
   const children = [];
   const isCom = data.isCommittee;
-  const title = isCom ? `COMMITTEE ON ${data.entity.name.toUpperCase()}` : data.entity.name.toUpperCase();
+  // A name that already says committee is left as it is (Harvest Committee).
+  const title = isCom && !/committee$/i.test(data.entity.name.trim()) ? `COMMITTEE ON ${data.entity.name.toUpperCase()}` : data.entity.name.toUpperCase();
 
   // ---- Letterhead (same as PDF: name, crest, congregation, rule) ----
   children.push(p([t('Presbyterian Church of Ghana', { bold: true, size: 28 })], { center: true, after: 60 }));
@@ -138,6 +133,31 @@ function buildReport(data, kind /* 'quarterly' */) {
     children.push(p('', { after: 160 }));
   }
 
+  // ---- The Harvest Committee's harvests for the quarter (utils/harvestPlan.js) ----
+  if (data.harvest) {
+    const h = data.harvest;
+    const cedis = v => Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    children.push(heading('Harvests and Fundraising for the Quarter'));
+    if (!h.rows.length) children.push(p('No harvest or fundraising day was scheduled for this quarter.', { after: 160 }));
+    else {
+      const W = [21, 9, 14, 14, 7, 14, 21];
+      const line = (cells, o = {}) => new TableRow({ cantSplit: true, children: cells.map((c, i) => cell(c, { size: 18, width: W[i], right: i >= 2 && i <= 5, ...o })) });
+      const signed = v => (v > 0 ? '+' : '') + cedis(v);
+      children.push(table([
+        line(['Harvest', 'Date', 'Target (GHS)', 'Realised (GHS)', '%', 'Above / short (GHS)', 'Remarks'], { bold: true, shade: true }),
+        ...h.rows.map(r => line([r.name, r.date ? toLocalDate(r.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '', r.target ? cedis(r.target) : '—',
+          r.realised === null ? '—' : cedis(r.realised), r.pct === null ? '' : r.pct + '%', r.diff === null ? '' : signed(r.diff), r.remarks])),
+        line(['Quarter total', '', h.target ? cedis(h.target) : '—', cedis(h.realised), h.pct === null ? '' : h.pct + '%', h.pct !== null && h.realised ? signed(h.realised - h.target) : '', ''], { bold: true, shade: true }),
+      ]));
+      children.push(p('', { after: 60 }));
+      children.push(p(`Realised so far this year: GHS ${cedis(h.yearToDate)}${h.yearTarget ? ` of the year's target of GHS ${cedis(h.yearTarget)}` : ''}.`, { after: 160 }));
+      if (h.analysis.length) {
+        children.push(heading('Analysis of Results'));
+        children.push(p(h.analysis.join(' '), { after: 160 }));
+      }
+    }
+  }
+
   // ---- Narrative sections ----
   children.push(heading('Notable Achievements and Events'));
   children.push(p(data.narrative.achievements || 'None.', { after: 160 }));
@@ -153,9 +173,9 @@ function buildReport(data, kind /* 'quarterly' */) {
   const head = sigs.head || {};
   children.push(p('', { after: 200 }));
   children.push(table([
-    new TableRow({ children: [cell('Signed', { size: SZ }), cell('Signed', { size: SZ })] }),
-    new TableRow({ children: [cell(sec.name || '____________________', { size: SZ }), cell(head.name || '____________________', { size: SZ })] }),
-    new TableRow({ children: [cell(`(${sec.title || 'Secretary'})`, { size: SZ }), cell(`(${head.title || (isCom ? 'Chairperson' : 'President')})`, { size: SZ })] }),
+    new TableRow({ children: [cell('Signed', { size: SZ, keepNext: true }), cell('Signed', { size: SZ, keepNext: true })] }),
+    new TableRow({ children: [cell(sec.name || '____________________', { size: SZ, keepNext: true }), cell(head.name || '____________________', { size: SZ, keepNext: true })] }),
+    new TableRow({ children: [cell(`(${sec.title || 'Secretary'})`, { size: SZ, keepNext: true }), cell(`(${head.title || (isCom ? 'Chairperson' : 'President')})`, { size: SZ, keepNext: true })] }),
     new TableRow({ children: [cell(today(), { size: SZ }), cell(today(), { size: SZ })] }),
   ]));
 
@@ -177,9 +197,9 @@ function buildReport(data, kind /* 'quarterly' */) {
   ] });
   const kpiRows = data.kpiTable.map(r => new TableRow({ children: [
     cell(r.code, { size: 18 }), cell(r.goal, { size: 18 }), cell(r.kpi, { size: 18 }), cell(r.unit, { size: 18 }),
-    cell(fmtVal(r.prevActual, r.unit), { size: 18, center: true }),
-    cell(fmtVal(r.target, r.unit), { size: 18, center: true }),
-    ...r.quarters.map(q => cell(fmtVal(q, r.unit), { size: 18, center: true })),
+    cell(fmtVal(r.prevActual, r.unit, r.target), { size: 18, center: true }),
+    cell(fmtVal(r.target, r.unit, r.target), { size: 18, center: true }),
+    ...r.quarters.map(q => cell(fmtVal(q, r.unit, r.target), { size: 18, center: true })),
   ] }));
   children.push(table([kpiHeader, ...kpiRows]));
 

@@ -86,7 +86,12 @@ function render() {
     const kindLabel = r.kind === 'add-workspace' ? 'Add committee/group' : 'New account';
     const contact = [r.phone, r.email].filter(Boolean).join(' · ');
     let actions = '';
-    if (approver && r.status === 'pending') {
+    // The server refuses it too: below the admin tier nobody approves their own request.
+    const mine = Number(r.requestedById) === Number(me.id) && !isElevated(me);
+    if (approver && r.status === 'pending' && mine) {
+      actions = `<span class="sub">Someone else approves</span>
+                 <button class="btn btn-secondary btn-sm" onclick="declineReq(${r.id})">Decline</button>`;
+    } else if (approver && r.status === 'pending') {
       actions = `<button class="btn btn-primary btn-sm" onclick="openApprove(${r.id})">Approve</button>
                  <button class="btn btn-secondary btn-sm" onclick="declineReq(${r.id})">Decline</button>`;
     } else if (r.status === 'declined' && r.reason) {

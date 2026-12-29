@@ -6,7 +6,7 @@ const router = express.Router();
 const fs = require('fs');
 const path = require('path');
 const db = require('../utils/db');
-const { requireAuth, requirePermission } = require('../middleware/auth');
+const { requireAuth, requirePermission, canManageAllEntities } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
 const { assemble } = require('../utils/reportData');
 const { buildReport } = require('../utils/reportDocx');
@@ -15,6 +15,13 @@ const { buildCongregationDocx } = require('../utils/reportDocx');
 const { assembleCongregation } = require('../utils/congregationData');
 const { assembleConference } = require('../utils/conferenceData');
 const { fillDistrictExcel } = require('../utils/districtExcel');
+const { periodFrom, yearError, isIn } = require('../utils/reportPeriod');
+
+// The annual reports need only a year.
+function yearFrom(src) {
+  const { year } = periodFrom({ year: src.year });
+  return { year, error: yearError(year) };
+}
 
 function isClerkOrAdmin(req, dbRef) {
   if (['admin','localadmin'].includes(req.user.role)) return true;
@@ -39,8 +46,8 @@ function resolveEntity(req) {
 router.get('/data', requireAuth, (req, res) => {
   const ent = resolveEntity(req);
   if (!ent) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
-  const quarter = Number(req.query.quarter) || 1;
+  const { year, quarter, error } = periodFrom(req.query);
+  if (error) return res.status(400).json({ error });
   const data = assemble({ year, quarter, entityType: ent.type, entityId: ent.id });
   if (!data) return res.status(404).json({ error: 'Entity not found.' });
   res.json(data);
@@ -50,8 +57,8 @@ router.get('/data', requireAuth, (req, res) => {
 router.get('/docx', requireAuth, requirePermission('reports.generate'), async (req, res) => {
   const ent = resolveEntity(req);
   if (!ent) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
-  const quarter = Number(req.query.quarter) || 1;
+  const { year, quarter, error } = periodFrom(req.query);
+  if (error) return res.status(400).json({ error });
   const data = assemble({ year, quarter, entityType: ent.type, entityId: ent.id });
   if (!data) return res.status(404).json({ error: 'Entity not found.' });
 
@@ -65,7 +72,7 @@ router.get('/docx', requireAuth, requirePermission('reports.generate'), async (r
     year, quarter, entityType: ent.type, entityId: Number(ent.id),
     entityName: data.entity.name, filename, version,
     generatedBy: actor(req).userName, generatedAt: new Date().toISOString(),
-    submittedAtGeneration: !!data.submission,
+    submittedAtGeneration: isIn(data.submission),
   });
   logActivity({ ...actor(req), action: `Generated Q${quarter} ${year} report (v${version})`, entityType: 'report', entityId: rec.id, entityLabel: data.entity.name });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
@@ -79,8 +86,8 @@ router.get('/docx', requireAuth, requirePermission('reports.generate'), async (r
 router.get('/pdf', requireAuth, requirePermission('reports.generate'), async (req, res) => {
   const ent = resolveEntity(req);
   if (!ent) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
-  const quarter = Number(req.query.quarter) || 1;
+  const { year, quarter, error } = periodFrom(req.query);
+  if (error) return res.status(400).json({ error });
   const data = assemble({ year, quarter, entityType: ent.type, entityId: ent.id });
   if (!data) return res.status(404).json({ error: 'Entity not found.' });
 
@@ -94,7 +101,7 @@ router.get('/pdf', requireAuth, requirePermission('reports.generate'), async (re
     year, quarter, entityType: ent.type, entityId: Number(ent.id),
     entityName: data.entity.name, filename, version, format: 'pdf',
     generatedBy: actor(req).userName, generatedAt: new Date().toISOString(),
-    submittedAtGeneration: !!data.submission,
+    submittedAtGeneration: isIn(data.submission),
   });
   logActivity({ ...actor(req), action: `Generated Q${quarter} ${year} PDF report (v${version})`, entityType: 'report', entityId: rec.id, entityLabel: data.entity.name });
   res.setHeader('Content-Type', 'application/pdf');
@@ -120,8 +127,8 @@ function archiveCongregation(req, res, buf, ext, label, year, quarter) {
 
 router.get('/congregation/pdf', requireAuth, async (req, res) => {
   if (!isClerkOrAdmin(req, db)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can generate the congregational report.' });
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
-  const quarter = Number(req.query.quarter) || 1;
+  const { year, quarter, error } = periodFrom(req.query);
+  if (error) return res.status(400).json({ error });
   const data = assembleCongregation({ year, quarter });
   const buf = await buildCongregationPdf(data);
   const filename = archiveCongregation(req, res, buf, '.pdf', 'Report', year, quarter);
@@ -132,8 +139,8 @@ router.get('/congregation/pdf', requireAuth, async (req, res) => {
 
 router.get('/congregation/docx', requireAuth, async (req, res) => {
   if (!isClerkOrAdmin(req, db)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can generate the congregational report.' });
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
-  const quarter = Number(req.query.quarter) || 1;
+  const { year, quarter, error } = periodFrom(req.query);
+  if (error) return res.status(400).json({ error });
   const data = assembleCongregation({ year, quarter });
   const buf = await buildCongregationDocx(data);
   const filename = archiveCongregation(req, res, buf, '.docx', 'Report', year, quarter);
@@ -144,8 +151,8 @@ router.get('/congregation/docx', requireAuth, async (req, res) => {
 
 router.get('/district-excel', requireAuth, async (req, res) => {
   if (!isClerkOrAdmin(req, db)) return res.status(403).json({ error: 'Only the Session Clerk or an admin can generate the District Excel.' });
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
-  const quarter = Number(req.query.quarter) || 1;
+  const { year, quarter, error } = periodFrom(req.query);
+  if (error) return res.status(400).json({ error });
   try {
     const buf = Buffer.from(await fillDistrictExcel({ year, quarter }));
     const filename = archiveCongregation(req, res, buf, '.xlsx', 'District_Excel', year, quarter);
@@ -162,13 +169,33 @@ router.get('/district-excel', requireAuth, async (req, res) => {
 router.get('/conference-notes', requireAuth, (req, res) => {
   const ent = resolveEntity(req);
   if (!ent) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
+  const { year, error } = yearFrom(req.query);
+  if (error) return res.status(400).json({ error });
   res.json(db.findOne('conference_notes', n => n.year === year && n.entityType === ent.type && Number(n.entityId) === Number(ent.id)) || {});
 });
+// Whose notes are being SAVED: the committee or group chosen on the page (sent
+// in the body), else the person's own. Seeing every report is not a right to
+// write them: another body's notes need the right to work on any entity (as
+// Quarterly Entry). A choice that is refused must say so - quietly falling back
+// to the person's own would overwrite their own notes with someone else's.
+function notesTarget(req) {
+  const own = userEntity(req);
+  const mine = own && ['committee', 'group'].includes(own.type) ? { type: own.type, id: Number(own.id) } : null;
+  const src = req.body.entityType !== undefined ? req.body : req.query;
+  if (src.entityType === undefined || src.entityId === undefined) {
+    return mine || { status: 403, error: 'Your account is not attached to a committee or group.' };
+  }
+  const type = String(src.entityType), id = Number(src.entityId);
+  if (mine && mine.type === type && mine.id === id) return mine;
+  if (!isClerkOrAdmin(req, db) && !canManageAllEntities(req)) return { status: 403, error: 'You can only save notes for your own committee or group.' };
+  if (!['committee', 'group'].includes(type) || !db.findById(type === 'committee' ? 'committees' : 'groups', id)) return { status: 404, error: 'Committee or group not found.' };
+  return { type, id };
+}
 router.put('/conference-notes', requireAuth, requirePermission('entry.manage'), (req, res) => {
-  const ent = resolveEntity(req);
-  if (!ent) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
-  const year = Number(req.body.year) || (db.findOne('years', y => y.active) || {}).year;
+  const ent = notesTarget(req);
+  if (ent.error) return res.status(ent.status).json({ error: ent.error });
+  const { year, error } = yearFrom(req.body);
+  if (error) return res.status(400).json({ error });
   const patch = {};
   ['preamble', 'achievements', 'challenges', 'emergingFocus'].forEach(k => {
     if (req.body[k] !== undefined) patch[k] = String(req.body[k]).trim();
@@ -185,7 +212,8 @@ router.put('/conference-notes', requireAuth, requirePermission('entry.manage'), 
 router.get('/conference/pdf', requireAuth, requirePermission('reports.generate'), async (req, res) => {
   const ent = resolveEntity(req);
   if (!ent) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
+  const { year, error } = yearFrom(req.query);
+  if (error) return res.status(400).json({ error });
   const data = assembleConference({ year, entityType: ent.type, entityId: ent.id });
   if (!data) return res.status(404).json({ error: 'Entity not found.' });
   const buf = await buildConferencePdf(data);

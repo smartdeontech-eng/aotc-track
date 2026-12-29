@@ -369,6 +369,11 @@ function parseCsv(text) {
 function reviewRows(e, rows) {
   const existing = new Map(db.findAll(C.voters, v => v.electionId === e.id).map(v => [v.phone, v]));
   const seen = new Map();
+  // One person entered twice under two numbers would hold two votes. Only said,
+  // never refused: two people can share a name, and a member number be mistyped.
+  const personKey = (name, no) => (name && no ? `${name.toLowerCase()}|${no}` : '');
+  const people = new Map();
+  existing.forEach(v => { const k = personKey(String(v.name || '').trim(), v.memberNo); if (k) people.set(k, v.phone); });
   return rows.map((r, i) => {
     const issues = [];
     const name = String(r.name || '').replace(/\s+/g, ' ').trim();
@@ -387,7 +392,12 @@ function reviewRows(e, rows) {
       else if (seen.has(phone)) { status = 'duplicate'; issues.push(`same number as ${seen.get(phone)} above`); }
       else seen.set(phone, name || `row ${r.line || i + 1}`);
     }
-    return { line: r.line || i + 1, name, phone: phone || String(r.phone || ''), dob, memberNo, memberId: r.memberId || null, status, issues };
+    const warnings = [], person = personKey(name, memberNo);
+    if (person && phone && status === 'ok') {
+      if (people.has(person)) warnings.push(`same name and member number as the voter on ${people.get(person)}: is this one person with two phones?`);
+      else people.set(person, phone);
+    }
+    return { line: r.line || i + 1, name, phone: phone || String(r.phone || ''), dob, memberNo, memberId: r.memberId || null, status, issues, warnings };
   });
 }
 
@@ -407,7 +417,7 @@ function addVoters(e, rows, source) {
     memberId: r.memberId || null, source, codeHash: null, codeIssuedAt: null, resends: 0,
     sms: null, failed: 0, lockedUntil: null,
   }));
-  return { added: ok.length, refused: checked.filter(r => r.status !== 'ok') };
+  return { added: ok.length, refused: checked.filter(r => r.status !== 'ok'), warnings: ok.flatMap(r => r.warnings.map(w => `${r.name}: ${w}`)) };
 }
 
 // ---------------------------------------------------------------- codes & SMS

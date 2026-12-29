@@ -135,56 +135,10 @@ function closeDetails() {
   document.getElementById('detailsOverlay').style.display = 'none';
 }
 
-// ---- In-app PDF viewer (PDF.js, vendored — same experience on phone & PC).
-// View-only users receive the server-watermarked copy through /file.
-let pdfjsReady = null;
-function loadPdfJs() {
-  if (window.pdfjsLib) return Promise.resolve();
-  if (pdfjsReady) return pdfjsReady;
-  pdfjsReady = new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = '/js/vendor/pdfjs/pdf.min.js';
-    s.onload = () => {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/js/vendor/pdfjs/pdf.worker.min.js';
-      resolve();
-    };
-    s.onerror = () => reject(new Error('Could not load the PDF viewer.'));
-    document.head.appendChild(s);
-  });
-  return pdfjsReady;
-}
-
-async function openPdfViewer(title, dataPromise) {
-  const viewer = document.getElementById('pdfViewer');
-  const pagesEl = document.getElementById('pdfViewerPages');
-  document.getElementById('pdfViewerTitle').textContent = title;
-  pagesEl.innerHTML = '<div class="pdfviewer-status">Opening document…</div>';
-  viewer.style.display = 'flex';
-  document.body.style.overflow = 'hidden';
-  // Push a history entry so the phone's back button (and browser Back)
-  // closes the viewer instead of leaving ShareHub.
-  history.pushState({ shViewer: true }, '');
-  try {
-    const [data] = await Promise.all([dataPromise, loadPdfJs()]);
-    const pdf = await window.pdfjsLib.getDocument({ data }).promise;
-    pagesEl.innerHTML = '';
-    const maxWidth = Math.min(pagesEl.clientWidth - 24, 900);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const base = page.getViewport({ scale: 1 });
-      const scale = (maxWidth / base.width) * dpr;
-      const vp = page.getViewport({ scale });
-      const canvas = document.createElement('canvas');
-      canvas.width = vp.width; canvas.height = vp.height;
-      canvas.style.width = (vp.width / dpr) + 'px';
-      pagesEl.appendChild(canvas);
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-    }
-  } catch (e) {
-    pagesEl.innerHTML = `<div class="pdfviewer-status">${esc(e.message || 'Could not open this document.')}</div>`;
-  }
-}
+// ---- In-app viewers. PDFs open in the app's shared viewer (openDocViewer);
+// Word, Excel, pictures and text are drawn in ShareHub's own panel below.
+// View-only users receive the server-watermarked copy through /file, and the
+// shared viewer then offers no download, share or image button.
 function closePdfViewer(fromPopState) {
   const viewer = document.getElementById('pdfViewer');
   const wasOpen = viewer.style.display !== 'none';
@@ -216,7 +170,7 @@ const EXCEL_TYPES = ['application/vnd.ms-excel', 'application/vnd.openxmlformats
 function viewDoc(id) {
   const d = docs.find(x => x.id === id);
   if (!d) return;
-  if (d.mimetype === 'application/pdf') return openPdfViewer(d.title, fetchDocBytes(id));
+  if (d.mimetype === 'application/pdf') return window.openDocViewer(`/api/documents/${id}/file`, d.title, { viewOnly: d.myLevel === 'view' });
   if (d.mimetype.startsWith('image/')) return openImageViewer(d);
   if (WORD_TYPES.includes(d.mimetype)) return openWordViewer(d);
   if (EXCEL_TYPES.includes(d.mimetype) || d.mimetype === 'text/csv') return openSheetViewer(d);
@@ -253,6 +207,19 @@ function beginViewer(title) {
   return pagesEl;
 }
 
+// The Word and Excel readers turn a file someone uploaded into HTML and say
+// themselves that they do not clean it: a link in a document can be a script.
+function safeHtml(html) {
+  const doc = new DOMParser().parseFromString(html || '', 'text/html');
+  doc.querySelectorAll('script,style,iframe,object,embed,link,meta,base,form,svg').forEach(n => n.remove());
+  doc.querySelectorAll('*').forEach(n => [...n.attributes].forEach(a => {
+    const v = a.value.replace(/[\u0000-\u0020]/g, '');
+    const bad = /^on/i.test(a.name) || (/^(href|src|action|formaction|xlink:href)$/i.test(a.name) && !/^(https?:|mailto:|tel:|#|data:image\/)/i.test(v));
+    if (bad) n.removeAttribute(a.name);
+  }));
+  return doc.body.innerHTML;
+}
+
 async function openWordViewer(d) {
   const pagesEl = beginViewer(d.title);
   try {
@@ -261,7 +228,7 @@ async function openWordViewer(d) {
       loadScriptOnce('/js/vendor/mammoth.browser.min.js', () => !!window.mammoth),
     ]);
     const result = await window.mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
-    pagesEl.innerHTML = `<div class="doc-paper">${result.value || '<p class="sub">This document has no readable text (it may be all images).</p>'}</div>`;
+    pagesEl.innerHTML = `<div class="doc-paper">${safeHtml(result.value) || '<p class="sub">This document has no readable text (it may be all images).</p>'}</div>`;
   } catch (e) {
     pagesEl.innerHTML = `<div class="pdfviewer-status">${esc(e.message || 'Could not open this document.')}</div>`;
   }
@@ -277,7 +244,7 @@ async function openSheetViewer(d) {
     const wb = window.XLSX.read(bytes, { type: 'array' });
     const sheets = wb.SheetNames.map(name => {
       const html = window.XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
-      return `<h3 class="doc-sheet-name">${esc(name)}</h3><div class="doc-sheet">${html}</div>`;
+      return `<h3 class="doc-sheet-name">${esc(name)}</h3><div class="doc-sheet">${safeHtml(html)}</div>`;
     }).join('');
     pagesEl.innerHTML = `<div class="doc-paper">${sheets || '<p class="sub">This workbook is empty.</p>'}</div>`;
   } catch (e) {
@@ -538,12 +505,13 @@ function renderCatList() {
   document.getElementById('catList').innerHTML = categories.map(c => `
     <div class="field-row" style="align-items:center; margin-bottom:6px;">
       <div style="flex:1;">${esc(c.name)}</div>
-      <button type="button" class="btn btn-secondary btn-sm" onclick="renameCategory(${c.id}, '${esc(c.name).replace(/'/g, "\\'")}')">Rename</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="renameCategory(${c.id})">Rename</button>
       <button type="button" class="btn btn-danger btn-sm" onclick="deleteCategory(${c.id})">Delete</button>
     </div>`).join('');
 }
 // Rename a category — documents filed under it are moved automatically.
-async function renameCategory(id, current) {
+async function renameCategory(id) {
+  const current = (categories.find(c => c.id === id) || {}).name || '';
   const name = prompt('Category name:', current);
   if (name === null || !name.trim() || name.trim() === current) return;
   try {
@@ -593,7 +561,7 @@ requireAuthAndRenderShell('/documents.html').then(u => {
   document.getElementById('catBtn').addEventListener('click', () => { renderCatList(); document.getElementById('catOverlay').style.display = 'flex'; });
   document.getElementById('catCloseBtn').addEventListener('click', () => { document.getElementById('catOverlay').style.display = 'none'; });
   document.getElementById('catForm').addEventListener('submit', addCategory);
-  document.getElementById('pdfViewerClose').addEventListener('click', closePdfViewer);
+  document.getElementById('pdfViewerClose').addEventListener('click', () => closePdfViewer());
   document.getElementById('detailsCloseBtn').addEventListener('click', closeDetails);
   document.getElementById('detailsOverlay').addEventListener('click', e => {
     if (e.target.id === 'detailsOverlay') closeDetails();

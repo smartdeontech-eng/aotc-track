@@ -25,8 +25,9 @@
           <h1>Reports</h1>
           <div class="sub" id="countLabel"></div>
         </div>
-        <div style="display:flex; gap:10px; align-items:center;">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <select id="entityFilter" style="min-width:220px; display:none;"></select>
+          <select id="yearFilter" aria-label="Year"></select>
           <div class="basis-toggle" id="quarterToggle">
             <button data-q="1">Q1</button><button data-q="2">Q2</button>
             <button data-q="3">Q3</button><button data-q="4">Q4</button>
@@ -42,7 +43,7 @@
           <button class="btn btn-secondary" id="wordBtn">⬇ Download Word (.docx)</button>
           
         </div>
-        <p class="sub" style="margin-top:10px;">“View PDF” opens the finished A4 report in the browser — print or save it straight from the PDF viewer. The Word file is the editable copy in the same format.</p>
+        <p class="sub" id="genNote" style="margin-top:10px;">“View PDF” opens the finished A4 report in the browser — print or save it straight from the PDF viewer. The Word file is the editable copy in the same format.</p>
       </div>
 
       <div id="boardCard"></div>
@@ -58,7 +59,7 @@
       </div>
 
       <div class="card" id="confCard" style="margin-bottom:20px; border-top:3px solid var(--pcg-red);">
-        <div class="section-title"><h3>Congregational Conference report (annual)</h3>
+        <div class="section-title"><h3 id="confTitle">Congregational Conference report (annual)</h3>
           <button class="btn btn-primary btn-sm" id="confPdfBtn">📄 View Conference PDF</button>
         </div>
         <p class="sub">Consolidates all four quarters, plus the annual narratives below. The "Meeting Reporting Deadlines" section fills itself from your actual submission dates.</p>
@@ -82,6 +83,7 @@
   </div>
   <div class="tabbar" id="tabbar"></div>
   <script src="/js/app.js"></script>
+  <script src="/js/report-figures.js"></script>
   <script src="/js/page-reports.js"></script>
 <script src="/vendor/glass/glass.js" defer></script>
 </body>

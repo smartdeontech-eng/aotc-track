@@ -1,6 +1,10 @@
 // Quarterly Entry page (Phase 3).
 let me, data = null, committees = [], groups = [];
-let quarter = Math.min(4, Math.floor(new Date().getMonth() / 3) + 1);
+// The year and quarter ON SCREEN. They change only when that quarter's data has
+// arrived (see load), so nothing can be saved into another quarter than the one
+// the headings name.
+let year = null, quarter = null, years = [];
+let loadSeq = 0;
 let currentEntity = null;
 // KPIs that are DERIVED from the Attendance page rather than typed. Collected
 // during render, then written back so the stored figure — and therefore every
@@ -25,24 +29,44 @@ function locked() { return !!(data && data.submission && data.submission.status 
 function dis() { return locked() || !canEnter() ? 'disabled' : ''; }
 function canApprove() { return me && (isElevated(me) || (me.permissions || []).includes('approvals.manage')); }
 
-async function load() {
+// Which of these may choose any committee or group here. Must match
+// resolveEntity() in routes/entry.js: seeing the whole congregation is not
+// enough, the server would answer with the person's own data.
+function canPickEntity() {
+  const p = me.permissions || [];
+  return isElevated(me) || p.includes('approvals.manage') || (p.includes('congregation.manage') && p.includes('congregation.view'));
+}
+
+async function load(wantYear = year, wantQuarter = quarter) {
   const q = currentEntity ? `&entityType=${currentEntity.type}&entityId=${currentEntity.id}` : '';
+  const seq = ++loadSeq;
+  const markPeriod = (y, n) => {
+    document.getElementById('yearFilter').value = String(y);
+    document.querySelectorAll('#quarterToggle button').forEach(b => b.classList.toggle('active', Number(b.dataset.q) === n));
+  };
   try {
-    data = await api(`/entry/data?quarter=${quarter}${q}`);
+    const d = await api(`/entry/data?year=${wantYear}&quarter=${wantQuarter}${q}`);
     // The Finance panel reads the weekly returns beside its own figures. Only
     // fetched for Finance, and a failure here must never stop the page loading
     // - the typed figures have to stay reachable if the weekly book is down.
-    data.weekly = null;
-    if (data.entity && data.entity.code === 'Fin') {
-      try { data.weekly = await api(`/finance-weekly/summary?year=${data.year}&quarter=${quarter}`); } catch (err) { data.weekly = null; }
+    d.weekly = null;
+    if (d.entity && d.entity.code === 'Fin') {
+      try { d.weekly = await api(`/finance-weekly/summary?year=${d.year}&quarter=${d.quarter}`); } catch (err) { d.weekly = null; }
     }
+    if (seq !== loadSeq) return; // a later choice has been made
+    data = d; year = d.year; quarter = d.quarter;
   } catch (e) {
+    if (seq !== loadSeq) return;
+    // Nothing on screen, so nothing left to save, submit or unlock.
+    data = null; year = wantYear; quarter = wantQuarter; markPeriod(year, quarter);
+    ['lockBanner', 'reopenBanner', 'approvalsCard', 'submitBtn', 'unlockBtn'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+    document.getElementById('countLabel').textContent = '';
     document.getElementById('entryBody').innerHTML = `<div class="card"><p class="sub">${esc(e.message)}</p></div>`;
     return;
   }
   document.getElementById('countLabel').textContent =
     `${entityName()} · Q${data.quarter} ${data.year} — enter figures for THIS quarter only; totals add up automatically`;
-  document.querySelectorAll('#quarterToggle button').forEach(b => b.classList.toggle('active', Number(b.dataset.q) === quarter));
+  markPeriod(year, quarter);
 
   const banner = document.getElementById('lockBanner');
   banner.style.display = locked() ? '' : 'none';
@@ -54,7 +78,7 @@ async function load() {
     ` Approved by ${data.submission.reopenedBy || 'the Session Clerk'} — open until ${new Date(data.submission.reopenedUntil).toLocaleString('en-GB')}` +
     `${data.submission.reopenedMode === 'deadline' ? ` (the Q${quarter} reporting deadline)` : ''}. Resubmit when done to re-lock.`;
   document.getElementById('submitBtn').style.display = canEnter() && !locked() ? '' : 'none';
-  document.getElementById('submitBtn').textContent = reopenActive() ? 'Resubmit quarter' : 'Submit quarter';
+  document.getElementById('submitBtn').textContent = `${reopenActive() ? 'Resubmit' : 'Submit'} Q${quarter} ${year}`;
   document.getElementById('unlockBtn').style.display = isElevated(me) && locked() ? '' : 'none';
   loadChangeRequests();
 
@@ -157,17 +181,37 @@ function valOf(goalId, q, idx) {
 }
 function cumulative(goal, idx) {
   const unit = (goal.kpis[idx].unit || '').toLowerCase();
+  const k = goal.kpis[idx];
   if (unit === 'date' || unit === '%') {
-    for (let q = quarter; q >= 1; q--) { const v = valOf(goal.id, q, idx); if (v !== '') return v; }
+    for (let q = quarter; q >= 1; q--) {
+      const v = valOf(goal.id, q, idx);
+      if (v !== '') return unit === '%' && typeof v === 'number' ? ReportFigures.percentText(v, k.target) + '%' : v;
+    }
     return '—';
   }
-  let sum = 0, any = false;
-  for (let q = 1; q <= quarter; q++) {
-    const v = Number(valOf(goal.id, q, idx));
-    if (!isNaN(v) && valOf(goal.id, q, idx) !== '') { sum += v; any = true; }
-  }
-  return any ? sum.toLocaleString() : '—';
+  // Counts add up; an average is averaged over the quarters reported.
+  const v = ReportFigures.yearFigure(k, [1, 2, 3, 4].slice(0, quarter).map(q => valOf(goal.id, q, idx)));
+  return v === null ? '—' : v.toLocaleString();
 }
+
+// Text typed but not yet saved (the narrative, the Finance and PDBP panels have
+// a Save button) must survive the page being drawn again, e.g. after a harvest
+// amount is saved. Boxes are marked when typed in and unmarked when saved.
+const boxKey = el => el.id || ['kpi', 'act', 'fin', 'alm', 'mem', 'land', 'prop', 'f'].filter(k => el.dataset[k] !== undefined).map(k => k + '=' + el.dataset[k]).join('&');
+const screenKey = () => (data ? `${data.entity.type}:${data.entity.id}:${data.year}:${data.quarter}` : '');
+let _drawnFor = '';
+function unsavedBoxes() {
+  if (_drawnFor !== screenKey()) return [];
+  return [...document.querySelectorAll('#entryBody [data-typed]')].map(el => [boxKey(el), el.value]).filter(x => x[0]);
+}
+function putBack(kept) {
+  if (!kept.length) return;
+  const boxes = {};
+  document.querySelectorAll('#entryBody input, #entryBody textarea, #entryBody select').forEach(el => { boxes[boxKey(el)] = el; });
+  kept.forEach(([key, value]) => { const el = boxes[key]; if (el && !el.disabled) { el.value = value; el.dataset.typed = '1'; } });
+}
+const markSaved = sel => document.querySelectorAll(sel).forEach(el => { delete el.dataset.typed; });
+['input', 'change'].forEach(type => document.getElementById('entryBody').addEventListener(type, e => { if (e.target.dataset && !e.target.disabled) e.target.dataset.typed = '1'; }));
 
 function render() {
   const parts = [];
@@ -245,6 +289,7 @@ function render() {
   // Code cell is rendered on EVERY KPI row (blank on the continuation rows of a
   // multi-KPI goal) rather than a single rowspan cell (keeps column count
   // constant so stacked-mobile labels line up; empty cell hidden on phones).
+  if (data.special && data.special.harvest) parts.push(harvestPanel());
   const kpiRows = data.goals.map(g => (g.kpis || []).map((k, i) => {
     let valueCell, ytd;
     const derived = derivedFor(g, k);
@@ -267,11 +312,11 @@ function render() {
     <td class="mono kpi-code${i === 0 ? '' : ' kpi-code-cont'}" style="vertical-align:top;">${i === 0 ? esc(g.code) : ''}</td>
     <td>${esc(k.description)}</td><td>${esc(k.unit || '')}</td>
     ${valueCell}
-    <td class="mono">${ytd}</td>
+    <td class="mono" data-ytd="${derived ? '' : `${g.id}:${i}`}">${esc(String(ytd))}</td>
   </tr>`;
   }).join('')).join('');
   parts.push(`<div class="card" style="margin-bottom:18px;">
-    <div class="section-title"><h3>1 · KPI actuals for Q${quarter}</h3></div>
+    <div class="section-title"><h3>1 · KPI actuals for Q${quarter} ${year}</h3></div>
     <table><thead><tr><th>Code</th><th>Key Performance Indicator</th><th>Unit</th><th>Q${quarter} actual</th><th>Year to date</th></tr></thead>
     <tbody>${kpiRows || '<tr><td colspan="5" class="sub">No goals with KPIs.</td></tr>'}</tbody></table>
     ${attendanceFootnote()}
@@ -290,7 +335,7 @@ function render() {
     </tr>`;
   }).join('');
   parts.push(`<div class="card" style="margin-bottom:18px;">
-    <div class="section-title"><h3>2 · Activity updates for Q${quarter}</h3></div>
+    <div class="section-title"><h3>2 · Activity updates for Q${quarter} ${year}</h3></div>
     <table><thead><tr><th style="min-width:200px;">Activity</th><th>Q${quarter} target</th><th>Actual performance</th><th>Remarks</th><th>Spent (GHS)</th></tr></thead>
     <tbody>${actRows || '<tr><td colspan="5" class="sub">No planned activities — add them on the Annual Plan page.</td></tr>'}</tbody></table>
   </div>`);
@@ -298,7 +343,7 @@ function render() {
   // ---- Narrative section ----
   const n = data.narrative || {};
   parts.push(`<div class="card" style="margin-bottom:18px;">
-    <div class="section-title"><h3>3 · Report narrative for Q${quarter}</h3></div>
+    <div class="section-title"><h3>3 · Report narrative for Q${quarter} ${year}</h3></div>
     <div class="field"><label>Preamble (scripture &amp; reference)</label>
       <input id="nPreamble" ${dis()} value="${esc(n.preamble || '')}" placeholder='e.g. "…" – Eph. 4:16'></div>
     ${data.entity.type === 'congregation' ? `<div class="field"><label>Financial report</label>
@@ -317,8 +362,44 @@ function render() {
   if (data.entity.code === 'AHRM') parts.push(membershipPanel());
   if (data.entity.code === 'PDBP') parts.push(pdbpPanel());
 
+  const kept = unsavedBoxes();
   document.getElementById('entryBody').innerHTML = parts.join('');
+  _drawnFor = screenKey();
+  putBack(kept);
   syncDerivedKpis(); // keep the attendance-derived figures in step with Attendance
+}
+
+// The Harvest Committee's goals for the quarter: the harvests its schedule puts
+// in it. The amount can be typed here; a harvest recorded by basket is shown.
+function canEnterHarvest() { return !!me && (isElevated(me) || (me.permissions || []).includes('fundraising.manage')) && !locked(); }
+function harvestPanel() {
+  const h = data.special.harvest;
+  const m = v => Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rows = h.rows.map(r => {
+    const one = r.days.length === 1 && r.days[0].totalOnly && r.days[0].open;
+    const typed = r.kind === 'goal' && (r.status === 'awaiting' || r.status === 'today' || one) && canEnterHarvest();
+    return `<tr><td><b>${esc(r.name)}</b>${r.remarks ? `<div class="sub">${esc(r.remarks)}</div>` : ''}</td>
+      <td>${r.date ? fmtDate(r.date) : '—'}</td><td class="mono">${r.target ? m(r.target) : '—'}</td>
+      <td class="mono">${typed ? `<input style="max-width:150px;" inputmode="decimal" data-num data-harvest="${r.eventId}" data-date="${r.days[0] ? r.days[0].date : r.date}" aria-label="Amount realised, ${esc(r.name)}" placeholder="Amount" value="${r.realised ? r.realised.toLocaleString() : ''}" onchange="saveHarvest(this)">` : r.realised ? m(r.realised) : '—'}</td>
+      <td class="mono">${r.pct === null || !r.realised ? '—' : r.pct + '%'}</td><td>${esc(r.statusText)}</td></tr>`;
+  }).join('');
+  return `<div class="card" style="margin-bottom:18px;">
+    <div class="section-title"><h3>Harvest goals for Q${quarter} ${year}</h3></div>
+    <table><thead><tr><th>Harvest</th><th>Date</th><th>Target (GHS)</th><th>Realised (GHS)</th><th>%</th><th>Status</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6" class="sub">No harvest is scheduled for this quarter.</td></tr>'}
+    ${h.rows.length ? `<tr><td><b>Quarter total</b></td><td></td><td class="mono"><b>${h.target ? m(h.target) : '—'}</b></td><td class="mono"><b>${m(h.realised)}</b></td><td class="mono"><b>${h.pct === null ? '—' : h.pct + '%'}</b></td><td></td></tr>` : ''}</tbody></table>
+    ${h.undated.length ? `<p class="sub" style="margin:10px 0 0;">Not in any quarter until dated: ${esc(h.undated.join(', '))}.</p>` : ''}
+    ${h.analysis.length ? `<div class="section-title" style="margin:14px 0 6px;"><h3 style="font-size:13.5px;">Analysis${h.printAnalysis ? '' : ' (left out of the report)'}</h3></div><p style="margin:0;">${esc(h.analysis.join(' '))}</p>` : ''}
+    <p class="sub" style="margin:10px 0 0;">These go into the Q${quarter} report by themselves. Dates, targets and basket figures are on <a href="/fundraising.html">Harvest &amp; Fundraising</a>.</p>
+  </div>`;
+}
+async function saveHarvest(el) {
+  const amount = numVal(el.value);
+  if (!(amount > 0)) return toast('Type the amount realised, in figures.', true);
+  try {
+    await api(`/fundraising/events/${el.dataset.harvest}/realised`, { method: 'PUT', body: { amount, date: el.dataset.date } });
+    toast('Amount saved'); load();
+  } catch (err) { toast(err.message, true); }
 }
 
 // What the attendance-derived figures are built from, spelled out under the KPI
@@ -411,13 +492,15 @@ function groupBreakdown() {
 // twice with the second overwriting the first.
 async function syncDerivedKpis() {
   if (!_derivedSync.length) return;
+  const d0 = data, q0 = quarter;
   const byGoal = {};
   _derivedSync.forEach(d => { (byGoal[d.goalId] = byGoal[d.goalId] || []).push(d); });
 
   for (const [goalId, items] of Object.entries(byGoal)) {
-    const goal = data.goals.find(g => String(g.id) === String(goalId));
+    if (data !== d0) return; // another quarter has been opened meanwhile
+    const goal = d0.goals.find(g => String(g.id) === String(goalId));
     if (!goal) continue;
-    const e = data.kpiEntries.find(x => String(x.goalId) === String(goalId) && x.quarter === quarter);
+    const e = d0.kpiEntries.find(x => String(x.goalId) === String(goalId) && x.quarter === q0);
     const same = items.every(d => {
       const current = e && e.values ? e.values[d.index] : null;
       return Number(current || 0) === Number(d.count || 0);
@@ -429,8 +512,8 @@ async function syncDerivedKpis() {
       return (e && e.values) ? (e.values[i] ?? null) : null;
     });
     try {
-      await api('/entry/kpi', { method: 'PUT', body: { year: data.year, quarter, goalId: goal.id, values } });
-      if (e) e.values = values; else data.kpiEntries.push({ goalId: goal.id, quarter, year: data.year, values });
+      await api('/entry/kpi', { method: 'PUT', body: { year: d0.year, quarter: q0, goalId: goal.id, values } });
+      if (e) e.values = values; else d0.kpiEntries.push({ goalId: goal.id, quarter: q0, year: d0.year, values });
     } catch (err) { /* non-fatal */ }
   }
 }
@@ -495,7 +578,7 @@ function financePanel() {
   const alm = (f.almanac && f.almanac.length ? f.almanac : ["Children's Week","Youth and Students' Week","YAF Week","Women's Week","Men's Week","JY Week","NOP Week"].map(nm => ({ name: nm, date: '', amount: null })));
   const head = `<thead><tr><th style="width:44%;">Head</th><th>Q${quarter} (GHS)</th><th style="text-align:left;">From weekly</th><th></th></tr></thead>`;
   return `<div class="card" style="margin-bottom:18px; border-top:3px solid var(--pcg-green);">
-    <div class="section-title"><h3>4 \u00b7 Finance \u2014 Q${quarter} figures (GHS)</h3></div>
+    <div class="section-title"><h3>4 \u00b7 Finance \u2014 Q${quarter} ${data.year} figures (GHS)</h3></div>
     ${banner}
     <div class="section-title" style="margin-bottom:6px;"><h3 style="font-size:13.5px;">Receipts</h3></div>
     <table>${head}<tbody>${FIN_RECEIPTS.map(row).join('')}</tbody></table>
@@ -539,11 +622,11 @@ function membershipPanel() {
   const cats = [['children', 'Children (up to 12)'], ['juniorYouth', 'Junior Youth (12–18)'], ['youth', 'Youth (18–30)'], ['youngAdults', 'Young Adults (30–40)'], ['adults', 'Adults (40+)']];
   const total = cats.reduce((n, [k]) => n + (Number(c[k]) || 0), 0);
   return `<div class="card" style="margin-bottom:18px; border-top:3px solid var(--pcg-green);">
-    <div class="section-title"><h3>4 · AHRM — membership on roll at end of Q${quarter}</h3></div>
+    <div class="section-title"><h3>4 · AHRM — membership on roll at end of Q${quarter} ${year}</h3></div>
     <table><thead><tr><th>Category</th><th>Members on roll</th></tr></thead><tbody>
     ${cats.map(([k, label]) => `<tr><td>${label}</td>
       <td><input inputmode="numeric" data-num style="max-width:130px;" ${dis()} data-mem="${k}" value="${c[k] != null ? c[k].toLocaleString() : ''}"></td></tr>`).join('')}
-    <tr><td><b>Total</b></td><td class="mono"><b>${total.toLocaleString()}</b></td></tr>
+    <tr><td><b>Total</b></td><td class="mono"><b id="memTotal">${total.toLocaleString()}</b></td></tr>
     </tbody></table>
     ${canEnter() && !locked() ? '<button class="btn btn-secondary" style="margin-top:12px;" onclick="saveMembership()">Save membership</button>' : ''}
   </div>`;
@@ -554,7 +637,7 @@ function pdbpPanel() {
   const lands = p.lands || (data.special.lands || []).map(l => ({ landId: l.id, name: l.name, status: '' }));
   const props = p.properties || (data.special.properties || []).map(x => ({ propertyId: x.id, name: x.name, insured: '' }));
   return `<div class="card" style="margin-bottom:18px; border-top:3px solid var(--pcg-green);">
-    <div class="section-title"><h3>4 · PDBP — land ownership status (Q${quarter})</h3></div>
+    <div class="section-title"><h3>4 · PDBP — land ownership status (Q${quarter} ${year})</h3></div>
     <table><thead><tr><th>Land</th><th>Status</th></tr></thead><tbody>
     ${lands.map((l, i) => `<tr><td>${esc(l.name)}</td>
       <td><select ${dis()} data-land="${i}"><option value=""></option>
@@ -573,75 +656,106 @@ function pdbpPanel() {
 }
 
 // ---- save handlers ----
+// Each one puts what was saved back into `data`: the page draws itself from
+// `data`, and used to draw (then save) the older figures over the new ones.
 async function saveKpi(goalId) {
-  const goal = data.goals.find(g => g.id === goalId);
+  const d = data, q = quarter;
+  const goal = d.goals.find(g => g.id === goalId);
+  // Only what can be typed is sent. The figures the app works out are shown in
+  // disabled boxes; the server fills those in itself.
   const values = goal.kpis.map((k, i) => {
     const el = document.querySelector(`[data-kpi="${goalId}:${i}"]`);
-    const v = el ? el.value.trim() : '';
+    const v = el && !el.disabled ? el.value.trim() : '';
     if (v === '') return null;
     const n = numVal(v);
     return n !== null && !isNaN(n) ? n : v;
   });
   try {
-    await api('/entry/kpi', { method: 'PUT', body: { year: data.year, quarter, goalId, values } });
+    const rec = await api('/entry/kpi', { method: 'PUT', body: { year: d.year, quarter: q, goalId, values } });
     toast(`${goal.code} saved`);
-    const e = data.kpiEntries.find(x => x.goalId === goalId && x.quarter === quarter);
-    if (e) e.values = values; else data.kpiEntries.push({ goalId, quarter, year: data.year, values });
-    render();
+    const e = d.kpiEntries.find(x => x.goalId === goalId && x.quarter === q);
+    if (e) e.values = rec.values; else d.kpiEntries.push(rec);
+    if (data !== d) return;
+    // Only this goal's cells: drawing the whole page again would drop text
+    // typed elsewhere on it and move the cursor.
+    goal.kpis.forEach((k, i) => {
+      const ytd = document.querySelector(`[data-ytd="${goalId}:${i}"]`);
+      if (ytd) ytd.textContent = cumulative(goal, i);
+    });
+    markSaved(`[data-kpi^="${goalId}:"]`);
   } catch (err) { toast(err.message, true); }
 }
 
 async function saveAct(id) {
   const get = f => { const el = document.querySelector(`[data-act="${id}"][data-f="${f}"]`); return el ? el.value : ''; };
+  const d = data, q = quarter;
+  const patch = { actual: get('actual'), remarks: get('remarks'), actualSpend: numVal(get('spend')) };
   try {
-    await api('/entry/activity-update', { method: 'PUT', body: {
-      year: data.year, quarter, activityId: id,
-      actual: get('actual'), remarks: get('remarks'), actualSpend: numVal(get('spend')),
-    } });
+    await api('/entry/activity-update', { method: 'PUT', body: { year: d.year, quarter: q, activityId: id, ...patch } });
     toast('Activity update saved');
-    const u = data.activityUpdates.find(x => x.activityId === id && x.quarter === quarter);
-    const patch = { actual: get('actual'), remarks: get('remarks'), actualSpend: numVal(get('spend')) };
-    if (u) Object.assign(u, patch); else data.activityUpdates.push({ activityId: id, quarter, year: data.year, ...patch });
+    const u = d.activityUpdates.find(x => x.activityId === id && x.quarter === q);
+    if (u) Object.assign(u, patch); else d.activityUpdates.push({ activityId: id, quarter: q, year: d.year, ...patch });
+    if (data === d) markSaved(`[data-act="${id}"]`);
   } catch (err) { toast(err.message, true); }
 }
 
 async function saveNarrative() {
+  const d = data;
   try {
     const body = {
-      year: data.year, quarter,
+      year: d.year, quarter,
       preamble: document.getElementById('nPreamble').value,
       achievements: document.getElementById('nAchievements').value,
       challenges: document.getElementById('nChallenges').value,
       financial: document.getElementById('nFinancial') ? document.getElementById('nFinancial').value : undefined,
       recommendations: document.getElementById('nRecommendations').value,
     };
-    if (currentEntity) { body.entityType = currentEntity.type; body.entityId = currentEntity.id; }
-    await api('/entry/narrative', { method: 'PUT', body });
+    // The body on screen, not the one just picked and still loading.
+    body.entityType = d.entity.type; body.entityId = d.entity.id;
+    d.narrative = await api('/entry/narrative', { method: 'PUT', body });
+    if (data === d) markSaved('#nPreamble, #nFinancial, #nAchievements, #nChallenges, #nRecommendations');
     toast('Narrative saved');
   } catch (err) { toast(err.message, true); }
 }
 
 async function saveFinance() {
-  const earmarked = {};
-  document.querySelectorAll('[data-fin]').forEach(el => { earmarked[el.dataset.fin] = numVal(el.value); });
+  const d = data;
+  // On the weekly returns the heads are not typed here (the server refuses
+  // them), but the almanac transfers still are.
+  const fromWeekly = d.special.finance && d.special.finance.source === 'weekly';
+  let earmarked;
+  if (!fromWeekly) {
+    earmarked = {};
+    document.querySelectorAll('[data-fin]').forEach(el => { earmarked[el.dataset.fin] = numVal(el.value); });
+  }
   const names = ["Children's Week","Youth and Students' Week","YAF Week","Women's Week","Men's Week","JY Week","NOP Week"];
   const almanac = names.map((nm, i) => ({
     name: nm,
     date: (document.querySelector(`[data-alm="${i}"][data-f="date"]`) || {}).value || '',
     amount: (() => { const v = (document.querySelector(`[data-alm="${i}"][data-f="amount"]`) || {}).value; return v === undefined ? null : numVal(v); })(),
   }));
-  try { await api('/entry/finance', { method: 'PUT', body: { year: data.year, quarter, earmarked, almanac } }); toast('Finance figures saved'); }
-  catch (err) { toast(err.message, true); }
+  try {
+    d.special.finance = await api('/entry/finance', { method: 'PUT', body: { year: d.year, quarter, earmarked, almanac } });
+    if (data === d) markSaved('[data-fin], [data-alm]');
+    toast('Finance figures saved');
+  } catch (err) { toast(err.message, true); }
 }
 
 async function saveMembership() {
-  const categories = {};
+  const d = data, categories = {};
   document.querySelectorAll('[data-mem]').forEach(el => { categories[el.dataset.mem] = numVal(el.value); });
-  try { await api('/entry/membership', { method: 'PUT', body: { year: data.year, quarter, categories } }); toast('Membership saved'); load(); }
-  catch (err) { toast(err.message, true); }
+  try {
+    d.special.membership = await api('/entry/membership', { method: 'PUT', body: { year: d.year, quarter, categories } });
+    if (data === d) {
+      markSaved('[data-mem]');
+      document.getElementById('memTotal').textContent = Object.values(categories).reduce((n, v) => n + (Number(v) || 0), 0).toLocaleString();
+    }
+    toast('Membership saved');
+  } catch (err) { toast(err.message, true); }
 }
 
 async function savePdbp() {
+  const d = data;
   const landsMaster = data.special.lands || [];
   const propsMaster = data.special.properties || [];
   const lands = [...document.querySelectorAll('[data-land]')].map((el, i) => ({
@@ -650,37 +764,48 @@ async function savePdbp() {
   const properties = [...document.querySelectorAll('[data-prop]')].map((el, i) => ({
     propertyId: propsMaster[i] ? propsMaster[i].id : i + 1, name: propsMaster[i] ? propsMaster[i].name : '', insured: el.value,
   }));
-  try { await api('/entry/pdbp', { method: 'PUT', body: { year: data.year, quarter, lands, properties } }); toast('Land & property status saved'); }
-  catch (err) { toast(err.message, true); }
+  try {
+    d.special.pdbp = await api('/entry/pdbp', { method: 'PUT', body: { year: d.year, quarter, lands, properties } });
+    if (data === d) markSaved('[data-land], [data-prop]');
+    toast('Land & property status saved');
+  } catch (err) { toast(err.message, true); }
 }
 
 document.getElementById('submitBtn').onclick = async () => {
-  if (!await confirmDialog(reopenActive()
+  const d = data;
+  const unsaved = unsavedBoxes().length ? 'Some of what is typed on this page is NOT saved yet. Cancel and save it first, or it will be lost.\n\n' : '';
+  if (!await confirmDialog(unsaved + (reopenActive()
     ? `Resubmit Q${quarter} ${data.year}? This closes the change window and locks the quarter again.`
-    : `Submit Q${quarter} ${data.year}? Data locks after submission — changes then need an approved change request or an admin unlock.`)) return;
+    : `Submit Q${quarter} ${data.year}? Data locks after submission — changes then need an approved change request or an admin unlock.`))) return;
   try {
-    const body = { year: data.year, quarter };
-    if (currentEntity) { body.entityType = currentEntity.type; body.entityId = currentEntity.id; }
+    const body = { year: d.year, quarter: d.quarter, entityType: d.entity.type, entityId: d.entity.id };
     await api('/entry/submit', { method: 'POST', body });
-    toast(`Q${quarter} submitted & locked`);
+    toast(`Q${d.quarter} ${d.year} submitted & locked`);
     load();
   } catch (err) { toast(err.message, true); }
 };
 document.getElementById('unlockBtn').onclick = async () => {
-  if (!await confirmDialog('Unlock this submitted quarter? The unlock is recorded in the activity log.')) return;
+  if (!await confirmDialog(`Unlock Q${quarter} ${data.year}? The unlock is recorded in the activity log.`)) return;
   try {
     await api('/entry/unlock', { method: 'POST', body: { year: data.year, quarter, entityType: data.entity.type, entityId: data.entity.id } });
     toast('Unlocked');
     load();
   } catch (err) { toast(err.message, true); }
 };
-document.querySelectorAll('#quarterToggle button').forEach(b => b.onclick = () => { quarter = Number(b.dataset.q); load(); });
+document.querySelectorAll('#quarterToggle button').forEach(b => b.onclick = () => load(year, Number(b.dataset.q)));
+document.getElementById('yearFilter').onchange = e => load(Number(e.target.value), quarter);
 
 requireAuthAndRenderShell().then(async u => {
   me = u;
-  [committees, groups] = await Promise.all([api('/setup/committees').catch(() => []), api('/setup/groups').catch(() => [])]);
+  if (!me) return;
+  let yearRows;
+  [committees, groups, yearRows] = await Promise.all([api('/setup/committees').catch(() => []), api('/setup/groups').catch(() => []), api('/setup/years').catch(() => [])]);
+  years = yearRows.map(y => y.year);
+  // Early in January this is still Q4 of last year, until its report is due.
+  ({ year, quarter } = ReportFigures.reportPeriod(new Date(), years, (yearRows.find(y => y.active) || {}).year));
+  document.getElementById('yearFilter').innerHTML = (years.length ? years : [year]).map(y => `<option value="${y}">${y}</option>`).join('');
   const filter = document.getElementById('entityFilter');
-  if (isElevated(me) || (me.permissions || []).includes('congregation.view')) {
+  if (canPickEntity()) {
     filter.style.display = '';
     filter.innerHTML = [`<option value="congregation:0">Congregation (Overarching)</option>`]
       .concat(committees.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`))

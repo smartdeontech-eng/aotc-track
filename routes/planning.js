@@ -6,6 +6,7 @@ const router = express.Router();
 const db = require('../utils/db');
 const { requireAuth, requirePermission, canManageAllEntities } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
+const { activeYear, yearError } = require('../utils/reportPeriod');
 
 const { actor, userEntity, isAdmin, canViewAll } = require('../utils/scope');
 // Writers may only touch activities of their own entity — except admins and
@@ -47,15 +48,18 @@ router.post('/activities', requireAuth, requirePermission('planning.manage'), (r
   if (!type || id === undefined || id === null) return res.status(400).json({ error: 'Entity is required.' });
   const denied = assertOwn(req, type, id);
   if (denied) return res.status(403).json({ error: denied });
+  const year = Number(req.body.year) || activeYear() || new Date().getFullYear();
+  const bad = yearError(year);
+  if (bad) return res.status(400).json({ error: bad });
   if (goalId) {
     const goal = db.findById('goals', Number(goalId));
     if (!goal) return res.status(400).json({ error: 'Goal not found.' });
     if (goal.ownerCode !== entityCode(type, id)) return res.status(400).json({ error: 'That goal does not belong to this committee/group.' });
+    if (Number(goal.year) !== year) return res.status(400).json({ error: `${goal.code} is a ${goal.year} goal. Choose a goal of ${year}.` });
   }
   const t = req.body.targets || {};
-  const activeYear = db.findOne('years', y => y.active) || { year: new Date().getFullYear() };
   const rec = db.insert('activities', {
-    year: Number(req.body.year) || activeYear.year,
+    year,
     goalId: goalId ? Number(goalId) : null,
     entityType: type, entityId: Number(id), ownerCode: entityCode(type, id),
     description: String(description).trim(),
@@ -84,6 +88,10 @@ router.put('/activities/:id', requireAuth, requirePermission('planning.manage'),
       const goal = db.findById('goals', Number(req.body.goalId));
       if (!goal) return res.status(400).json({ error: 'Goal not found.' });
       if (goal.ownerCode !== rec.ownerCode) return res.status(400).json({ error: 'That goal does not belong to this committee/group.' });
+      // One already filed under another year's goal can still be edited.
+      if (Number(goal.year) !== Number(rec.year) && goal.id !== Number(rec.goalId)) {
+        return res.status(400).json({ error: `${goal.code} is a ${goal.year} goal. Choose a goal of ${rec.year}.` });
+      }
       patch.goalId = Number(req.body.goalId);
     } else patch.goalId = null;
   }
@@ -104,7 +112,9 @@ router.delete('/activities/:id', requireAuth, requirePermission('planning.manage
 
 // Budget totals per entity (admin/clerk view) or own entity
 router.get('/budget', requireAuth, (req, res) => {
-  let list = db.findAll('activities');
+  // One year at a time: the plan of two years added together is no budget.
+  const year = Number(req.query.year) || activeYear();
+  let list = db.findAll('activities', a => !year || Number(a.year) === Number(year));
   if (!canViewAll(req)) {
     const ent = userEntity(req);
     if (!ent || ent.type === 'congregation') return res.json([]);

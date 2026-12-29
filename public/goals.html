@@ -25,7 +25,8 @@
           <h1>Goals &amp; KPIs</h1>
           <div class="sub" id="countLabel"></div>
         </div>
-        <div style="display:flex; gap:10px;">
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <select id="yearFilter" aria-label="Year"></select>
           <select id="ownerFilter" style="min-width:220px;"></select>
           <button class="btn btn-primary" id="addBtn" style="display:none;">+ Add goal</button>
         </div>
@@ -112,6 +113,7 @@
 
   <div class="tabbar" id="tabbar"></div>
   <script src="/js/app.js"></script>
+  <script src="/js/report-figures.js"></script>
   <script src="/js/page-goals.js"></script>
 <script src="/vendor/glass/glass.js" defer></script>
 </body>

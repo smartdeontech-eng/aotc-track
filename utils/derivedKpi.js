@@ -159,26 +159,51 @@ function statsCached(cache, entityType, entityId, year, quarter) {
 // Nurture holds the parent copy, and its figure is the roll-up of the groups'
 // copies (utils/goalRollup.js). Deriving it here as well would count every
 // group twice - the same trap the entry page avoids with readOnlyOnly.
-function derivedKpiValue(goal, kpiIndex, { year, quarter, entityType, entityId, cache } = {}) {
+function derivedKpiValue(goal, kpiIndex, opts = {}) {
+  const a = automaticKpi(goal, kpiIndex, opts);
+  return a ? a.value : null;
+}
+
+// Is this KPI filled in by the app rather than typed? null when it is typed,
+// otherwise { value, displayOnly }. displayOnly is CLN-02's parent copy: the
+// page shows the groups' figures added together, but nothing may be stored (or
+// read back) against the parent, or every group is counted twice.
+function automaticKpi(goal, kpiIndex, { year, quarter, entityType, entityId, cache } = {}) {
   if (!goal) return null;
   const k = (goal.kpis || [])[kpiIndex];
   if (!k) return null;
   // A KPI that special meetings are linked to (Dec 2026 — e.g. "number of
   // leadership trainings") is counted from those meetings once held.
   const linked = require('./specialMeetings').linkedKpiValue(goal.id, kpiIndex, year, quarter);
-  if (linked) return linked.quarter;
+  if (linked) return { value: linked.quarter, displayOnly: false };
   const isDerivedKind = isBibleWorship(k)
     || ((goal.code === 'CLN-01' || goal.code === 'CLN-02') && isAvgAttendance(k));
   if (!isDerivedKind) return null;
 
-  const st = statsCached(cache, entityType, entityId, year, quarter);
-  if (isBibleWorship(k)) return st.bibleStudies ? st.bibleStudies.quarter : null;
-  if (goal.code === 'CLN-01') return st.serviceAttendance ? st.serviceAttendance.quarter.average : null;
-  if (goal.code === 'CLN-02') {
-    if (entityType !== 'group') return null;
-    return st.groupAttendance ? st.groupAttendance.quarter.average : null;
+  const isParent = goal.code === 'CLN-02' && !isBibleWorship(k) && entityType !== 'group';
+  if (isParent && db.findOne('goals', g => Number(g.year) === Number(goal.year) && g.code === goal.code && g.ownerType === 'group')) {
+    return { value: null, displayOnly: true };
   }
-  return null;
+  const st = statsCached(cache, entityType, entityId, year, quarter);
+  const own = value => ({ value, displayOnly: false });
+  if (isBibleWorship(k)) return own(st.bibleStudies ? st.bibleStudies.quarter : null);
+  if (goal.code === 'CLN-01') return own(st.serviceAttendance ? st.serviceAttendance.quarter.average : null);
+  // No group holds a copy, so there is no roll-up to add to: the combined
+  // figure the page shows is this body's own.
+  if (isParent) return own(st.groupAttendance && st.groupAttendance.combined ? st.groupAttendance.combined.quarter.average : null);
+  return own(st.groupAttendance ? st.groupAttendance.quarter.average : null);
+}
+
+// What this copy of the goal reports for one quarter, before any roll-up:
+// worked out if it is an automatic KPI, otherwise what was typed.
+function ownFigure(goal, kpiIndex, { year, quarter, entries, cache } = {}) {
+  const own = ownerOf(goal);
+  const a = own ? automaticKpi(goal, kpiIndex, { year, quarter, ...own, cache }) : null;
+  if (a && a.displayOnly) return null;
+  if (a && a.value !== null && a.value !== undefined) return a.value;
+  const e = (entries || []).find(x => x.goalId === goal.id && Number(x.quarter) === Number(quarter));
+  const v = e && e.values ? e.values[kpiIndex] : null;
+  return v === undefined ? null : v;
 }
 
 // Which entity a goal belongs to, for callers that only hold the goal.
@@ -190,4 +215,4 @@ function ownerOf(goal) {
   return rec ? { entityType: goal.ownerType, entityId: rec.id } : null;
 }
 
-module.exports = { statsFor, statsCached, derivedKpiValue, ownerOf, isBibleWorship, isAvgAttendance };
+module.exports = { statsFor, statsCached, derivedKpiValue, automaticKpi, ownFigure, ownerOf, isBibleWorship, isAvgAttendance };

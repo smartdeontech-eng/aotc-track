@@ -1,6 +1,7 @@
 // Copied from @deontech/db 0.4.1 (sqliteDatastore.js), as used by IFAIMA, on 8 Oct 2026.
 // AOTC Track does not install the @deontech packages (deploys never run npm install), so
-// the file is carried here unchanged. Keep it in step with the package by hand.
+// the file is carried here. Keep it in step with the package by hand — with one
+// change of ours (Dec 2026): an id is never handed out twice, see ID MARKS below.
 
 // SQLite-backed datastore — the same contract as datastore.js, different
 // durability and concurrency properties.
@@ -146,6 +147,29 @@ function createSqliteDatastore({ dbPath, busyTimeoutMs = 5000, requireWal = true
 
   const parse = (row) => JSON.parse(row.doc);
 
+  // ID MARKS (Dec 2026). max(id) + 1 gave a deleted newest record's id to the
+  // next one created: a deleted person's sign-in cookie, notifications and
+  // devices then belonged to the next account. The highest id a collection ever
+  // lost is kept as a record of its own — in `records`, so a JSON export and
+  // import carries it too — and written in the transaction that deletes it.
+  // Only a deletion of the newest record needs a mark; max(id) covers the rest,
+  // and a database without marks simply starts from max(id).
+  const MARKS = 'id_marks';
+  const SEL_MARK = stmt(`SELECT id, json_extract(doc, '$.lastId') AS lastId FROM records WHERE collection = '${MARKS}' AND json_extract(doc, '$.collection') = ?`);
+  function nextId(collection) {
+    const mark = SEL_MARK.get(collection);
+    return Math.max(SEL_MAX.get(collection).m, (mark && Number(mark.lastId)) || 0) + 1;
+  }
+  // Call inside the transaction, after ids up to `lastId` were in use.
+  function keepMark(collection, lastId) {
+    if (collection === MARKS || SEL_MAX.get(collection).m >= lastId) return;
+    const mark = SEL_MARK.get(collection);
+    if (mark && Number(mark.lastId) >= lastId) return;
+    const id = mark ? mark.id : SEL_MAX.get(MARKS).m + 1;
+    const doc = JSON.stringify({ id, collection, lastId });
+    if (mark) UPD.run(doc, MARKS, id); else INS.run(MARKS, id, doc);
+  }
+
   function readAll(collection) {
     return SEL_ALL.all(collection).map(parse);
   }
@@ -154,26 +178,27 @@ function createSqliteDatastore({ dbPath, busyTimeoutMs = 5000, requireWal = true
   // record-level calls, which do not rewrite rows that did not change.
   function writeAll(collection, records) {
     transaction(() => {
+      const last = SEL_MAX.get(collection).m;
       DEL_ALL.run(collection);
       let synthetic = 0;
       for (const r of records) {
         const id = r && r.id != null ? Number(r.id) : ++synthetic;
         INS.run(collection, id, JSON.stringify({ ...r, id }));
       }
+      keepMark(collection, last);
     });
-  }
-
-  function nextId(collection) {
-    return SEL_MAX.get(collection).m + 1;
   }
 
   // `record` is spread AFTER id so a record carrying its own id overrides the
   // generated one — the JSON store behaves this way, code relies on it when
   // re-importing a record under its original id, and a test pins it there.
+  // An `id` that is there but empty (a copied record with id: undefined) is no
+  // id: it used to replace the generated one and fail on NOT NULL.
   function insert(collection, record) {
     return transaction(() => {
-      const id = SEL_MAX.get(collection).m + 1;
+      const id = nextId(collection);
       const withId = { id, ...record, createdAt: new Date().toISOString() };
+      if (withId.id === undefined || withId.id === null) withId.id = id;
       INS.run(collection, Number(withId.id), JSON.stringify(withId));
       return withId;
     });
@@ -203,14 +228,18 @@ function createSqliteDatastore({ dbPath, busyTimeoutMs = 5000, requireWal = true
       const row = SEL_ONE.get(collection, Number(id));
       if (!row) return null;
       const next = { ...parse(row), ...patch, updatedAt: new Date().toISOString() };
-      if (Number(next.id) !== Number(id)) UPD_ID.run(Number(next.id), JSON.stringify(next), collection, Number(id));
+      if (Number(next.id) !== Number(id)) { UPD_ID.run(Number(next.id), JSON.stringify(next), collection, Number(id)); keepMark(collection, Number(id)); }
       else UPD.run(JSON.stringify(next), collection, Number(id));
       return next;
     });
   }
 
   function remove(collection, id) {
-    return transaction(() => DEL.run(collection, Number(id)).changes > 0);
+    return transaction(() => {
+      const gone = DEL.run(collection, Number(id)).changes > 0;
+      if (gone) keepMark(collection, Number(id));
+      return gone;
+    });
   }
 
   // Atomic read-modify-write of ONE record. In the JSON store this is atomic
@@ -256,7 +285,7 @@ function createSqliteDatastore({ dbPath, busyTimeoutMs = 5000, requireWal = true
   return {
     readAll, writeAll, insert, findAll, findOne, findById, update, remove, mutate, filePath,
     // beyond the JSON store's contract
-    sql, transaction, databasePath: dbPath, connection,
+    sql, transaction, nextId, databasePath: dbPath, connection,
     close: () => connection.close(),
   };
 }

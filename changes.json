@@ -1,5 +1,13 @@
 [
   [
+    "0.4.57",
+    "A check of the whole app, and what it found put right. Nothing typed is lost or overwritten: when two people work on the same minutes or harvest schedule, the app says who changed it and keeps what you typed. Quarterly Entry keeps saved text and Finance figures, and editing a member keeps the phone number and email. Goals, Annual Plan, Quarterly Entry and Reports show one year at a time, with a year box, and the fourth quarter stays open to you in January until its report is due. Starting a new year works, and the annual, congregational and District reports carry the same figures as the quarterly ones. Adopted Session minutes can no longer be changed or deleted, and a submitted harvest quarter stays as submitted until it is reopened. Session minutes, agendas and matters open only to members of the Session, the Ministers, the Session Clerk and administrators. Changing a password signs that person out everywhere else. Backups now include ShareHub files, marriage files and minutes. PDFs open in ShareHub again, and dark mode is readable throughout. Unsubmitted quarterly reports are reminded up to the due date, the 5th."
+  ],
+  [
+    "0.4.56",
+    "The Harvest Committee's year in one place. On Harvest & Fundraising, \"Enter the year's harvest dates\" takes every harvest with its date and target, and each one goes to its quarter by its date. Next year can be entered now. The amount realised comes from the days recorded, or one total can be entered against the harvest. The quarter's harvests, with target, amount realised, percentage and difference, then stand in Quarterly Entry and print in the quarterly report, and all four quarters print in the annual report. The app also writes a short analysis for each quarter and for the year, which can be left out of the printed report. Committees whose name already ends in \"Committee\" are no longer printed as \"Committee on ... Committee\"."
+  ],
+  [
     "0.4.55",
     "Two attendance days open at once, such as Christmas Day and the Sunday after it, can no longer be mixed up. The open days are numbered 1 and 2 at the top of Sunday services, and the app asks which one you are entering before any box opens. The day is then named on every section and on its Save button, and the first time you save it shows the day and the total and asks if it is the right one. Submitting and locking name the day too, and a notification about a day opens that day. With only one day open, nothing extra is asked."
   ],

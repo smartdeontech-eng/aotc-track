@@ -100,12 +100,12 @@
       return `<div class="letter">${head}
         <div class="field-row" style="margin-top:10px;">
           <div class="field"><label>Heading</label>
-            <input type="text" value="${esc(c.heading || '')}" onchange="setField(${c.id},'heading',this.value)"></div>
+            <input type="text" value="${esc(c.heading || '')}" oninput="setField(${c.id},'heading',this.value,true)" onchange="setField(${c.id},'heading',this.value)"></div>
           <div class="field"><label>From</label>
-            <input type="text" value="${esc(c.from || '')}" placeholder="e.g. Ga West Presbytery" onchange="setField(${c.id},'from',this.value)"></div>
+            <input type="text" value="${esc(c.from || '')}" placeholder="e.g. Ga West Presbytery" oninput="setField(${c.id},'from',this.value,true)" onchange="setField(${c.id},'from',this.value)"></div>
         </div>
         <div class="field"><label>Summary (as it will read in the minutes)</label>
-          <textarea rows="4" onchange="setField(${c.id},'summary',this.value)">${esc(c.summary || '')}</textarea></div>
+          <textarea rows="4" oninput="setField(${c.id},'summary',this.value,true)" onchange="setField(${c.id},'summary',this.value)">${esc(c.summary || '')}</textarea></div>
         <div class="field-row">
           <div class="field"><label>Suggested Action</label>
             <input type="text" list="actionList" value="${esc(c.action || '')}" placeholder="${c.actionSuggested ? `Claude suggests: ${esc(c.actionSuggested)} — type it to use it` : 'Leave for the Session Clerk, or e.g. Acknowledged'}" onchange="setField(${c.id},'action',this.value)"></div>
@@ -136,11 +136,14 @@
     }
 
     function find(id) { return letters.find(x => x.id === id); }
-    async function setField(id, key, value) {
+    // Saved through /js/session-save.js, so a link pressed straight after typing
+    // waits for it. Typing saves after a pause and redraws nothing.
+    function setField(id, key, value, typing) {
       const c = find(id); if (!c) return;
       c[key] = value;
-      try { await api('/minutes/correspondence/' + id, { method: 'PUT', body: { [key]: value } }); }
-      catch (e) { toast(e.message, true); }
+      SessionSave.queue({ docId: 'inbox', part: `${id}:${key}`, rev: false, label: `The letter “${c.heading || 'Untitled'}”`,
+        path: '/minutes/correspondence/' + id, delay: typing ? 1200 : 0, body: () => ({ [key]: c[key] }) });
+      if (typing) return;
       if (key === 'eventDate' || key === 'heading') render();
     }
 
@@ -353,6 +356,7 @@
       } catch (e) { toast(e.message, true); }
     }
     async function sortTo(id, to) {
+      await SessionSave.flush();                // the letter as typed goes first
       let note = '';
       if (to === 'handled') {
         const ans = await formDialog('Handle without the Session', [{

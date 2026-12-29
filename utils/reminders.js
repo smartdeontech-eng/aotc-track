@@ -105,6 +105,12 @@ async function checkMeetingReminders(now = new Date()) {
     const start = new Date(`${m.date}T${m.time || '09:00'}:00`);
     const hoursAway = (start - now) / 36e5;
     if (hoursAway < 0) continue;
+    // A Session meeting follows its minutes. Deleted, or moved to another date
+    // without being put on the Meetings page again, this one no longer stands.
+    if (m.sessionMinutesId) {
+      const sitting = db.findById('minutes_docs', m.sessionMinutesId);
+      if (!sitting || sitting.date !== m.date) continue;
+    }
     // "Today" or "tomorrow" by the calendar: a meeting arranged this morning for
     // this afternoon is inside the first window too.
     const when = ymd(start) === ymd(now) ? 'today' : 'tomorrow';
@@ -115,8 +121,13 @@ async function checkMeetingReminders(now = new Date()) {
     for (const w of windows) {
       if (hoursAway > w.max || hoursAway < w.min) continue;
       if (!w.open(now)) continue; // not at night: the check runs again in 15 minutes
-      const key = `meeting:${m.id}:${w.tag}`;
+      // The date and time are part of the key: a meeting moved after its
+      // reminder went out is reminded again at its new time.
+      const key = `meeting:${m.id}:${m.date}T${m.time}:${w.tag}`;
       if (alreadySent(key)) continue;
+      // Logged by an earlier version without them: counts if it was for this date and time.
+      const old = db.findOne('reminder_log', r => r.key === `meeting:${m.id}:${w.tag}`);
+      if (old && String(old.detail || '').includes(` ${m.date} ${m.time} (`)) continue;
       const where = m.mode === 'online' ? `online${m.link ? ': ' + m.link : ''}` : (m.venueName || 'venue TBA') + (m.link ? ` / online: ${m.link}` : '');
       // A Session meeting is titled on its own ("Session Meeting"), not
       // "Session Session Meeting".
@@ -155,7 +166,14 @@ function quarterInfo(now = new Date()) {
 }
 async function checkQuarterReminders(now = new Date()) {
   if (!daytime(now)) return;
-  const { q, year, qEnd, due } = quarterInfo(now);
+  // The report is due on the 5th of the month AFTER the quarter, so on those
+  // first days it is still the quarter before that is being chased.
+  if (now.getMonth() % 3 === 0 && now.getDate() <= 5) {
+    await chaseQuarter(quarterInfo(new Date(now.getFullYear(), now.getMonth(), 0)), now);
+  }
+  await chaseQuarter(quarterInfo(now), now);
+}
+async function chaseQuarter({ q, year, qEnd, due }, now) {
   const daysToEnd = Math.ceil((qEnd - now) / 864e5);
   const daysToDue = Math.ceil((due - now) / 864e5);
   if (daysToEnd > 30 && daysToDue > 30) return;
@@ -181,7 +199,8 @@ async function checkQuarterReminders(now = new Date()) {
     const missingActs = acts.filter(a => !updated.has(a.id)).length;
 
     const dueStr = due.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-    let msg = `PCG-AOTC: Q${q} ${year} ends soon — ${ent.name}'s report is due by ${dueStr}.`;
+    const today = ymd(due) === ymd(now);
+    let msg = `PCG-AOTC: Q${q} ${year} ${now > qEnd && ymd(now) !== ymd(qEnd) ? 'has ended' : 'ends soon'} — ${ent.name}'s report is due ${today ? 'today' : `by ${dueStr}`}.`;
     if (missingKpis || missingActs) msg += ` Outstanding: ${missingKpis} goal figure(s), ${missingActs} activity update(s).`;
     msg += ' Please complete and submit on AOTC Track.';
     const contacts = entityContacts(ent.type, ent.id, true);
@@ -630,37 +649,48 @@ async function checkFinanceWeeklyReminders(now = new Date()) {
   logSent(key, 'finance-weekly', `${outstanding.date} \u2014 ${waitingOnClerk ? 'not entered' : 'awaiting Treasurer'} (day ${outstanding.age})`, results);
 }
 
+// One run of each check at a time. The hourly run, the start-up run and an
+// admin's "Run now" can overlap, and a check writes its log only after sending,
+// so two at once both found nothing logged and both sent. A second call gets the
+// run already going.
+const once = fn => { let going = null; return now => going || (going = fn(now).finally(() => { going = null; })); };
+const jobs = Object.fromEntries(Object.entries({
+  checkMeetingReminders, checkActionPointReminders, checkQuarterReminders, checkStatutoryReminders,
+  checkVisitorFollowups, checkIouReminders, checkBannsReminders, checkServiceAttendanceReminders,
+  checkPendingApprovalReminders, checkFinanceWeeklyReminders,
+}).map(([name, fn]) => [name, once(fn)]));
+
 async function runAllReminders() {
   const now = new Date();
-  await checkMeetingReminders(now);
-  await checkActionPointReminders(now);
-  await checkQuarterReminders(now);
-  await checkStatutoryReminders(now);
-  await checkVisitorFollowups(now);
-  await checkIouReminders(now);
-  await checkBannsReminders(now);
-  await checkServiceAttendanceReminders(now);
-  await checkPendingApprovalReminders(now);
-  await checkFinanceWeeklyReminders(now);
+  await jobs.checkMeetingReminders(now);
+  await jobs.checkActionPointReminders(now);
+  await jobs.checkQuarterReminders(now);
+  await jobs.checkStatutoryReminders(now);
+  await jobs.checkVisitorFollowups(now);
+  await jobs.checkIouReminders(now);
+  await jobs.checkBannsReminders(now);
+  await jobs.checkServiceAttendanceReminders(now);
+  await jobs.checkPendingApprovalReminders(now);
+  await jobs.checkFinanceWeeklyReminders(now);
 }
 
 function scheduleReminderJobs() {
   // Meetings every 15 minutes; the daily families hourly (dedupe keys make
   // repeated runs harmless).
-  setInterval(() => checkMeetingReminders().catch(e => console.error('[reminders]', e.message)), 15 * 60 * 1000);
+  setInterval(() => jobs.checkMeetingReminders().catch(e => console.error('[reminders]', e.message)), 15 * 60 * 1000);
   setInterval(() => {
-    checkQuarterReminders().catch(e => console.error('[reminders]', e.message));
-    checkStatutoryReminders().catch(e => console.error('[reminders]', e.message));
-    checkVisitorFollowups().catch(e => console.error('[reminders]', e.message));
-    checkIouReminders().catch(e => console.error('[reminders]', e.message));
-    checkBannsReminders().catch(e => console.error('[reminders]', e.message));
-    checkServiceAttendanceReminders().catch(e => console.error('[reminders]', e.message));
-    checkPendingApprovalReminders().catch(e => console.error('[reminders]', e.message));
-    checkActionPointReminders().catch(e => console.error('[reminders]', e.message));
-    checkFinanceWeeklyReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkQuarterReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkStatutoryReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkVisitorFollowups().catch(e => console.error('[reminders]', e.message));
+    jobs.checkIouReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkBannsReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkServiceAttendanceReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkPendingApprovalReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkActionPointReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkFinanceWeeklyReminders().catch(e => console.error('[reminders]', e.message));
   }, 60 * 60 * 1000);
   setTimeout(() => runAllReminders().catch(e => console.error('[reminders]', e.message)), 20 * 1000);
   console.log('[reminders] jobs scheduled (meetings 15m, deadlines hourly)');
 }
 
-module.exports = { checkQuarterReminders, checkStatutoryReminders, checkVisitorFollowups, runAllReminders, scheduleReminderJobs, checkMeetingReminders, checkIouReminders, checkBannsReminders, checkServiceAttendanceReminders, serviceAttendanceOwed, checkActionPointReminders, checkFinanceWeeklyReminders };
+module.exports = { ...jobs, runAllReminders, scheduleReminderJobs, serviceAttendanceOwed, sessionContacts };

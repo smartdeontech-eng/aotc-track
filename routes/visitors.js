@@ -65,6 +65,7 @@ router.put('/:id', ...manage, (req, res) => {
   ['name', 'phone', 'email', 'dayBorn', 'source', 'notes', 'firstSeen'].forEach(k => {
     if (req.body[k] !== undefined) patch[k] = String(req.body[k]).trim();
   });
+  if (patch.name === '') return res.status(400).json({ error: 'Name is required.' });
   // convert visitor -> new member (starts the engagement track)
   if (req.body.status === 'new-member' && rec.status === 'visitor') {
     patch.status = 'new-member';

@@ -424,13 +424,23 @@ function renderDay() {
 }
 
 async function setupDay() {
-  if (currentDay && currentDay.shape !== document.getElementById('sShape').value
-    && !await confirmDialog(`Change ${dayFull(shownDate)} to ${document.getElementById('sShape').value === 'dual' ? '1st + 2nd services' : 'a joint service'}? The section recorders are told.`, { title: 'Change how the day ran', okText: 'Change it' })) { renderDay(); return; }
+  const date = shownDate, shape = document.getElementById('sShape').value;
+  const to = shape === 'dual' ? '1st + 2nd services' : 'a joint service';
+  // Figures already entered belong to the other kind of day, so changing it
+  // clears them: said plainly, and only then done.
+  const askClear = () => confirmDialog(`Change ${dayFull(date)} to ${to}? The figures already entered for this day will be cleared, and the sections entered again.`, { title: 'Change how the day ran', okText: 'Clear and change', danger: true });
+  const setUp = clearFigures => api('/attendance/days', { method: 'POST', body: { date, shape, ...(clearFigures ? { clearFigures: true } : {}) } });
+  const changing = currentDay && currentDay.shape !== shape;
+  const hasFigures = Object.keys(currentEntries).length > 0;
+  if (changing && !await (hasFigures ? askClear() : confirmDialog(`Change ${dayFull(date)} to ${to}? The section recorders are told.`, { title: 'Change how the day ran', okText: 'Change it' }))) { renderDay(); return; }
   try {
-    await api('/attendance/days', { method: 'POST', body: {
-      date: shownDate,
-      shape: document.getElementById('sShape').value,
-    } });
+    try { await setUp(changing && hasFigures); }
+    catch (e) {
+      // Someone saved a section after this page was opened.
+      if (!(e.data && e.data.needsClear)) throw e;
+      if (!await askClear()) { await loadDay(); return; }
+      await setUp(true);
+    }
     toast(`${dayShort(shownDate)} set up. Section recorders have been notified.`);
     await loadDay(); loadRecent();
   } catch (e) { toast(e.message, true); }
@@ -708,9 +718,10 @@ function groupName(id) {
   return g ? g.name : '';
 }
 
+let groupRows = [];
 async function loadGroup() {
   const q = adminGroupId && !allScope() ? `?entityId=${adminGroupId}` : '';
-  const list = await api('/attendance/groups' + q);
+  const list = groupRows = await api('/attendance/groups' + q);
   const all = allScope();
   const head = document.getElementById('grpHead');
   if (head) {
@@ -722,8 +733,8 @@ async function loadGroup() {
     const mm = g.membersMale ?? g.members ?? 0, mf = g.membersFemale ?? 0;
     const om = g.onlineMale ?? g.online ?? 0, of = g.onlineFemale ?? 0;
     const total = mm + mf + om + of;
-    const actions = canRecordGroups
-      ? `<button class="btn btn-secondary btn-sm" onclick="editGrp('${g.date}', ${mm}, ${mf}, ${om}, ${of}, ${Number(g.entityId) || 0})">Edit</button> <button class="btn btn-danger btn-sm" onclick="delGrp(${g.id})">Del</button>`
+    const actions = g.fromMeeting ? '<a class="sub" href="/meetings.html">From Meetings: change it there</a>' : canRecordGroups
+      ? `<button class="btn btn-secondary btn-sm" onclick="editGrp(${g.id})">Edit</button> <button class="btn btn-danger btn-sm" onclick="delGrp(${g.id})">Del</button>`
       : '<span class="sub">—</span>';
     return `<tr>
     ${all ? `<td>${esc(groupName(g.entityId) || g.ownerCode || '—')}</td>` : ''}
@@ -763,7 +774,11 @@ async function delGrp(id) {
 
 // Load an existing entry back into the form so figures needn't be retyped.
 // Saving re-submits the same date, which the backend upserts.
-function editGrp(date, mm, mf, om, of, entityId) {
+function editGrp(id) {
+  const g = groupRows.find(x => x.id === id);
+  if (!g) return;
+  const { date, entityId } = g;
+  const mm = g.membersMale ?? g.members ?? 0, mf = g.membersFemale ?? 0, om = g.onlineMale ?? g.online ?? 0, of = g.onlineFemale ?? 0;
   // From the All view, editing a row first switches the page to that group so
   // the save goes to the right place.
   const sel = document.getElementById('grpScope');
@@ -956,7 +971,7 @@ async function loadOverview() {
         aw.map(a => `<div class="sub" style="margin-bottom:4px;">${a.name ? `${esc(a.name)}, ` : ''}${esc(shortDay(a.date))} — ${a.readyToConfirm
             ? '<b>all sections in</b>, waiting to be confirmed &amp; locked'
             : `waiting on ${a.missing.map(esc).join(', ')}`}
-          <button class="btn btn-secondary btn-sm" style="margin-left:6px;" onclick="showTab('sunday'); openDate('${a.date}')">Open</button></div>`).join('')
+          ${myAccess.sections.length ? `<button class="btn btn-secondary btn-sm" style="margin-left:6px;" onclick="showTab('sunday'); openDate('${a.date}')">Open</button>` : ''}</div>`).join('')
       : '<p class="sub" style="margin:0;">Every day set up so far is confirmed and locked.</p>';
   } else if (sundayCard) {
     sundayCard.style.display = 'none';

@@ -233,10 +233,10 @@
 
   function showReview(data, source) {
     review = { rows: data.rows, source };
-    $('elReviewSummary').innerHTML = `<b>${data.ok}</b> ready to add${data.problems ? ` · <b style="color:var(--red)">${data.problems}</b> will be left out (shown in red — fix them in the file or add them one by one)` : ''}.`;
+    $('elReviewSummary').innerHTML = `<b>${data.ok}</b> ready to add${data.problems ? ` · <b style="color:var(--red)">${data.problems}</b> will be left out (shown in red — fix them in the file or add them one by one)` : ''}.${data.warned ? ` <b>⚠ ${data.warned}</b> to check: the same name and member number twice, under two phones. They are added unless you take them off the file.` : ''}`;
     $('elReviewRows').innerHTML = data.rows.map(r => `<tr class="${r.status}">
       <td>${r.line}</td><td>${esc(r.name)}</td><td class="mono">${esc(r.phone)}</td><td>${esc(r.dob || '')}</td><td>${esc(r.memberNo || '')}</td>
-      <td class="${r.status === 'ok' ? '' : 'err'}">${r.status === 'ok' ? '✓' : esc(r.issues.join('; '))}</td></tr>`).join('');
+      <td class="${r.status === 'ok' ? '' : 'err'}">${r.status === 'ok' ? ((r.warnings || []).length ? `⚠ ${esc(r.warnings.join('; '))}` : '✓') : esc(r.issues.join('; '))}</td></tr>`).join('');
     $('elReviewSave').textContent = `Add ${data.ok} voter${data.ok === 1 ? '' : 's'}`;
     $('elReviewSave').disabled = !data.ok;
     openModal('elReviewOverlay');
@@ -602,7 +602,10 @@
       } else {
         const body = { name: $('elVName').value, phone: $('elVPhone').value, dob: $('elVDob').value || null, memberNo: $('elVNo').value };
         if (voterEdit.id) await api(`/elections/${eid()}/voters/${voterEdit.id}`, { method: 'PUT', body });
-        else await api(`/elections/${eid()}/voters`, { method: 'POST', body });
+        else {
+          const r = await api(`/elections/${eid()}/voters`, { method: 'POST', body });
+          if ((r.warnings || []).length) toast(`Added. Check: ${r.warnings.join('; ')}`, true);
+        }
       }
       $('elVDob').closest('.field-row').style.display = '';
       closeModals(); await refresh(); loadVoters();

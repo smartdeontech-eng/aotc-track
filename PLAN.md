@@ -1,0 +1,54 @@
+# AOTC Track — plan (what is to be done)
+
+What is done is in `HANDOVER.md` (§6 what was built, §9 what is built but not deployed).
+This file is what is to be done. Read both before starting; update both after each step.
+
+## Done, waiting for the user: 0.4.56 Harvest schedule, quarter goals and analysis (29 Dec 2026)
+
+- [x] 1. Schedule: the year's harvests entered in one window; the quarter worked out from the date; year picker.
+- [x] 2. Realised amount: from the recorded days, or one total typed against the harvest.
+- [x] 3. Quarter goals in Quarterly Entry, the quarterly report (PDF, Word, print) and the annual report.
+- [x] 4. Analysis worked out inside the app, year and each quarter; can be left out of the printed report.
+- [x] 5. Tests, screens at computer and phone width, sample report.
+- [x] 6. Saved to this folder.
+- [ ] 7. The user looks at it and releases it (0.4.55 is also waiting, so one release carries both):
+      `node scripts/check-version.js`; `git add -A && git commit -m "0.4.56: harvest schedule and analysis"`; `git push`; `deploy/push.sh`.
+- [ ] 8. After release: the Harvest Committee enters the real dates and targets, 2026 and 2027.
+
+## Testing and fixing the whole app (testing thread, started 29 Dec 2026)
+
+The user: "a similar thing we did for RondoQ": run the whole app with agents, report every issue by severity, then fix.
+Saved work: project files, `aotc-track-testing/` (report, patch, bundle; no real records). Fixes become 0.4.57 on top of
+0.4.56, in this folder, releasable without the redesign. The redesign is a separate thread and version (0.5.0) and merges these fixes.
+
+- [x] T1. Working copy in the cloud with invented records; existing tests run on it (what passes today).
+- [x] T2. Agents test every area: sign-in and access; goals, Quarterly Entry, reports; harvest and fundraising; attendance,
+      meetings, members, visitors; Session minutes and correspondence; messages, elections, marriage, counselling, documents; all screens.
+- [x] T3. Report, ranked critical / serious / medium / small, with how to repeat each.
+- [x] T4. Fix critical and serious, with tests. T5. Fix medium, with tests. Small ones stay listed.
+- [x] T6. Whole test run, save to this folder as 0.4.57 (replaced files in `backups/`), update HANDOVER. The user releases.
+Finished 29 Dec 2026 in the "software" project at the user's choice. Report: project files, `aotc-track/whole-app-check-2026-12-29.md`.
+
+Decided by the user, 29 Dec 2026:
+- The District Excel template keeps its typed Q1 and Q2 2026 figures. (A 2027 template is still needed.)
+- Session minutes: members of the Session only. Done in 0.4.57.
+- Basket money, expenses and weekly confirmations should in the end also be blocked once a quarter is submitted. NOT now:
+  bring it up again when the user goes through the app with the finance team.
+
+Still to do:
+- [ ] Block finance changes after a quarter is submitted (see above), after the session with the finance team.
+- [ ] Attach to The Session every presbyter who only has a Viewer account (User Accounts → "+ Add committee/group" → The Session → Presbyter).
+- [ ] Existing records to look over: phones shared by two people; people moved between committees earlier who may keep the old
+      special right; office terms reset to the day somebody was edited (`office_terms` where `from` = the day of `updatedAt`, later than `createdAt`).
+
+Small, left as they are: "Turn off notifications on this device" comes back at the next page load; an access request for a
+committee that no longer exists can be approved with nothing linked; the search box (Ctrl K) lists goals of every year; text
+messages to a second workspace use that workspace's own contact; consent files stay on disk when a marriage case is deleted.
+
+- Ask the user first: any fix that changes how committees work, or changes existing records.
+
+## Ideas, not agreed yet
+
+- Harvest dates shown on the Church Diary.
+- Reminders to the committee before a harvest and when an amount has not been entered.
+- An analysis in fuller prose from an outside AI (sends figures out and costs money; needs the user's yes).

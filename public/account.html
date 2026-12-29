@@ -74,7 +74,7 @@
 
         <div class="card">
           <h3 style="margin-bottom:6px;">Two-factor authentication</h3>
-          <p class="sub" style="margin:0 0 14px;">Every account requires a one-time code at each login — by email or by SMS, your choice, and you can switch between them any time (handy if you ever lose access to one). An authenticator app is available too, for a stronger option.</p>
+          <p class="sub" style="margin:0 0 14px;">Every account requires a one-time code at each login — by email or by SMS, your choice, and you can switch between them any time with a code from the one you use now, or a backup code. An authenticator app is available too, for a stronger option.</p>
           <span class="badge badge-done" id="twoFaStatusBadge" style="margin-bottom:12px; display:inline-block;">Verifying via <span id="twoFaMethodLabel"></span></span>
 
           <div id="twoFaChangeMethod">
@@ -87,7 +87,15 @@
               </div>
             </div>
             <div class="field"><label>Confirm your password to switch</label><input type="password" id="switchMethodPassword" required></div>
-            <div><button class="btn btn-primary" id="start2faBtn">Send a code &amp; switch</button></div>
+            <!-- Shown once the password is right: a code from the method in force now -->
+            <div id="currentCodeWrap" style="display:none;">
+              <p class="sub" id="currentCodeMsg" style="margin:0 0 8px;"></p>
+              <div class="field"><label>Code from your current method</label>
+                <input type="text" id="currentCode" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code"></div>
+              <div class="field"><label>or one of your backup codes</label>
+                <input type="text" id="currentBackupCode" autocomplete="off"></div>
+            </div>
+            <div><button class="btn btn-primary" id="start2faBtn">Continue</button></div>
           </div>
 
           <!-- Setup flow -->
@@ -95,7 +103,7 @@
             <div id="setupTotp" style="display:none;">
               <p class="sub">1. Scan this QR code with your authenticator app (or enter the code manually).</p>
               <img id="qrImg" style="width:180px; height:180px; border:1px solid var(--rule); border-radius:8px; margin:8px 0;">
-              <p class="mono" id="secretText" style="word-break:break-all; font-size:12px; color:var(--muted);"></p>
+              <p class="mono" id="secretText" style="white-space:normal; overflow-wrap:anywhere; word-break:break-all; font-size:12px; color:var(--muted);"></p>
             </div>
             <div id="setupSent" style="display:none;">
               <p class="sub" id="setupSentMsg"></p>
@@ -110,7 +118,7 @@
           <!-- Backup codes shown once -->
           <div id="backupCodes" style="display:none; margin-top:16px; border-top:1px solid var(--rule); padding-top:16px;">
             <p class="sub"><strong>Save these backup codes.</strong> Each can be used once to sign in if you lose access to your usual code. They will not be shown again.</p>
-            <div class="mono" id="backupCodesList" style="background:#F6F5F1; padding:12px; border-radius:8px; line-height:1.9;"></div>
+            <div class="mono" id="backupCodesList" style="background:var(--surface-2); padding:12px; border-radius:8px; line-height:1.9;"></div>
           </div>
         </div>
 

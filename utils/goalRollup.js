@@ -23,11 +23,11 @@
 // their owner (AHRM-05 belongs to PDBP, Edu-05 to Sch), so prefix-matching
 // would invent relationships that do not exist.
 const db = require('./db');
-const { derivedKpiValue, ownerOf } = require('./derivedKpi');
+const { ownFigure } = require('./derivedKpi');
 
 // Units that can be added up. A count or an amount totals honestly; a
 // percentage or a date never does — four groups at 40% is not 160%.
-const SUMMABLE_UNITS = new Set(['no.', 'no', 'number', 'ghs', 'ghc', 'person.day', '']);
+const SUMMABLE_UNITS = new Set(['no.', 'no', 'number', 'ghs', 'ghc', 'person.day', 'person', 'persons', 'people', '']);
 function isSummable(unit) {
   return SUMMABLE_UNITS.has(String(unit === null || unit === undefined ? '' : unit).trim().toLowerCase());
 }
@@ -60,7 +60,7 @@ function entityName(type, id) {
 //   contributions— one row per participating group
 //   total        — own + contributions, for addable units only
 //   valueFor(q, i) is per-quarter, so reports can show the year to date.
-function rollupForGoal(goal, { year, quarter, allGoals, allEntries } = {}) {
+function rollupForGoal(goal, { year, quarter, allGoals, allEntries, cache } = {}) {
   const fam = familyOf(goal, allGoals);
   if (!fam || fam.parent.id !== goal.id) return null;
   year = Number(year || goal.year);
@@ -74,20 +74,8 @@ function rollupForGoal(goal, { year, quarter, allGoals, allEntries } = {}) {
   // real average to Church Life and Nurture's total instead of a zero.
   const byId = {};
   [fam.parent, ...fam.participants].forEach(g => { byId[g.id] = g; });
-  const derivedCache = {};
-  const valueOf = (goalId, q, i) => {
-    const g = byId[goalId];
-    if (g) {
-      const own = ownerOf(g);
-      if (own) {
-        const d = derivedKpiValue(g, i, { year, quarter: q, entityType: own.entityType, entityId: own.entityId, cache: derivedCache });
-        if (d !== null && d !== undefined) return d;
-      }
-    }
-    const e = entries.find(x => x.goalId === goalId && Number(x.quarter) === Number(q));
-    const v = e && e.values ? e.values[i] : null;
-    return v === undefined ? null : v;
-  };
+  const derivedCache = cache || {};
+  const valueOf = (goalId, q, i) => ownFigure(byId[goalId], i, { year, quarter: q, entries, cache: derivedCache });
   const numOf = v => {
     if (v === null || v === undefined || v === '') return null;
     const n = Number(v);
@@ -151,4 +139,28 @@ function reportedValue(goal, kpiIndex, { year, quarter, ownValue, allGoals, allE
   return q && q.total !== null ? q.total : ownValue;
 }
 
-module.exports = { rollupForGoal, familyOf, reportedValue, isSummable, isParentOwner };
+// Every figure of one year, read once: { own, value, roll }. `value` is the
+// figure a document prints. The quarterly, annual and congregational reports,
+// the District Excel, Home and the year rollover all go through this, so a
+// worked-out or shared figure cannot be right in one and missing in another.
+function figuresFor(year, { quarter } = {}) {
+  year = Number(year);
+  const allGoals = db.findAll('goals', g => g.year === year);
+  const allEntries = db.findAll('kpi_entries', e => e.year === year);
+  const cache = {}, rolls = {};
+  const roll = g => {
+    if (!(g.id in rolls)) rolls[g.id] = rollupForGoal(g, { year, quarter, allGoals, allEntries, cache });
+    return rolls[g.id];
+  };
+  const own = (g, i, q) => ownFigure(g, i, { year, quarter: q, entries: allEntries, cache });
+  const value = (g, i, q) => {
+    const r = roll(g), k = r && r.kpis[i];
+    // For a shared, addable KPI the printed figure is the whole effort. For a
+    // percentage or a date it stays the owner's own.
+    const t = k && k.summable ? k.quarters[q - 1].total : null;
+    return t === null ? own(g, i, q) : t;
+  };
+  return { allGoals, own, value, roll };
+}
+
+module.exports = { figuresFor, rollupForGoal, familyOf, reportedValue, isSummable, isParentOwner };

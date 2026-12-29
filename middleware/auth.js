@@ -54,7 +54,7 @@ const PERMISSIONS = {
   'finance.weekly.lines': 'Weekly finance — change which lines the weekly return counts (offertory, tithes\u2026)',
   'users.request': 'Propose new platform users for administrator approval (Reporting Coordinator)',
   'staff.manage': 'Manage user accounts and permissions',
-  'congregation.view': 'View all committees, groups, dashboards and reports (read-only)',
+  'congregation.view': 'View all committees, groups, dashboards and reports (read-only; not Session minutes)',
   'congregation.manage': 'Work across ALL committees and groups — planning, entries, meetings, attendance, reports (Reporting Coordinator)',
 };
 

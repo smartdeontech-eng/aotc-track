@@ -26,27 +26,22 @@ function assembleCongregation({ year, quarter }) {
   year = Number(year); quarter = Number(quarter);
   const settings = getSettings();
   const goals = db.findAll('goals', g => g.year === year && g.source !== 'committee_tor' && (g.ownerType === 'committee' || g.ownerType === 'congregation'));
-  const entries = db.findAll('kpi_entries', e => e.year === year && e.quarter === quarter);
   // A goal the committee shares with the groups is reported by the committee on
   // everyone's behalf. Same helper the committee's own report and the District
   // Excel use — computing it separately here is how three documents end up
   // disagreeing about one goal.
-  const { reportedValue } = require('./goalRollup');
-  const allGoalsThisYear = db.findAll('goals', g => g.year === year);
-  const allEntriesThisYear = db.findAll('kpi_entries', e => e.year === year);
+  const F = require('./goalRollup').figuresFor(year);
 
   const sections = SECTION_ORDER.map(sec => {
     const secGoals = goals.filter(g => g.ownerCode === sec.code && (g.source === 'tyrp' || g.source === 'merged'));
     const rows = [];
     secGoals.forEach(g => {
-      const entry = entries.find(e => e.goalId === g.id);
       (g.kpis || []).forEach((k, i) => {
         if (k.origin === 'so') return; // strategic add-ons stay out of the District-format tables
-        const own = entry && entry.values ? (entry.values[i] !== undefined ? entry.values[i] : null) : null;
         rows.push({
           code: i === 0 ? g.code : '', goal: i === 0 ? g.description : '',
-          kpi: k.description, unit: k.unit || '',
-          value: reportedValue(g, i, { year, quarter, ownValue: own, allGoals: allGoalsThisYear, allEntries: allEntriesThisYear }),
+          kpi: k.description, unit: k.unit || '', target: k.target,
+          value: F.value(g, i, quarter),
         });
       });
     });

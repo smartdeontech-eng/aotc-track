@@ -184,6 +184,7 @@ module.exports = {
   // beyond the old contract
   get sql() { return open().sql; },
   transaction: fn => open().transaction(fn),
+  nextId: collection => open().nextId(collection), // only inside a transaction
   collections, snapshot, exportJson, planCollection, jsonCollections,
   DATA_DIR, DB_PATH, importLog, open,
   ping: () => open().sql.get('SELECT 1 AS ok').ok === 1,

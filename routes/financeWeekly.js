@@ -109,7 +109,7 @@ router.put('/week/:date', requireAuth, requirePermission('finance.weekly'), (req
   // Only known line keys are stored, so a stale browser cannot invent fields.
   const known = new Set(defs.map(l => l.key));
   const amounts = {};
-  Object.entries(req.body.amounts || {}).forEach(([k, v]) => { if (known.has(k)) amounts[k] = fw.num(v); });
+  Object.entries(req.body.amounts || {}).forEach(([k, v]) => { if (known.has(k)) amounts[k] = fw.money2(v); });
   const status = req.body.status === 'entered' ? 'entered' : 'draft';
   const patch = {
     date, year: fw.yearOf(date), quarter: fw.quarterOf(date),
@@ -120,6 +120,9 @@ router.put('/week/:date', requireAuth, requirePermission('finance.weekly'), (req
   };
   const rec = existing ? db.update('finance_weekly', existing.id, patch) : db.insert('finance_weekly', patch);
   logActivity({ ...actor(req), action: status === 'entered' ? 'Submitted the weekly finance return' : 'Saved a draft weekly finance return', entityType: 'finance_weekly', entityId: rec.id, entityLabel: date });
+  // An administrator changed a confirmed week: it waits for the Treasurer again,
+  // so the quarter must drop the figure it no longer has.
+  if (existing && existing.status === 'confirmed') fw.applyToQuarter(rec.year, rec.quarter);
 
   // Tell the Treasurer there is something to confirm — the moment it is ready,
   // not on the next reminder sweep.
@@ -162,6 +165,7 @@ router.post('/week/:date/reopen', requireAuth, requireAnyPermission('finance.wee
   const defs = fw.lines({ includeRetired: true });
   const rec = weekFor(date);
   if (!rec) return res.status(404).json({ error: 'Nothing has been entered for that Sunday yet.' });
+  if (rec.status !== 'confirmed') return res.status(409).json({ error: 'This week is not confirmed, so there is nothing to reopen.' });
   const reason = String(req.body.reason || '').trim();
   if (!reason) return res.status(400).json({ error: 'Say why the week is being reopened.' });
   const saved = db.update('finance_weekly', rec.id, { status: 'entered', reopenedBy: req.user.name || req.user.email, reopenedAt: new Date().toISOString(), reopenReason: reason });

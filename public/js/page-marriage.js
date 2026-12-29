@@ -2,6 +2,9 @@
 // List of cases → full PCG-AOTC-CFL-FR01 interview form filled online →
 // PDF export for Session → phone-scan upload of the signed copy.
 let me, cases = [], current = null;
+// The Session Clerk's view: the server sends names, dates, banns and the
+// approval steps only, never the interview, the counselling notes or the files.
+const clerkOnly = () => !isElevated(me) && !(me.permissions || []).includes('counselling.manage');
 
 const D_QUESTIONS = [
   'Age (years)',
@@ -52,6 +55,17 @@ const stageBadge = st => { const s = STAGES[st] || STAGES.draft; return `<span c
 // ---------- List view ----------
 async function loadList() {
   cases = await api('/marriage/cases');
+  if (clerkOnly()) {
+    document.getElementById('caseRows').innerHTML = cases.map(k => `<tr>
+      <td class="mono">${esc(k.refNo)}</td>
+      <td><b>${esc(k.couple)}</b></td>
+      <td>${k.marriageDate ? fmtDate(k.marriageDate) : '—'}</td>
+      <td>${k.customaryDate ? fmtDate(k.customaryDate) : '—'}</td>
+      <td>${stageBadge(k.stage)}${k.bannsPublished !== null && k.bannsPublished !== undefined ? `<div class="sub">banns ${k.bannsPublished}/3</div>` : ''}</td>
+      <td><button class="btn btn-secondary btn-sm" onclick="openCase(${k.id})">Open</button></td>
+    </tr>`).join('') || '<tr><td colspan="6" class="sub">No marriage has come to Session yet.</td></tr>';
+    return;
+  }
   document.getElementById('caseRows').innerHTML = cases.map(k => `<tr>
     <td class="mono">${esc(k.refNo)}</td>
     <td><b>${esc(k.couple)}</b></td>
@@ -155,7 +169,7 @@ async function renderCflAttendance(form) {
   box.innerHTML = `<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:4px;">
     ${members.map(m => `
       <label style="display:flex; align-items:center; gap:8px; padding:5px 6px; font-weight:400; border:1px solid var(--rule); border-radius:8px;">
-        <input type="checkbox" class="cfl-att" value="${m.id}" data-name="${esc(m.name)}" data-role="${esc(m.position || 'Member')}" style="width:auto;" ${isOn(m) ? 'checked' : ''}>
+        <input type="checkbox" class="cfl-att" value="${m.id}" data-name="${esc(m.name)}" data-role="${esc(m.position || 'Member')}" style="width:auto;" ${isOn(m) ? 'checked' : ''} ${formLocked() ? 'disabled' : ''}>
         <span>${esc(m.name)} <span class="sub">— ${esc(m.position || 'Member')}</span></span>
       </label>`).join('')}
   </div>
@@ -180,14 +194,27 @@ async function renderCflAttendance(form) {
   if (dateEl && signEl) dateEl.addEventListener('change', () => { signEl.value = dateEl.value; });
 }
 
+// From the day the signed copy is filed the form is what was signed.
+const formLocked = () => !['draft', 'with-session'].includes(current.stage) && !isElevated(me);
+
 function renderEditor() {
+  if (current.limited) {
+    document.getElementById('edTitle').textContent = `${current.refNo} — ${current.couple}`;
+    document.getElementById('edSub').textContent = 'For Session: the names, the dates, the approvals and the banns. The interview and the counselling stay with CFL.';
+    document.getElementById('edStageBar').innerHTML = stageBadge(current.stage);
+    document.getElementById('formSections').innerHTML = '';
+    document.getElementById('saveBtn').style.display = 'none';
+    document.getElementById('formActions').style.display = 'none';
+    renderPhase2();
+    return;
+  }
   const f = current.form || {};
   const a = f.a || {}, b = f.b || {}, c = f.c || {}, d = f.d || {}, e = f.e || {}, g = f.g || {}, h = f.h || {};
   const eh = e.h || {}, ew = e.w || {};
   document.getElementById('edTitle').textContent = `${current.refNo} — ${(b.husband || {}).name || '?'} & ${(b.wife || {}).name || '?'}`;
   document.getElementById('edStageBar').innerHTML = stageBadge(current.stage) +
     (current.signedScan ? ` <a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${current.id}/signed.pdf" target="_blank">View signed copy</a>` : '');
-  const locked = current.stage === 'signed' && !isElevated(me);
+  const locked = formLocked();
 
   const yn = (id, val) => `<select data-f="${id}"><option value=""></option><option ${val === 'Yes' ? 'selected' : ''}>Yes</option><option ${val === 'No' ? 'selected' : ''}>No</option></select>`;
 
@@ -323,16 +350,25 @@ function qBtns() {
     <a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${current.id}/questionnaire.pdf?who=wife" target="_blank">🖨 Questionnaire — Wife</a>`;
 }
 
+async function recordFinal() {
+  try {
+    current = await api(`/marriage/cases/${current.id}/final-approval`, { method: 'POST', body: {
+      date: document.getElementById('p2FDate').value, minuteRef: document.getElementById('p2FRef').value } });
+    toast('Final approval recorded — banns scheduled');
+    renderEditor();
+  } catch (e) { toast(e.message, true); }
+}
+
 async function renderPhase2() {
   const box = document.getElementById('phase2');
   const st = current.stage;
   const sa = current.sessionApproval || {};
   const cns = current.counselling || { meetings: [] };
-  const dts = current.dates || {};
+  const dts = current.limited ? current : current.dates || {};
   const todayStr = new Date().toISOString().slice(0, 10);
 
   if (st === 'signed') {
-    const list = await getCounsellors();
+    const list = current.limited ? current.counsellors : await getCounsellors();
     box.innerHTML = `<div class="card" style="margin-bottom:16px; border-left:4px solid var(--primary);">
       <div class="section-title"><h3>Next step — record Session approval (Section I)</h3></div>
       <div class="field-row">
@@ -349,8 +385,8 @@ async function renderPhase2() {
       </div>
       ${list.length ? '' : '<p class="sub">No counsellors on the list yet — an admin adds them on the Counselling page.</p>'}
       <button class="btn btn-primary" id="p2ApproveBtn">Record approval — start counselling</button>
-      <div style="margin-top:10px;">${qBtns()}
-        <span class="sub">Print for the couple to fill privately before counselling begins.</span></div>
+      ${current.limited ? '' : `<div style="margin-top:10px;">${qBtns()}
+        <span class="sub">Print for the couple to fill privately before counselling begins.</span></div>`}
     </div>`;
     document.getElementById('p2ApproveBtn').onclick = async () => {
       try {
@@ -365,6 +401,26 @@ async function renderPhase2() {
         renderEditor();
       } catch (e) { toast(e.message, true); }
     };
+    return;
+  }
+
+  if (current.limited && (st === 'with-session' || st === 'counselling' || st === 'cleared')) {
+    const when = [['Church wedding', 'marriage'], ['Traditional marriage', 'customary'], ['Thanksgiving service', 'thanksgiving']]
+      .filter(([, key]) => dts[key + 'Date'])
+      .map(([label, key]) => `<li>${label}: ${fmtDate(dts[key + 'Date'])}${dts[key + 'Time'] ? `, ${esc(dts[key + 'Time'])}` : ''}${dts[key + 'Venue'] ? `, ${esc(dts[key + 'Venue'])}` : ''}</li>`).join('');
+    box.innerHTML = `<div class="card" style="margin-bottom:16px; border-left:4px solid var(--primary);">
+      <div class="section-title"><h3>${st === 'with-session' ? 'With Session' : st === 'counselling' ? 'Counselling in progress' : 'Next step — Session final approval'}</h3></div>
+      ${sa.date ? `<p class="sub" style="margin:0 0 8px;">Session approved ${fmtDate(sa.date)} (minute ${esc(sa.minuteRef || '—')}).</p>` : ''}
+      ${when ? `<ul style="margin:0 0 8px; padding-left:18px;">${when}</ul>` : '<p class="sub" style="margin:0 0 8px;">No dates proposed yet.</p>'}
+      ${st === 'with-session' ? '<p class="sub" style="margin:0;">The form is with Session for signatures. CFL uploads the signed copy; then the approval is recorded here.</p>'
+        : st === 'counselling' ? '<p class="sub" style="margin:0;">Nothing to do here until the counsellor clears the couple.</p>'
+        : `<div class="field-row">
+        <div class="field" style="max-width:180px;"><label>Final approval date</label><input type="date" id="p2FDate"></div>
+        <div class="field" style="max-width:200px;"><label>Session minute / ref no.</label><input type="text" id="p2FRef"></div>
+        <div class="field" style="max-width:220px; align-self:flex-end;"><button class="btn btn-primary" id="p2FinalBtn">Approve — schedule banns</button></div>
+      </div>`}
+    </div>`;
+    if (st === 'cleared') document.getElementById('p2FinalBtn').onclick = recordFinal;
     return;
   }
 
@@ -462,14 +518,7 @@ async function renderPhase2() {
         } catch (e) { toast(e.message, true); }
       };
     } else {
-      document.getElementById('p2FinalBtn').onclick = async () => {
-        try {
-          current = await api(`/marriage/cases/${current.id}/final-approval`, { method: 'POST', body: {
-            date: document.getElementById('p2FDate').value, minuteRef: document.getElementById('p2FRef').value } });
-          toast('Final approval recorded — banns scheduled');
-          renderEditor();
-        } catch (e) { toast(e.message, true); }
-      };
+      document.getElementById('p2FinalBtn').onclick = recordFinal;
     }
     return;
   }
@@ -479,7 +528,7 @@ async function renderPhase2() {
     const banns = current.banns || [];
     box.innerHTML = `<div class="card" style="margin-bottom:16px; border-left:4px solid var(--pcg-green, #00734A);">
       <div class="section-title"><h3>Banns of marriage — ${dts.marriageDate ? fmtDate(dts.marriageDate) : ''}</h3></div>
-      <div class="sub" style="margin-bottom:10px;">Final approval ${fa.date ? fmtDate(fa.date) : '—'} (minute ${esc(fa.minuteRef || '—')}) · customary marriage ${dts.customaryDate ? fmtDate(dts.customaryDate) : '—'} · counsellor ${esc(sa.counsellorName || '—')}</div>
+      <div class="sub" style="margin-bottom:10px;">Final approval ${fa.date ? fmtDate(fa.date) : '—'} (minute ${esc(fa.minuteRef || '—')}) · customary marriage ${dts.customaryDate ? fmtDate(dts.customaryDate) : '—'}${current.limited ? '' : ` · counsellor ${esc(sa.counsellorName || '—')}`}</div>
       <table><thead><tr><th></th><th>Sunday</th><th>Status</th><th></th></tr></thead><tbody>
         ${banns.map(b => {
           const missed = !b.published && b.date < todayStr;
@@ -536,8 +585,8 @@ async function renderPhase2() {
     box.innerHTML = `<div class="card" style="margin-bottom:16px; border-left:4px solid var(--pcg-green, #00734A);">
       <div class="section-title"><h3>Married ✓</h3></div>
       <p style="margin:0 0 4px;">Solemnised <b>${so.date ? fmtDate(so.date) : '—'}</b> by <b>${esc(so.officiant || '—')}</b>${so.venue ? ` at ${esc(so.venue)}` : ''}.</p>
-      <p class="sub" style="margin:0;">${so.certificateNo ? `Certificate no. ${esc(so.certificateNo)} · ` : ''}customary marriage ${so.customaryDone ? 'performed' : 'not recorded'} · counsellor ${esc(sa.counsellorName || '—')} · recorded by ${esc(so.recordedBy || '')}</p>
-      <div style="margin-top:10px;"><a class="btn btn-secondary btn-sm" href="/api/marriage/register.pdf?year=${(so.date || '').slice(0, 4)}" target="_blank">📖 Marriage Register ${esc((so.date || '').slice(0, 4))}</a></div>
+      ${current.limited ? '' : `<p class="sub" style="margin:0;">${so.certificateNo ? `Certificate no. ${esc(so.certificateNo)} · ` : ''}customary marriage ${so.customaryDone ? 'performed' : 'not recorded'} · counsellor ${esc(sa.counsellorName || '—')} · recorded by ${esc(so.recordedBy || '')}</p>
+      <div style="margin-top:10px;"><a class="btn btn-secondary btn-sm" href="/api/marriage/register.pdf?year=${(so.date || '').slice(0, 4)}" target="_blank">📖 Marriage Register ${esc((so.date || '').slice(0, 4))}</a></div>`}
     </div>`;
     return;
   }
@@ -606,7 +655,7 @@ document.getElementById('backBtn').onclick = () => {
 document.getElementById('saveBtn').onclick = () => saveForm().catch(e => toast(e.message, true));
 document.getElementById('saveBtn2').onclick = () => saveForm().catch(e => toast(e.message, true));
 document.getElementById('pdfBtn').onclick = async () => {
-  try { if (current.stage !== 'signed') await saveForm(true); } catch (e) { return toast(e.message, true); }
+  try { if (!formLocked()) await saveForm(true); } catch (e) { return toast(e.message, true); }
   window.open(`/api/marriage/cases/${current.id}/form.pdf`, '_blank');
 };
 document.getElementById('sendBtn').onclick = async () => {
@@ -734,4 +783,14 @@ document.getElementById('registerBtn').onclick = () => {
   window.open(`/api/marriage/register.pdf?year=${Number(year) || new Date().getFullYear()}`, '_blank');
 };
 
-requireAuthAndRenderShell('/marriage.html').then(u => { me = u; loadList(); });
+requireAuthAndRenderShell('/marriage.html').then(u => {
+  me = u;
+  if (!me) return;
+  if (clerkOnly()) {
+    document.getElementById('registerBtn').style.display = 'none';
+    document.getElementById('newCaseBtn').style.display = 'none';
+    document.getElementById('listSub').textContent = 'What Session needs: names, dates, approvals and banns';
+    document.getElementById('listHead').innerHTML = '<th>Ref</th><th>Couple</th><th>Church wedding</th><th>Traditional marriage</th><th>Stage</th><th></th>';
+  }
+  loadList().catch(e => { document.getElementById('caseRows').innerHTML = `<tr><td colspan="6" class="sub">${esc(e.message)}</td></tr>`; });
+});

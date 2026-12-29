@@ -26,14 +26,14 @@
         <div class="page-header">
           <div>
             <h1>Intended Marriages</h1>
-            <div class="sub">CFL — interview → Session → signed copy on file → counselling (confidential)</div>
+            <div class="sub" id="listSub">CFL — interview → Session → signed copy on file → counselling (confidential)</div>
           </div>
           <button class="btn btn-secondary" id="registerBtn">📖 Marriage Register</button>
           <button class="btn btn-primary" id="newCaseBtn">+ New case</button>
         </div>
         <div class="card" style="padding:0;">
           <table>
-            <thead><tr><th>Ref</th><th>Couple</th><th>Interview</th><th>Recommendation</th><th>Stage</th><th></th></tr></thead>
+            <thead><tr id="listHead"><th>Ref</th><th>Couple</th><th>Interview</th><th>Recommendation</th><th>Stage</th><th></th></tr></thead>
             <tbody id="caseRows"></tbody>
           </table>
         </div>
@@ -52,7 +52,7 @@
         <div id="edStageBar" style="margin-bottom:16px;"></div>
         <div id="phase2"></div>
         <div id="formSections"></div>
-        <div class="card" style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+        <div class="card" id="formActions" style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
           <button class="btn btn-primary" id="saveBtn2">Save</button>
           <button class="btn btn-secondary" id="pdfBtn">📄 Form PDF (print for Session)</button>
           <button class="btn btn-secondary" id="sendBtn">Mark as sent to Session</button>

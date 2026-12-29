@@ -40,18 +40,91 @@
       clearTimeout(saveTimer);
       saveTimer = setTimeout(saveNow, 700);
     }
+    // Two people can have the same minutes open. Only the parts changed on this
+    // screen are sent, with the time the minutes were loaded, so one person's
+    // Main Business does not put back an old copy of the other's Closure. If both
+    // changed the SAME part the server refuses it: the text stays on this screen,
+    // that part stops saving, and a notice says who changed it (2026-12).
+    const PARTS = ['openingNote', 'closingNote', 'previousDate', 'corrections', 'matters', 'main', 'other', 'proceedings', 'roll'];
+    const PART_NAMES = { openingNote: 'Opening', closingNote: 'Closure', previousDate: 'Review of Minutes', corrections: 'Review of Minutes', matters: 'Matters Arising', main: 'Main Business', other: 'Other Matters', proceedings: 'times, prayers and motions', roll: 'Roll' };
+    let saved = {}, base = '', saving = null;
+    const stuck = {}; // part -> who changed it meanwhile
+    const partText = k => JSON.stringify((k === 'roll' ? roll : mdoc[k]) ?? null);
+    function rememberSaved() {
+      PARTS.forEach(k => { saved[k] = partText(k); delete stuck[k]; });
+      base = mdoc.updatedAt || mdoc.createdAt || '';
+      renderStuck();
+    }
+    function unsavedParts() {
+      return PARTS.filter(k => !stuck[k] && partText(k) !== saved[k] && (k !== 'roll' || (roll && roll.source === 'draft')));
+    }
+    function renderStuck() {
+      let box = $('stuckNote');
+      if (!box) { box = document.createElement('div'); box.id = 'stuckNote'; box.style.cssText = 'position:sticky;top:8px;z-index:20;'; $('finalNote').after(box); }
+      const keys = Object.keys(stuck);
+      if (!keys.length) { box.innerHTML = ''; return; }
+      const c = stuck[keys[0]];
+      const at = c.at ? new Date(c.at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }) : '';
+      box.innerHTML = `<div class="card" role="alert" style="background:var(--panel);border:2px solid var(--danger,#B3261E);margin-bottom:10px;"><b>${esc([...new Set(keys.map(k => PART_NAMES[k]))].join(', '))}: changed by ${esc(c.by || 'somebody else')}${at ? ` at ${esc(at)}` : ''}, reload.</b>
+        What you typed there is still on this screen but is not saved. Copy it first, then reload and add it. <button class="btn btn-secondary btn-sm" onclick="location.reload()">Reload</button></div>`;
+    }
+    async function sendParts(keys, leaving) {
+      const body = { baseUpdatedAt: base }, sent = {};
+      keys.forEach(k => { sent[k] = partText(k); body[k] = JSON.parse(sent[k]); });
+      try {
+        // A request made while the page closes is only finished if marked so
+        // (browsers allow about 64 KB of these).
+        await api(`/meetings/${mtg.id}/write`, { method: 'PUT', body, ...(leaving && JSON.stringify(body).length < 20000 ? { keepalive: true } : {}) });
+        Object.assign(saved, sent);
+        return true;
+      } catch (e) {
+        if (e.status === 409 && e.data && Array.isArray(e.data.clash)) {
+          e.data.clash.forEach(k => { stuck[k] = { by: e.data.by, at: e.data.at }; });
+          renderStuck();
+          return true; // the other parts can still go
+        }
+        $('saveNote').textContent = 'Not saved'; toast(e.message, true);
+        return false;
+      }
+    }
+    // True when everything on the screen is safely saved.
     async function saveNow() {
       clearTimeout(saveTimer); saveTimer = null;
-      if (!editable()) return;
-      const body = {
-        openingNote: mdoc.openingNote, closingNote: mdoc.closingNote, previousDate: mdoc.previousDate,
-        corrections: mdoc.corrections, matters: mdoc.matters, main: mdoc.main, other: mdoc.other,
-        proceedings: mdoc.proceedings || {},
-      };
-      if (roll && roll.source === 'draft') body.roll = roll;
-      try { await api(`/meetings/${mtg.id}/write`, { method: 'PUT', body }); $('saveNote').textContent = 'Saved'; }
-      catch (e) { $('saveNote').textContent = ''; toast(e.message, true); }
+      if (!editable()) return true;
+      while (saving) await saving; // one at a time, so an older copy never lands last
+      let ok = true;
+      saving = (async () => { while (ok && unsavedParts().length) ok = await sendParts(unsavedParts()); })();
+      try { await saving; } finally { saving = null; }
+      const clash = Object.keys(stuck).length > 0;
+      if (ok) $('saveNote').textContent = clash ? 'Not all saved' : 'Saved';
+      return ok && !clash;
     }
+    // Before a step that builds on what is saved.
+    async function savedOrSay() {
+      const ok = await saveNow();
+      if (!ok && Object.keys(stuck).length) toast('Part of this was changed by somebody else. Reload first.', true);
+      return ok;
+    }
+    // A box is normally saved when it is left. A long passage is also saved while
+    // it is typed, and whatever is still unsaved goes when the page is left.
+    let typeTimer = null;
+    $('body').addEventListener('input', e => {
+      if (e.target.tagName !== 'TEXTAREA') return;
+      const el = e.target;
+      clearTimeout(typeTimer);
+      typeTimer = setTimeout(() => { if (el.isConnected) el.dispatchEvent(new Event('change', { bubbles: true })); }, 2000);
+    });
+    function flushOnLeave() {
+      if (!mtg || !editable()) return;
+      const el = document.activeElement;
+      if (el && el.closest('.pane') && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.type !== 'checkbox' && el.value !== el.defaultValue) el.dispatchEvent(new Event('change', { bubbles: true }));
+      clearTimeout(saveTimer); saveTimer = null;
+      const keys = unsavedParts();
+      if (keys.length) sendParts(keys, true).then(ok => { if (ok) $('saveNote').textContent = Object.keys(stuck).length ? 'Not all saved' : 'Saved'; });
+      if (agTimer) agSend(true);
+    }
+    window.addEventListener('pagehide', flushOnLeave);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushOnLeave(); });
 
     // ---- ROLL ------------------------------------------------------------------------
     function stateOf(id) {
@@ -113,7 +186,7 @@
     }
     async function confirmRoll() {
       if (!await confirmDialog(`Record this attendance — ${roll.presentIds.length} present, ${roll.apologyIds.length} with apologies — and lock it?`, { okText: 'Record and lock' })) return;
-      await saveNow();
+      if (!await savedOrSay()) return;
       const inPerson = roll.presentIds.filter(i => !roll.onlineIds.includes(i));
       try {
         await api(`/meetings/${mtg.id}/attendance`, { method: 'POST', body: {
@@ -150,10 +223,12 @@
     let agTimer = null;
     function agSave() {
       clearTimeout(agTimer);
-      agTimer = setTimeout(async () => {
-        try { const r = await api(`/meetings/${mtg.id}/write/agenda`, { method: 'PUT', body: { items: agendaDraft } }); mtg.agenda = r.agenda; $('saveNote').textContent = 'Saved'; renderAgenda(); renderMinutes(); }
-        catch (e) { toast(e.message, true); }
-      }, 500);
+      agTimer = setTimeout(agSend, 500);
+    }
+    async function agSend(leaving) {
+      clearTimeout(agTimer); agTimer = null;
+      try { const r = await api(`/meetings/${mtg.id}/write/agenda`, { method: 'PUT', body: { items: agendaDraft }, ...(leaving === true ? { keepalive: true } : {}) }); mtg.agenda = r.agenda; $('saveNote').textContent = 'Saved'; renderAgenda(); renderMinutes(); }
+      catch (e) { toast(e.message, true); }
     }
     function agSet(i, v) { agendaDraft[i] = v; agSave(); }
     function agAdd() { const el = $('agNew'); const v = el.value.trim(); if (!v) return; agendaDraft.push(v); renderAgenda(); agSave(); setTimeout(() => $('agNew') && $('agNew').focus(), 0); }
@@ -373,17 +448,17 @@
     });
     $('finalBtn').addEventListener('click', async () => {
       if (!await confirmDialog('Mark these minutes as final? They cannot be edited until reopened.')) return;
-      try { await saveNow(); mdoc = await api(`/meetings/${mtg.id}/write/final`, { method: 'POST', body: {} }); renderAll(); toast('Minutes marked final.'); }
+      try { if (!await savedOrSay()) return; await api(`/meetings/${mtg.id}/write/final`, { method: 'POST', body: {} }); await load(); toast('Minutes marked final.'); }
       catch (e) { toast(e.message, true); }
     });
     $('reopenBtn').addEventListener('click', async () => {
-      try { mdoc = await api(`/meetings/${mtg.id}/write/final`, { method: 'POST', body: { reopen: true } }); renderAll(); toast('Reopened for editing.'); }
+      try { await api(`/meetings/${mtg.id}/write/final`, { method: 'POST', body: { reopen: true } }); await load(); toast('Reopened for editing.'); }
       catch (e) { toast(e.message, true); }
     });
     ['dlDocx', 'dlPdf'].forEach(id => $(id).addEventListener('click', async e => {
       if (!saveTimer) return;
       e.preventDefault();
-      await saveNow();
+      if (!await savedOrSay()) return;
       if (id === 'dlDocx') window.location.href = $(id).href; else window.open($(id).href, '_blank');
     }));
 
@@ -403,6 +478,7 @@
       ['presentIds', 'onlineIds', 'apologyIds', 'guestsPresent', 'guestsApology'].forEach(k => { if (!Array.isArray(roll[k])) roll[k] = []; });
       agendaDraft = null;
       renderAll();
+      rememberSaved(); // after drawing: drawing fills in empty lists
     }
 
     (async () => {

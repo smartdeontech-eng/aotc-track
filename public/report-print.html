@@ -35,16 +35,10 @@
 <body>
   <div class="noprint"><button onclick="window.print()">🖨 Print / Save as PDF</button></div>
   <div id="doc">Loading…</div>
+<script src="/js/report-figures.js"></script>
 <script>
 function esc(s) { const d = document.createElement('div'); d.textContent = s === null || s === undefined ? '' : String(s); return d.innerHTML; }
-function fmtVal(v, unit) {
-  if (v === null || v === undefined || v === '') return '';
-  if (typeof v === 'number') {
-    if ((unit || '') === '%') return (Math.abs(v) <= 1 ? v * 100 : v).toFixed(1).replace(/\.0$/, '');
-    return v.toLocaleString();
-  }
-  return String(v);
-}
+const fmtVal = ReportFigures.valueText; // the same rule as the PDF and Word reports
 (async () => {
   const r = await fetch('/api/reports/data' + location.search, { credentials: 'same-origin' });
   if (!r.ok) { document.getElementById('doc').textContent = (await r.json()).error || 'Not available'; return; }
@@ -57,12 +51,26 @@ function fmtVal(v, unit) {
   let h = '';
   h += `<p class="center b">PRESBYTERIAN CHURCH OF GHANA</p>`;
   h += `<p class="center b">ADABRAKA OFFICIAL TOWN CONGREGATION</p>`;
-  h += `<p class="center b">${isCom ? 'COMMITTEE ON ' : ''}${esc(d.entity.name.toUpperCase())}</p>`;
+  h += `<p class="center b">${isCom && !/committee$/i.test(d.entity.name.trim()) ? 'COMMITTEE ON ' : ''}${esc(d.entity.name.toUpperCase())}</p>`;
   h += `<p class="center b" style="margin-bottom:22px;">${d.ordinal.toUpperCase()} QUARTER REPORT FOR YEAR ${d.year}</p>`;
   h += `<h3>Preamble</h3><p>${esc(d.narrative.preamble || '—')}</p>`;
   h += `<h3>${isCom ? 'Membership' : 'Executives'}</h3>`;
   if (isCom) h += `<p>Committee Membership – ${d.members.length}</p>`;
   h += `<table style="max-width:480px;"><thead><tr><th style="width:34px;">No.</th><th>Name</th><th style="width:150px;">Position</th></tr></thead><tbody>${members.map((m, i) => `<tr><td>${i + 1}</td><td>${esc(m.name)}</td><td>${esc(m.position || 'Member')}${m.coopted ? ' (co-opted)' : ''}</td></tr>`).join('')}</tbody></table>`;
+  if (d.harvest) {
+    const H = d.harvest, c2 = v => Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const sg = v => (v > 0 ? '+' : '') + c2(v), R = ' style="text-align:right;"';
+    const day = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+    h += `<h3>Harvests and Fundraising for the Quarter</h3>`;
+    if (!H.rows.length) h += '<p>No harvest or fundraising day was scheduled for this quarter.</p>';
+    else {
+      h += `<table><thead><tr><th>Harvest</th><th>Date</th><th${R}>Target (GHS)</th><th${R}>Realised (GHS)</th><th${R}>%</th><th${R}>Above / short (GHS)</th><th>Remarks</th></tr></thead><tbody>
+        ${H.rows.map(r => `<tr><td>${esc(r.name)}</td><td>${day(r.date)}</td><td${R}>${r.target ? c2(r.target) : '—'}</td><td${R}>${r.realised === null ? '—' : c2(r.realised)}</td><td${R}>${r.pct === null ? '' : r.pct + '%'}</td><td${R}>${r.diff === null ? '' : sg(r.diff)}</td><td>${esc(r.remarks)}</td></tr>`).join('')}
+        <tr class="b"><td>Quarter total</td><td></td><td${R}>${H.target ? c2(H.target) : '—'}</td><td${R}>${c2(H.realised)}</td><td${R}>${H.pct === null ? '' : H.pct + '%'}</td><td${R}>${H.pct !== null && H.realised ? sg(H.realised - H.target) : ''}</td><td></td></tr></tbody></table>
+        <p>Realised so far this year: GHS ${c2(H.yearToDate)}${H.yearTarget ? ` of the year's target of GHS ${c2(H.yearTarget)}` : ''}.</p>`;
+      if (H.analysis.length) h += `<h3>Analysis of Results</h3><p>${esc(H.analysis.join(' '))}</p>`;
+    }
+  }
   h += `<h3>Notable Achievements and Events</h3><p>${esc(d.narrative.achievements || 'None.')}</p>`;
   h += `<h3>Major Challenges</h3><p>${esc(d.narrative.challenges || 'There were no challenges in the quarter under review.')}</p>`;
   if (d.narrative.recommendations) h += `<h3>Recommendations</h3><p>${esc(d.narrative.recommendations)}</p>`;
@@ -76,8 +84,8 @@ function fmtVal(v, unit) {
     <th>Prev. Year Actual</th><th>Current Year Target</th><th>1st</th><th>2nd</th><th>3rd</th><th>4th</th></tr></thead><tbody>`;
   d.kpiTable.forEach(r2 => {
     h += `<tr><td>${esc(r2.code)}</td><td>${esc(r2.goal)}</td><td>${esc(r2.kpi)}</td><td>${esc(r2.unit)}</td>
-      <td>${fmtVal(r2.prevActual, r2.unit)}</td><td>${fmtVal(r2.target, r2.unit)}</td>
-      ${r2.quarters.map(q => `<td>${fmtVal(q, r2.unit)}</td>`).join('')}</tr>`;
+      <td>${esc(fmtVal(r2.prevActual, r2.unit, r2.target))}</td><td>${esc(fmtVal(r2.target, r2.unit, r2.target))}</td>
+      ${r2.quarters.map(q => `<td>${esc(fmtVal(q, r2.unit, r2.target))}</td>`).join('')}</tr>`;
   });
   h += `</tbody></table>`;
   h += `<h3>Table 2 – ${isCom ? 'Committee' : 'Group'} Quarterly Performance</h3>`;

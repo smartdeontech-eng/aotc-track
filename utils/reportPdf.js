@@ -12,14 +12,8 @@ const M = { top: 60, bottom: 60, left: 46, right: 46 };
 const USABLE = A4.width - M.left - M.right; // ~503pt
 const CREST = path.join(__dirname, '..', 'public', 'img', 'logo.png');
 
-function fmtVal(v, unit) {
-  if (v === null || v === undefined || v === '') return '';
-  if (typeof v === 'number') {
-    if ((unit || '') === '%') return (Math.abs(v) <= 1 ? v * 100 : v).toFixed(1).replace(/\.0$/, '') ;
-    return v.toLocaleString();
-  }
-  return String(v);
-}
+// Percentages, counts and blanks: one rule for every document and page.
+const fmtVal = require('../public/js/report-figures').valueText;
 function todayLong() {
   return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 }
@@ -44,6 +38,7 @@ function drawTable(doc, columns, rows, opts = {}) {
     });
     return h + pad * 2;
   }
+  const aligns = columns.map(c => c.align || 'left');
   function drawRow(cells, y, fsize, bold, shade) {
     const h = rowHeight(cells, fsize, bold);
     let x = M.left;
@@ -52,7 +47,7 @@ function drawTable(doc, columns, rows, opts = {}) {
     cells.forEach((text, i) => {
       doc.rect(x, y, widths[i], h).lineWidth(0.5).stroke('#444');
       doc.font(bold ? 'Times-Bold' : 'Times-Roman').fontSize(fsize).fillColor('#000')
-        .text(String(text === null || text === undefined ? '' : text), x + pad, y + pad, { width: widths[i] - pad * 2 });
+        .text(String(text === null || text === undefined ? '' : text), x + pad, y + pad, { width: widths[i] - pad * 2, align: aligns[i] });
       x += widths[i];
     });
     return h;
@@ -61,14 +56,16 @@ function drawTable(doc, columns, rows, opts = {}) {
   ensureSpace(doc, rowHeight(header, headSize, true) + 20);
   let y = doc.y;
   y += drawRow(header, y, headSize, true, true);
-  rows.forEach(cells => {
-    const h = rowHeight(cells, size, false);
+  rows.forEach((cells, ri) => {
+    // A closing total, in bold on the header's shade (opts.totalRow).
+    const isTotal = !!opts.totalRow && ri === rows.length - 1;
+    const h = rowHeight(cells, size, isTotal);
     if (y + h > A4.height - M.bottom) {
       doc.addPage();
       y = doc.y;
       y += drawRow(header, y, headSize, true, true);
     }
-    y += drawRow(cells, y, size, false, false);
+    y += drawRow(cells, y, size, isTotal, isTotal);
   });
   doc.y = y + 10;
   doc.x = M.left;
@@ -82,6 +79,53 @@ function sectionHeading(doc, text) {
 }
 function bodyText(doc, text) {
   doc.font('Times-Roman').fontSize(10.5).fillColor('#000').text(text || '—', M.left, doc.y, { width: USABLE, lineGap: 1.5 });
+}
+
+// "COMMITTEE ON HARVEST COMMITTEE": a name that already says committee is left as it is.
+const bodyTitle = (isCom, name) => `${isCom && !/committee$/i.test(String(name).trim()) ? 'COMMITTEE ON ' : ''}${String(name).toUpperCase()}`;
+
+// ---- The Harvest Committee's harvests (utils/harvestPlan.js) ----
+const cedis = v => (v === null || v === undefined ? '' : Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const HARVEST_COLS = [
+  { label: 'Harvest', width: 104 }, { label: 'Date', width: 48 }, { label: 'Target (GHS)', width: 68, align: 'right' },
+  { label: 'Realised (GHS)', width: 70, align: 'right' }, { label: '%', width: 30, align: 'right' },
+  { label: 'Above / short (GHS)', width: 71, align: 'right' }, { label: 'Remarks', width: 112 },
+];
+function harvestCells(r) {
+  return [r.name, r.date ? toLocalDate(r.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '', r.target ? cedis(r.target) : '—',
+    r.realised === null ? '—' : cedis(r.realised), r.pct === null ? '' : r.pct + '%', r.diff === null ? '' : (r.diff > 0 ? '+' : '') + cedis(r.diff), r.remarks];
+}
+function harvestTable(doc, rows, total) {
+  drawTable(doc, HARVEST_COLS, [...rows.map(harvestCells),
+    [total.label, '', total.target ? cedis(total.target) : '—', cedis(total.realised), total.pct === null ? '' : total.pct + '%',
+      total.pct !== null && total.realised ? (total.realised > total.target ? '+' : '') + cedis(total.realised - total.target) : '', '']], { size: 8.5, headSize: 8.5, totalRow: true });
+}
+function analysisText(doc, lines) {
+  if (!lines || !lines.length) return;
+  sectionHeading(doc, 'Analysis of Results');
+  bodyText(doc, lines.join(' '));
+}
+function harvestQuarter(doc, data) {
+  const h = data.harvest;
+  if (!h) return;
+  sectionHeading(doc, 'Harvests and Fundraising for the Quarter');
+  if (!h.rows.length) { bodyText(doc, 'No harvest or fundraising day was scheduled for this quarter.'); return; }
+  doc.moveDown(0.2);
+  harvestTable(doc, h.rows, { label: 'Quarter total', target: h.target, realised: h.realised, pct: h.pct });
+  bodyText(doc, `Realised so far this year: GHS ${cedis(h.yearToDate)}${h.yearTarget ? ` of the year's target of GHS ${cedis(h.yearTarget)}` : ''}.`);
+  analysisText(doc, h.analysis);
+}
+function harvestYear(doc, h) {
+  h.quarters.forEach(q => {
+    if (!q.rows.length) return;
+    ensureSpace(doc, 90);
+    doc.moveDown(0.2);
+    doc.font('Times-Bold').fontSize(10).fillColor('#000').text(`${q.ordinal} Quarter`, M.left, doc.y, { width: USABLE });
+    doc.moveDown(0.15);
+    harvestTable(doc, q.rows, { label: 'Quarter total', target: q.target, realised: q.realised, pct: q.pct });
+  });
+  bodyText(doc, `Total for the year: GHS ${cedis(h.realised)}${h.target ? ` against a target of GHS ${cedis(h.target)}${h.pct === null ? '' : ` (${h.pct}%)`}` : ''}.${h.undated.length ? ` Not yet dated: ${h.undated.join(', ')}.` : ''}`);
+  analysisText(doc, h.analysis);
 }
 
 function buildPdfReport(data) {
@@ -112,7 +156,7 @@ function buildPdfReport(data) {
 
     // ---- Title block ----
     doc.font('Times-Bold').fontSize(12.5).fillColor('#000');
-    doc.text(`${isCom ? 'COMMITTEE ON ' : ''}${data.entity.name.toUpperCase()}`, M.left, doc.y, { width: USABLE, align: 'center' });
+    doc.text(bodyTitle(isCom, data.entity.name), M.left, doc.y, { width: USABLE, align: 'center' });
     doc.text(`${data.ordinal.toUpperCase()} QUARTER REPORT FOR YEAR ${data.year}`, { width: USABLE, align: 'center' });
     doc.moveDown(0.6);
 
@@ -133,8 +177,9 @@ function buildPdfReport(data) {
       drawTable(doc, [
         { label: 'No.', width: 34 }, { label: 'Member', width: 240 },
         { label: 'Position', width: 130 }, { label: 'Attended', width: 99 },
-      ], data.meetingSummary.perMember.map((m, i) => [i + 1, m.name, m.position, `${m.attended} of ${m.total}`]), { size: 9, headSize: 9 });
+      ], data.meetingSummary.perMember.map((m, i) => [i + 1, m.name, m.position, m.total ? `${m.attended} of ${m.total}` : 'Not called']), { size: 9, headSize: 9 });
     }
+    harvestQuarter(doc, data);
     sectionHeading(doc, 'Notable Achievements and Events');
     bodyText(doc, data.narrative.achievements || 'None.');
     sectionHeading(doc, 'Major Challenges');
@@ -170,8 +215,8 @@ function buildPdfReport(data) {
       { label: 'Prev. Yr Actual', width: 42 }, { label: 'Target', width: 44 },
       { label: '1st', width: 33 }, { label: '2nd', width: 33 }, { label: '3rd', width: 33 }, { label: '4th', width: 33 },
     ], data.kpiTable.map(r => [
-      r.code, r.goal, r.kpi, r.unit, fmtVal(r.prevActual, r.unit), fmtVal(r.target, r.unit),
-      ...r.quarters.map(q => fmtVal(q, r.unit)),
+      r.code, r.goal, r.kpi, r.unit, fmtVal(r.prevActual, r.unit, r.target), fmtVal(r.target, r.unit, r.target),
+      ...r.quarters.map(q => fmtVal(q, r.unit, r.target)),
     ]));
 
     sectionHeading(doc, `Table 2 – ${isCom ? 'Committee' : 'Group'} Quarterly Performance`);
@@ -298,7 +343,7 @@ function buildCongregationPdf(data) {
         { label: 'Code', width: 52 }, { label: 'Goals', width: 168 },
         { label: 'Key Performance Indicators (KPI)', width: 168 }, { label: 'Unit', width: 55 },
         { label: `Q${data.quarter}`, width: 60 },
-      ], sec.rows.map(r => [r.code, r.goal, r.kpi, r.unit, fmtVal(r.value, r.unit)]), { size: 8 });
+      ], sec.rows.map(r => [r.code, r.goal, r.kpi, r.unit, fmtVal(r.value, r.unit, r.target)]), { size: 8 });
     });
 
     const range = doc.bufferedPageRange();
@@ -339,7 +384,7 @@ function buildConferencePdf(data) {
     doc.moveTo(M.left, doc.y).lineTo(A4.width - M.right, doc.y).lineWidth(1.2).stroke('#1D3F94');
     doc.y += 14;
     doc.font('Times-Bold').fontSize(12.5);
-    doc.text(`${isCom ? 'COMMITTEE ON ' : ''}${data.entity.name.toUpperCase()}`, M.left, doc.y, { width: USABLE, align: 'center' });
+    doc.text(bodyTitle(isCom, data.entity.name), M.left, doc.y, { width: USABLE, align: 'center' });
     doc.text(`CONGREGATIONAL CONFERENCE REPORT FOR YEAR ${data.year}`, { width: USABLE, align: 'center' });
     doc.moveDown(0.6);
 
@@ -353,6 +398,8 @@ function buildConferencePdf(data) {
 
     sectionHeading(doc, 'Meeting Reporting Deadlines');
     bodyText(doc, data.deadlineText);
+
+    if (data.harvest) { sectionHeading(doc, `Harvests and Fundraising for ${data.year}`); harvestYear(doc, data.harvest); }
 
     sectionHeading(doc, 'Update on Goals');
     data.goalSections.forEach(g => {
@@ -400,8 +447,8 @@ function buildConferencePdf(data) {
       { label: 'Prev. Yr Actual', width: 42 }, { label: 'Target', width: 44 },
       { label: '1st', width: 33 }, { label: '2nd', width: 33 }, { label: '3rd', width: 33 }, { label: '4th', width: 33 },
     ], data.kpiTable.map(r => [
-      r.code, r.goal, r.kpi, r.unit, fmtVal(r.prevActual, r.unit), fmtVal(r.target, r.unit),
-      ...r.quarters.map(q => fmtVal(q, r.unit)),
+      r.code, r.goal, r.kpi, r.unit, fmtVal(r.prevActual, r.unit, r.target), fmtVal(r.target, r.unit, r.target),
+      ...r.quarters.map(q => fmtVal(q, r.unit, r.target)),
     ]));
 
     const range = doc.bufferedPageRange();

@@ -1,4 +1,6 @@
 // Goals & KPIs page (Phase 1).
+// One year at a time: the active one, or the one chosen beside the owner.
+let viewYear = null, years = [];
 let me, goals = [], committees = [], groups = [], goalRequests = [];
 const SOURCE_BADGE = {
   tyrp: '<span class="badge badge-done">TYRP</span>',
@@ -26,12 +28,30 @@ function ownerName(code) {
 }
 
 async function load() {
-  [committees, groups, goals, goalRequests] = await Promise.all([
+  try { await loadAll(); }
+  catch (e) {
+    document.getElementById('countLabel').textContent = '';
+    document.getElementById('rows').innerHTML = `<tr><td colspan="6" class="sub">The goals could not be shown: ${esc(e.message)}</td></tr>`;
+  }
+}
+async function loadAll() {
+  if (!viewYear) {
+    years = await api('/setup/years').catch(() => []);
+    viewYear = (years.find(y => y.active) || years[0] || { year: new Date().getFullYear() }).year;
+    const sel = document.getElementById('yearFilter');
+    sel.innerHTML = (years.length ? years : [{ year: viewYear, active: true }]).map(y => `<option value="${y.year}">${y.year}${y.active ? ' (active)' : ''}</option>`).join('');
+    sel.value = String(viewYear);
+    sel.onchange = () => { viewYear = Number(sel.value); load(); };
+  }
+  const wanted = viewYear;
+  const got = await Promise.all([
     api('/setup/committees'),
     api('/setup/groups'),
-    api('/setup/goals'),
+    api(`/setup/goals?year=${wanted}`),
     api('/setup/goal-requests?status=pending').catch(() => []),
   ]);
+  if (wanted !== viewYear) return; // another year has been chosen meanwhile
+  [committees, groups, goals, goalRequests] = got;
   // Owner filter: All owners, then the congregation, then every committee and
   // every group (a goal can belong to any of the three).
   const filter = document.getElementById('ownerFilter');
@@ -65,11 +85,9 @@ async function load() {
 function render() {
   const owner = document.getElementById('ownerFilter').value;
   const list = goals.filter(g => !owner || g.ownerCode === owner);
-  document.getElementById('countLabel').textContent = `${list.length} goals · ${list.reduce((n, g) => n + (g.kpis || []).length, 0)} KPIs`;
-  if (window.myEntity) {
-    const h1 = document.querySelector('.page-header h1');
-    if (h1) h1.textContent = `${window.myEntity.name} — Goals & KPIs`;
-  }
+  document.getElementById('countLabel').textContent = `${viewYear} · ${list.length} goals · ${list.reduce((n, g) => n + (g.kpis || []).length, 0)} KPIs`;
+  const h1 = document.querySelector('.page-header h1');
+  if (h1) h1.textContent = `${window.myEntity ? window.myEntity.name + ' — ' : ''}Goals & KPIs ${viewYear}`;
   document.getElementById('rows').innerHTML = list.map(g => {
     const kpis = g.kpis || [];
     const noTarget = kpis.filter(k => k.target === null || k.target === undefined || k.target === '').length;
@@ -80,7 +98,7 @@ function render() {
     <td>${SOURCE_BADGE[g.source] || esc(g.source || '')}</td>
     <td>${kpis.length}${noTarget ? ` <span class="badge badge-progress" title="${noTarget} KPI(s) still need this year's target">${noTarget} need target</span>` : ''}${g.sharedWith ? ` <span class="badge badge-info" title="This goal is also worked on by ${g.sharedWith} group(s); you report on their work too">shared with ${g.sharedWith}</span>` : ''}</td>
     <td style="white-space:nowrap;"><button class="btn ${noTarget ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="openKpis(${g.id})">${noTarget ? 'Set targets' : 'KPIs'}</button>${g.sharedWith ? ` <button class="btn btn-secondary btn-sm" onclick="openShared(${g.id})">Shared work</button>` : ''}${canEditGoal(g) ? ` <button class="btn btn-secondary btn-sm" onclick="editGoal(${g.id})">${canAllGoals() ? 'Edit' : 'Propose change'}</button>` : ''}${isElevated(me) ? ` <button class="btn btn-danger btn-sm" onclick="deleteGoal(${g.id})">Delete</button>` : ''}</td>
-  </tr>`; }).join('') || '<tr><td colspan="6" class="sub">No goals found.</td></tr>';
+  </tr>`; }).join('') || '<tr><td colspan="6" class="sub">No goals for ${viewYear}.</td></tr>';
   // Summary of outstanding targets across the visible goals.
   const missing = list.reduce((n, g) => n + (g.kpis || []).filter(k => k.target === null || k.target === undefined || k.target === '').length, 0);
   const cl = document.getElementById('countLabel');
@@ -99,7 +117,7 @@ function renderPending() {
   document.getElementById('pendingCount').textContent =
     `${list.length} goal${list.length === 1 ? '' : 's'} awaiting approval`;
   document.getElementById('pendingRows').innerHTML = list.map(r => `<tr>
-    <td class="mono">${esc(r.code)}</td>
+    <td class="mono">${esc(r.code)}<div class="sub">${esc(String(r.year || ''))}</div></td>
     <td>${r.kind === 'edit' ? `<span class="badge badge-info">change</span> ${esc(changeSummary(r))}` : `<span class="badge badge-progress">new</span> ${esc(r.description)}`}</td>
     <td>${esc(ownerName(r.ownerCode))}</td>
     <td>${SOURCE_BADGE[r.source] || esc(r.source || '')}</td>
@@ -119,15 +137,19 @@ function changeSummary(r) {
   if (p.kpis !== undefined) {
     const was = b.kpis || [], now = p.kpis || [];
     const lines = now.map((k, i) => {
-      const o = was[i] || {};
-      if (!was[i]) return `new KPI \u201c${k.description}\u201d target ${k.target ?? '\u2014'}`;
+      // `from` is which KPI this row was; requests made before Dec 2026 lack it.
+      const at = k.from === undefined ? i : k.from;
+      const o = was[at] || {};
+      if (!was[at]) return `new KPI \u201c${k.description}\u201d target ${k.target ?? '\u2014'}`;
       const bits = [];
       if (o.description !== k.description) bits.push(`\u201c${o.description}\u201d \u2192 \u201c${k.description}\u201d`);
       if ((o.target ?? null) !== (k.target ?? null)) bits.push(`target ${o.target ?? '\u2014'} \u2192 ${k.target ?? '\u2014'}`);
       if ((o.unit || '') !== (k.unit || '')) bits.push(`unit ${o.unit || '\u2014'} \u2192 ${k.unit || '\u2014'}`);
       return bits.length ? `KPI ${i + 1}: ${bits.join(', ')}` : null;
     }).filter(Boolean);
-    if (was.length > now.length) lines.push(`${was.length - now.length} KPI(s) removed`);
+    const gone = now.some(k => k.from !== undefined) ? was.filter((o, i) => !now.some(k => k.from === i)).map(o => `\u201c${o.description}\u201d`) : [];
+    if (gone.length) lines.push(`removed: ${gone.join(', ')}`);
+    else if (was.length > now.length) lines.push(`${was.length - now.length} KPI(s) removed`);
     out.push(lines.length ? lines.join('; ') : 'KPIs (no visible difference)');
   }
   return out.join(' \u00b7 ') || 'No changes';
@@ -151,10 +173,10 @@ async function declineGoal(id) {
   } catch (err) { toast(err.message, true); }
 }
 
-function fmtVal(v, unit) {
+function fmtVal(v, unit, target) {
   if (v === null || v === undefined || v === '') return '—';
   if (typeof v === 'number') {
-    if (unit === '%') return (v * 100).toFixed(1).replace(/\.0$/, '') + '%';
+    if (ReportFigures.isPercent(unit)) return ReportFigures.percentText(v, target) + '%';
     return Number.isInteger(v) ? v.toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 1 });
   }
   return String(v);
@@ -179,15 +201,15 @@ function openKpis(id) {
   document.getElementById('kpiOverlay').style.display = 'flex';
 }
 
-function kpiRowHtml(k, editable) {
+function kpiRowHtml(k, editable, from) {
   if (!editable) {
     return `<tr>
       <td>${esc(k.description)}</td><td>${esc(k.unit || '')}</td>
-      <td class="mono">${fmtVal(k.prevActual, k.unit)}</td><td class="mono">${fmtVal(k.target, k.unit)}</td>
+      <td class="mono">${fmtVal(k.prevActual, k.unit, k.target)}</td><td class="mono">${fmtVal(k.target, k.unit, k.target)}</td>
     </tr>`;
   }
   const needsTarget = k.target === null || k.target === undefined || k.target === '';
-  return `<tr class="kpi-row">
+  return `<tr class="kpi-row" data-from="${from === undefined ? '' : from}">
     <td><input type="text" data-f="description" value="${esc(k.description || '')}" placeholder="KPI description"></td>
     <td><input type="text" data-f="unit" style="max-width:90px;" value="${esc(k.unit || '')}" placeholder="No. / % / GHS"></td>
     <td><input type="text" data-f="prevActual" style="max-width:110px;" value="${k.prevActual == null ? '' : esc(String(k.prevActual))}"></td>
@@ -198,7 +220,7 @@ function kpiRowHtml(k, editable) {
 
 function renderKpiRows(kpis, editable) {
   const body = document.getElementById('kpiRows');
-  body.innerHTML = kpis.map(k => kpiRowHtml(k, editable)).join('')
+  body.innerHTML = kpis.map((k, i) => kpiRowHtml(k, editable, i)).join('')
     || (editable ? '' : `<tr><td colspan="4" class="sub">No KPIs recorded.</td></tr>`);
 }
 
@@ -211,7 +233,13 @@ document.getElementById('kpiSaveBtn').onclick = async () => {
   const kpis = rows.map(tr => {
     const val = f => tr.querySelector(`[data-f="${f}"]`).value.trim();
     const num = v => v === '' ? null : (isNaN(Number(v.replace(/,/g, ''))) ? v : Number(v.replace(/,/g, '')));
+    // Start from the KPI as it is, so fields this form does not show (where it
+    // came from: `origin`) are kept. `from` tells the server which KPI this
+    // was, so its figures stay with it.
+    const from = tr.dataset.from === '' ? null : Number(tr.dataset.from);
+    const was = from === null ? {} : ((goals.find(g => g.id === kpiGoalId) || {}).kpis || [])[from] || {};
     return {
+      ...was, from,
       description: val('description'),
       unit: val('unit'),
       prevActual: num(val('prevActual')),
@@ -234,7 +262,7 @@ function editGoal(id) {
   const g = goals.find(x => x.id === id);
   if (!g) return;
   editingGoalId = id;
-  document.querySelector('#goalOverlay h2').textContent = `Edit ${g.code}`;
+  document.querySelector('#goalOverlay h2').textContent = `Edit ${g.code} (${g.year})`;
   document.getElementById('gCode').value = g.code || '';
   document.getElementById('gCode').disabled = true;   // identity — never edited
   document.getElementById('gDesc').value = g.description || '';
@@ -272,10 +300,8 @@ document.getElementById('goalForm').addEventListener('submit', async e => {
     kpis.push({ description: d || kpiRaw, unit: u || '', prevActual: null, target: isNaN(Number(t)) ? (t || null) : Number(t) });
   }
   try {
-    const activeYears = await api('/setup/years');
-    const year = (activeYears.find(y => y.active) || activeYears[0] || { year: new Date().getFullYear() }).year;
     const result = await api('/setup/goals', { method: 'POST', body: {
-      year,
+      year: viewYear,
       code: document.getElementById('gCode').value.trim(),
       description: document.getElementById('gDesc').value.trim(),
       ownerCode: document.getElementById('gOwner').value,
@@ -294,7 +320,7 @@ document.getElementById('goalCancelBtn').onclick = () => document.getElementById
 document.getElementById('addBtn').onclick = () => {
   editingGoalId = null;
   document.getElementById('goalForm').reset();
-  document.querySelector('#goalOverlay h2').textContent = 'Add goal';
+  document.querySelector('#goalOverlay h2').textContent = `Add goal for ${viewYear}`;
   document.getElementById('gCode').disabled = false;
   // A secretary proposes goals for their own body only.
   const own = document.getElementById('gOwner');
@@ -306,6 +332,7 @@ document.getElementById('addBtn').onclick = () => {
 };
 
 requireAuthAndRenderShell().then(u => {
+  if (!u) return;
   me = u;
   if (canSetup()) document.getElementById('addBtn').style.display = '';
   load();
@@ -316,8 +343,10 @@ requireAuthAndRenderShell().then(u => {
 // The committee responsible for a goal reports on everyone's work, so it needs
 // to see everyone's work. Read-only, deliberately: the figures and activities
 // belong to whoever entered them, and this view has no way to change them.
+const sharedVal = (v, k) => (ReportFigures.isPercent(k.unit) ? ReportFigures.percentText(v) + '%' : v.toLocaleString());
 async function openShared(goalId) {
-  const q = Math.min(4, Math.floor(new Date().getMonth() / 3) + 1);
+  const p = ReportFigures.reportPeriod(new Date());
+  const q = viewYear === p.year ? p.quarter : viewYear < p.year ? 4 : 1;
   document.getElementById('shBody').innerHTML = '<p class="sub">Loading…</p>';
   document.getElementById('shOverlay').style.display = 'flex';
   let r;
@@ -330,7 +359,7 @@ async function openShared(goalId) {
 
   const tally = r.kpis.map(k => `<tr>
       <td>${esc(k.description)}</td><td class="mono">${esc(k.unit || '')}</td>
-      <td class="mono" style="text-align:right;">${k.own === null ? '—' : k.own.toLocaleString()}</td>
+      <td class="mono" style="text-align:right;">${k.own === null ? '—' : esc(sharedVal(k.own, k))}</td>
       <td class="mono" style="text-align:right;"><b>${k.summable ? (k.total === null ? '—' : k.total.toLocaleString()) : '<span class="sub">not added up</span>'}</b></td>
     </tr>`).join('');
 
@@ -339,7 +368,7 @@ async function openShared(goalId) {
     <div style="border:1px solid var(--rule); border-radius:8px; padding:10px 12px; margin-bottom:8px;">
       <div style="display:flex; gap:8px; align-items:baseline; flex-wrap:wrap;">
         <b>${esc(p.name)}</b>
-        ${p.values.map((v, i) => v === null ? '' : `<span class="badge badge-info">${esc(r.kpis[i].description)}: ${v.toLocaleString()}</span>`).join('')}
+        ${p.values.map((v, i) => v === null ? '' : `<span class="badge badge-info">${esc(r.kpis[i].description)}: ${esc(sharedVal(v, r.kpis[i]))}</span>`).join('')}
         ${p.submitted ? '<span class="badge badge-done">quarter submitted</span>' : '<span class="badge badge-attention">not submitted yet</span>'}
       </div>
       ${p.activities.length ? `<table style="margin-top:8px;">

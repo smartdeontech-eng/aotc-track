@@ -24,7 +24,6 @@ function me(req) {
   const u = db.findById('users', req.user.id) || {};
   return { role: u.role, permissions: u.permissions || [], name: u.name || 'Unknown', id: req.user.id };
 }
-const sameTarget = (a, b) => JSON.stringify(a || {}) === JSON.stringify(b || {});
 
 // Everyone who should be told a request is waiting.
 function approversFor(name) {
@@ -47,13 +46,13 @@ router.post('/', requireAuth, (req, res) => {
   if (!k.isLocked(rec)) return res.status(400).json({ error: `That ${k.label.toLowerCase()} is not locked — you can edit it directly.` });
 
   const dup = db.findAll('unlock_requests', r => r.kind === name && r.status === 'pending')
-    .find(r => sameTarget(r.target, target));
+    .find(r => (k.find(r.target || {}) || {}).id === rec.id); // the same thing, however each asker described it
   if (dup) return res.status(409).json({ error: 'Someone has already asked for this one. It is waiting to be decided.' });
 
   const u = me(req);
   const row = db.insert('unlock_requests', {
     kind: name, target, reason,
-    label: k.describe(target),
+    label: k.describe(target, rec),
     requestedBy: u.name, requestedById: u.id,
     status: 'pending', createdAt: new Date().toISOString(),
   });

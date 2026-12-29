@@ -57,7 +57,11 @@ function sessionPart(req, needs, week) {
       }
     });
 
-    // Sundays coming up: who is on duty.
+  }
+
+  // Sundays coming up: who is on duty. Not a Session paper, so everyone who
+  // sees the whole congregation has it.
+  if (view || perms(req).includes('congregation.view') || perms(req).includes('congregation.manage')) {
     for (let i = 0; i <= 7; i += 1) {
       const key = dayKeyPlus(i);
       const special = specialOn(key);

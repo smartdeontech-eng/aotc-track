@@ -7,6 +7,9 @@ const { requireAuth } = require('../middleware/auth');
 const { userEntity, canViewAll } = require('../utils/scope');
 const { sortGroups } = require('../utils/groupOrder');
 const serviceDays = require('../utils/serviceDays');
+const { figuresFor } = require('../utils/goalRollup');
+const { submissionRow, isIn } = require('../utils/reportPeriod');
+const RF = require('../public/js/report-figures');
 
 router.get('/dashboard', requireAuth, (req, res) => {
   const now = new Date();
@@ -40,22 +43,18 @@ router.get('/dashboard', requireAuth, (req, res) => {
     const rec = db.findById(ent.type === 'committee' ? 'committees' : 'groups', Number(ent.id));
     const code = rec ? rec.code : null;
     const goals = db.findAll('goals', g => g.year === year && g.ownerCode === code);
-    const entries = db.findAll('kpi_entries', e => e.year === year);
+    const F = figuresFor(year);
     const kpiProgress = [];
     goals.forEach(g => (g.kpis || []).forEach((k, i) => {
       if (typeof k.target !== 'number' || !k.target) return;
-      let ytd = 0;
-      for (let q = 1; q <= quarter; q++) {
-        const e = entries.find(x => x.goalId === g.id && x.quarter === q);
-        const v = e && e.values ? Number(e.values[i]) : NaN;
-        if (!isNaN(v)) ytd += v;
-      }
-      if ((k.unit || '') === '%') return;
+      if (RF.isPercent(k.unit) || RF.isDate(k.unit)) return;
+      // The figures the report prints; an average is averaged, not added up.
+      const ytd = RF.yearFigure(k, [1, 2, 3, 4].slice(0, quarter).map(q => F.value(g, i, q))) || 0;
       kpiProgress.push({ code: g.code, kpi: k.description, target: k.target, ytd, pct: Math.min(100, Math.round(ytd / k.target * 100)) });
     }));
     const submissions = [1, 2, 3, 4].map(q => ({
       quarter: q,
-      submitted: !!db.findOne('submissions', s => s.year === year && s.quarter === q && s.entityType === ent.type && Number(s.entityId) === Number(ent.id) && s.status === 'submitted'),
+      submitted: isIn(submissionRow(year, q, ent.type, ent.id)),
     }));
     // group's own attendance trend
     let groupTrend = [];
@@ -74,7 +73,8 @@ router.get('/dashboard', requireAuth, (req, res) => {
   ];
   const board = entities.map(ent => ({
     name: ent.name, code: ent.code, type: ent.type,
-    submitted: !!db.findOne('submissions', s => s.year === year && s.quarter === quarter && s.entityType === ent.type && Number(s.entityId) === Number(ent.id) && s.status === 'submitted'),
+    // Reopened for changes is not in: same as the submission board.
+    submitted: isIn(submissionRow(year, quarter, ent.type, ent.id)),
   }));
   const fund = (() => {
     const meta = db.findOne('fundraising_meta', m => m.year === year) || {};

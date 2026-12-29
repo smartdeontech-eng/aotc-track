@@ -40,7 +40,7 @@ ProtectSystem=strict
 ProtectHome=true
 # The app only ever needs to write inside these — everything else under
 # ProtectSystem=strict is read-only to the process even if it's compromised.
-ReadWritePaths=/opt/aotc-track/data /opt/aotc-track/backups /opt/aotc-track/public/uploads /opt/aotc-track/public/img /opt/aotc-track/minutes /opt/aotc-track/generated /opt/aotc-track/marriage-files
+ReadWritePaths=/opt/aotc-track/data /opt/aotc-track/backups /opt/aotc-track/public/uploads /opt/aotc-track/public/img /opt/aotc-track/minutes /opt/aotc-track/generated /opt/aotc-track/marriage-files /opt/aotc-track/document-files
 
 [Install]
 WantedBy=multi-user.target

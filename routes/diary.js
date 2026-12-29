@@ -31,6 +31,7 @@ const { requireAuth } = require('../middleware/auth');
 const { logActivity } = require('../utils/activityLog');
 const { actor } = require('../utils/scope');
 const { toDayKey } = require('../utils/dates');
+const { isDay } = require('../utils/serviceDays');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -50,23 +51,30 @@ const KINDS = {
 const ENTERABLE = ['programme', 'preaching', 'funeral', 'wedding', 'traditional', 'thanksgiving', 'other'];
 
 const clean = (v, max = 300) => String(v == null ? '' : v).trim().slice(0, max);
-const day = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
+const day = v => (isDay(String(v || '')) ? String(v) : ''); // a real calendar day, or nothing
 const userOf = req => db.findById('users', req.user.id) || {};
 function canManage(req) {
   if (['admin', 'localadmin'].includes(req.user.role)) return true;
   const p = userOf(req).permissions || [];
   return ['diary.manage', 'approvals.manage', 'correspondence.intake'].some(k => p.includes(k));
 }
-function canViewSession(req) {
-  if (['admin', 'localadmin', 'minister'].includes(req.user.role)) return true;
-  const p = userOf(req).permissions || [];
-  return ['approvals.manage', 'session.manage', 'congregation.view'].some(k => p.includes(k));
-}
+const canViewSession = req => require('../utils/scope').canReadSession(userOf(req));
 const todayKey = () => toDayKey(new Date());
 const plus = (key, n) => { const d = new Date(`${key}T12:00:00`); d.setDate(d.getDate() + n); return toDayKey(d); };
 
 let clockFn = null;
 const clock = v => { try { clockFn = clockFn || require('../public/js/visitors-text.js').clock; return clockFn(v); } catch (e) { return clean(v, 20); } };
+
+// Minutes since midnight for a time as it is written ("9 am", "10:30 am",
+// "18:30"), so the day reads in order; no time comes first.
+function minutesOf(t) {
+  const s = String(t || '').toLowerCase().replace(/\./g, ':').trim();
+  if (/^(12\s*)?noon/.test(s)) return 720;
+  const m = /^(\d{1,2})(?::(\d{2}))?:?\s*([ap])?/.exec(s);
+  if (!m) return -1;
+  const hour = m[3] ? (Number(m[1]) % 12) + (m[3] === 'p' ? 12 : 0) : Number(m[1]);
+  return hour * 60 + Number(m[2] || 0);
+}
 
 // ---- Items that come from elsewhere in the app --------------------------------
 function autoItems(req, from, to) {
@@ -82,7 +90,13 @@ function autoItems(req, from, to) {
   });
   // Committee, group and congregation meetings that are not cancelled.
   // A special meeting shows once its invitations are approved (Dec 2026).
-  db.findAll('meetings', m => m.status !== 'cancelled' && inRange(m.date) && !(m.kind === 'special' && m.inviteStatus !== 'approved')).forEach(m => {
+  // A Session meeting put on the Meetings page is the same sitting as its
+  // minutes, listed above: once is enough.
+  const sittings = new Set(db.findAll('minutes_docs', d => (d.kind === 'session' || !d.kind) && d.date).map(d => Number(d.id)));
+  db.findAll('meetings', m => m.status !== 'cancelled' && !(m.sessionMinutesId && sittings.has(Number(m.sessionMinutesId))) && !(m.kind === 'special' && m.inviteStatus !== 'approved' && !m.inviteBefore)).forEach(rec => {
+    // A change waiting for approval: the diary keeps what was approved till then.
+    const m = rec.kind === 'special' && rec.inviteBefore ? { ...rec, ...rec.inviteBefore } : rec;
+    if (!inRange(m.date)) return;
     out.push({ key: `meeting:${m.id}`, kind: 'meeting', date: m.date, time: m.time ? clock(clean(m.time, 20)) : '', venue: clean(m.venueName, 160),
       title: m.entityName ? `${m.entityName} — ${m.title || 'Meeting'}` : (m.title || 'Meeting'), source: 'meeting', href: '/meetings.html' });
   });
@@ -176,7 +190,7 @@ router.get('/', requireAuth, (req, res) => {
   const to = day(req.query.to) || plus(todayKey(), 62);
   if (to < from) return res.status(400).json({ error: 'The end of the range is before its start.' });
   const items = [...autoItems(req, from, to), ...enteredItems(req, from, to)]
-    .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+    .sort((a, b) => a.date.localeCompare(b.date) || minutesOf(a.time) - minutesOf(b.time));
   const manage = canManage(req);
   res.json({ from, to, items, kinds: KINDS, canManage: manage, suggestions: manage ? suggestions(req).length : 0 });
 });
@@ -197,7 +211,8 @@ function entryFrom(body) {
 router.post('/', requireAuth, (req, res) => {
   if (!canManage(req)) return res.status(403).json({ error: 'Only those who keep the Church Diary can add to it.' });
   const e = entryFrom(req.body || {});
-  if (!e.date) return res.status(400).json({ error: 'Give the date.' });
+  if (!e.date) return res.status(400).json({ error: (req.body || {}).date ? 'That date does not exist.' : 'Give the date.' });
+  if ((req.body || {}).endDate && !e.endDate) return res.status(400).json({ error: 'The last day is not a real date.' });
   if (!e.title && e.kind !== 'preaching') return res.status(400).json({ error: 'Say what it is.' });
   if (e.endDate && e.endDate < e.date) return res.status(400).json({ error: 'The last day is before the first.' });
   const fromKey = clean(req.body.fromKey, 80);
@@ -213,7 +228,9 @@ router.put('/:id', requireAuth, (req, res) => {
   const rec = db.findById('diary_entries', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'That entry is not on the diary.' });
   const e = entryFrom({ ...rec, ...(req.body || {}) });
-  if (!e.date) return res.status(400).json({ error: 'Give the date.' });
+  if (!e.date) return res.status(400).json({ error: (req.body || {}).date ? 'That date does not exist.' : 'Give the date.' });
+  if ((req.body || {}).endDate && !e.endDate) return res.status(400).json({ error: 'The last day is not a real date.' });
+  if (!e.title && e.kind !== 'preaching') return res.status(400).json({ error: 'Say what it is.' });
   if (e.endDate && e.endDate < e.date) return res.status(400).json({ error: 'The last day is before the first.' });
   const up = db.update('diary_entries', rec.id, { ...e, changedBy: actor(req).userName, changedAt: new Date().toISOString() });
   logActivity({ ...actor(req), action: 'Changed a Church Diary entry', entityType: 'diary', entityId: rec.id, entityLabel: `${e.date} ${e.title}`.slice(0, 80) });

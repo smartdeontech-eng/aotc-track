@@ -423,7 +423,7 @@ function render() {
       editingId = m ? m.id : null;
       $('memTitle').textContent = m ? 'Edit member' : (asCoOption ? 'Co-opt onto the Session' : 'Add member');
       $('memForm').reset();
-      $('mOfficeFrom').value = '';
+      $('mOfficeFrom').value = ''; officeFromByHand = false;
       $('mName').value = m ? m.name : '';
       formTitles = m ? orderTitles(m.titles || []) : [];
       renderFormTitles();
@@ -483,13 +483,21 @@ function render() {
       officeNote();
     });
     // Only a unique office that someone already holds is a succession; taking a
-    // vacant office, or one of several Catechist seats, needs no date.
+    // vacant office, or one of several Catechist seats, needs no date. Today is
+    // offered only when it passes to somebody else: for the person who already
+    // holds it the box stays empty, and empty keeps the date on record.
+    let officeFromByHand = false;
     function syncOfficeFrom() {
       const o = offices.find(x => x.key === $('mOffice').value);
       const held = !!(o && o.unique && (o.holders || []).length);
+      const same = held && editingId != null && o.holders.some(h => String(h.id) === String(editingId));
       $('mOfficeFromField').style.display = held ? '' : 'none';
-      if (held && !$('mOfficeFrom').value) $('mOfficeFrom').value = todayInputValue();
+      $('mOfficeFromNote').textContent = same
+        ? 'Leave this empty to keep the date already recorded. Fill it in only to correct that date.'
+        : 'The induction or election date. Anything dated before it keeps the previous holder\u2019s name.';
+      if (!officeFromByHand) $('mOfficeFrom').value = held && !same ? todayInputValue() : '';
     }
+    $('mOfficeFrom').addEventListener('input', () => { officeFromByHand = true; });
     $('mOffice').addEventListener('change', syncOfficeFrom);
     $('mCoOpted').addEventListener('change', e => { $('coFields').style.display = e.target.checked ? '' : 'none'; });
     $('addBtn').addEventListener('click', () => openForm(null, false));

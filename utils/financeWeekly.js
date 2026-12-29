@@ -102,6 +102,8 @@ function num(v) {
   const n = Number(String(v).replace(/[, ]/g, ''));
   return Number.isFinite(n) ? n : 0;
 }
+// An amount of money as it is stored: whole pesewas.
+function money2(v) { return Math.round(num(v) * 100) / 100; }
 function quarterOf(dateStr) {
   const m = Number(String(dateStr).slice(5, 7));
   return Math.floor((m - 1) / 3) + 1;
@@ -168,7 +170,7 @@ function cleanProgrammes(input, sunday) {
     name: String((p && p.name) || '').trim().slice(0, 120),
     diaryKey: String((p && p.diaryKey) || '').slice(0, 60),
     days: (Array.isArray(p && p.days) ? p.days : []).filter(d => d && allowed.has(String(d.date)))
-      .map(d => ({ date: String(d.date), amount: Math.max(0, num(d.amount)) }))
+      .map(d => ({ date: String(d.date), amount: Math.max(0, money2(d.amount)) }))
       .filter((d, i, all) => all.findIndex(x => x.date === d.date) === i)
       .sort((a, b) => a.date.localeCompare(b.date)),
   })).filter(p => p.name || p.days.some(d => d.amount));
@@ -506,7 +508,7 @@ function applyToQuarter(year, quarter) {
 
 module.exports = {
   FEED_TARGETS, DEFAULT_LINES, EARMARKED_KEYS, GOAL_FEEDS,
-  lines, num, quarterOf, yearOf, receiptsTotal, validate, isAnnounced,
+  lines, num, money2, quarterOf, yearOf, receiptsTotal, validate, isAnnounced,
   PROGRAMME_LINE, programmesTotal, programmeTotal, cleanProgrammes, weekDays, daysLabel, programmeLabel,
   quarterSummary, sundaysInQuarter, sundaysInYear, announcementText, money, applyToQuarter, totals,
   MEMBER_CATEGORIES, DEFAULT_BASIS, config, saveConfig, membersOnRoll, perMember, overrideFor, setOverride,

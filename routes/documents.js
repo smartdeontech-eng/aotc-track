@@ -5,7 +5,8 @@
 // Resolution order for a user's effective level on a document:
 //   1. Admin tier (admin / localadmin)            → manage (always)
 //   2. The uploader, on their own document        → manage
-//   3. Explicit per-USER override on the document → that level
+//   3. Explicit per-USER override on the document → that level. It is about the
+//      PERSON: "none" on any of their linked accounts wins, else the best given
 //   4. Per-ROLE override on the document          → that level
 //   5. The document's "everyone" default          → that level (default: view)
 // Uploading requires the docs.upload permission (or admin tier). Setting who
@@ -72,7 +73,7 @@ const upload = multer({
 });
 
 // ---- Helpers ----
-const { actor } = require('../utils/scope');
+const { actor, personGroup } = require('../utils/scope');
 function isElevated(req) {
   return ['admin', 'localadmin'].includes(req.user.role);
 }
@@ -81,23 +82,26 @@ function canUpload(req) {
   const u = db.findById('users', req.user.id) || {};
   return (u.permissions || []).includes('docs.upload');
 }
-function effectiveLevel(req, doc) {
-  if (isElevated(req)) return 'manage';
-  if (doc.uploadedBy && doc.uploadedBy.userId === req.user.id && canUpload(req)) return 'manage';
-  const acc = doc.access || {};
-  const userOverride = (acc.users || {})[String(req.user.id)];
-  if (validLevel(userOverride)) return userOverride;
-  const roleOverride = (acc.roles || {})[req.user.role];
-  if (validLevel(roleOverride)) return roleOverride;
-  return validLevel(acc.everyone) ? acc.everyone : 'view';
+// The override set for a person, over all their linked accounts (`mine`). Set on
+// one account only, it used to be got round by switching workspace.
+function personOverride(acc, mine) {
+  const set = mine.map(u => (acc.users || {})[String(u.id)]).filter(validLevel);
+  if (set.includes('none')) return 'none';
+  return set.sort((a, b) => rank(b) - rank(a))[0];
 }
-// Same resolution as effectiveLevel, but from a stored user record — used to
-// work out who should be NOTIFIED about a document (no request involved).
-function levelForUserRecord(u, doc) {
+function effectiveLevel(req, doc) {
+  if (!req.docUser) { // once per request: the list asks for every document
+    req.docUser = db.findById('users', req.user.id) || { id: req.user.id, role: req.user.role };
+    req.docPerson = personGroup(req.docUser);
+  }
+  return levelForUserRecord(req.docUser, doc, req.docPerson);
+}
+// Also used on its own to work out who should be NOTIFIED about a document.
+function levelForUserRecord(u, doc, mine) {
   if (['admin', 'localadmin'].includes(u.role)) return 'manage';
   if (doc.uploadedBy && doc.uploadedBy.userId === u.id && (u.permissions || []).includes('docs.upload')) return 'manage';
   const acc = doc.access || {};
-  const userOverride = (acc.users || {})[String(u.id)];
+  const userOverride = personOverride(acc, mine);
   if (validLevel(userOverride)) return userOverride;
   const roleOverride = (acc.roles || {})[u.role];
   if (validLevel(roleOverride)) return roleOverride;
@@ -108,7 +112,8 @@ function levelForUserRecord(u, doc) {
 // (except the uploader themselves). Never blocks the upload.
 function notifyDocumentShared(rec, who) {
   try {
-    const ids = activeUsers(u => u.id !== who.userId && rank(levelForUserRecord(u, rec)) >= rank('view'))
+    const all = db.readAll('users');
+    const ids = activeUsers(u => u.id !== who.userId && rank(levelForUserRecord(u, rec, personGroup(u, all))) >= rank('view'))
       .map(u => u.id);
     push.sendPushToUsers(ids, {
       title: 'New document in ShareHub',

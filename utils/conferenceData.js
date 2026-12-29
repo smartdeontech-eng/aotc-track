@@ -3,6 +3,7 @@
 // narratives (performance + way forward), auto "Meeting Reporting Deadlines"
 // from submission timestamps, annual achievements/challenges, emerging focus.
 const db = require('./db');
+const { figuresFor } = require('./goalRollup');
 
 function assembleConference({ year, entityType, entityId }) {
   year = Number(year); entityId = Number(entityId);
@@ -12,24 +13,23 @@ function assembleConference({ year, entityType, entityId }) {
   const code = entity.code;
 
   const goals = db.findAll('goals', g => g.year === year && g.ownerCode === code);
-  const entries = db.findAll('kpi_entries', e => e.year === year);
   const members = db.findAll('members', m => m.entityType === entityType && Number(m.entityId) === entityId);
   const notes = db.findOne('conference_notes', n => n.year === year && n.entityType === entityType && Number(n.entityId) === entityId) || {};
   const q4narr = db.findOne('narratives', n => n.year === year && n.quarter === 4 && n.entityType === entityType && Number(n.entityId) === entityId) || {};
 
-  const valueFor = (goalId, q, idx) => {
-    const e = entries.find(x => x.goalId === goalId && x.quarter === q);
-    const v = e && e.values ? e.values[idx] : null;
-    return v === undefined ? null : v;
-  };
+  const F = figuresFor(year);
   const kpiTable = [];
   goals.forEach(g => (g.kpis || []).forEach((k, i) => {
     kpiTable.push({
       code: i === 0 ? g.code : '', goal: i === 0 ? g.description : '',
       kpi: k.description, unit: k.unit || '', prevActual: k.prevActual, target: k.target,
-      quarters: [1, 2, 3, 4].map(q => valueFor(g.id, q, i)),
+      quarters: [1, 2, 3, 4].map(q => F.value(g, i, q)),
     });
   }));
+
+  const HP = require('./harvestPlan');
+  const harvest = HP.isHarvestCommittee(entityType, entity) ? HP.yearForReport(year) : null;
+  if (harvest) HP.addKpiRow(kpiTable, goals, harvest.kpi);
 
   // Auto: reporting deadlines met? (submission by 5th of month after quarter)
   const deadlines = [1, 2, 3, 4].map(q => {
@@ -71,7 +71,7 @@ function assembleConference({ year, entityType, entityId }) {
   return {
     year, entityType, entityId, isCommittee,
     entity: { code, name: entity.name, signatories: entity.signatories || {} },
-    members, kpiTable, goalSections, deadlineText,
+    harvest, members, kpiTable, goalSections, deadlineText,
     preamble: notes.preamble || q4narr.preamble || '',
     achievements: notes.achievements || '',
     challenges: notes.challenges || '',

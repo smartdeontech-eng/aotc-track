@@ -1012,7 +1012,12 @@ const NAV_ITEMS = [
   { href: '/index.html', label: 'Home', icon: 'M3 12l9-9 9 9M5 10v10a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V10' },
   { section: 'Plan & Report', href: '/goals.html', label: 'Goals & KPIs', icon: 'M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4L12 14.01l-3-3' },
   { section: 'Plan & Report', href: '/planning.html', label: 'Annual Plan', icon: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01' },
-  { section: 'Plan & Report', href: '/entry.html', label: 'Quarterly Entry', icon: 'M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z' },
+  // `when` states the server's own rule where a permission alone does not (Dec 2026).
+  // Quarterly Entry opens for an account with a committee or group, or one that
+  // may work on any of them (routes/entry.js resolveEntity); Check-in for the
+  // Clerk and admins (services), or a group's own account that records attendance
+  // (routes/checkin.js canScan). Everyone else was offered a page of refusals.
+  { section: 'Plan & Report', href: '/entry.html', label: 'Quarterly Entry', when: u => isElevated(u) || ['approvals.manage', 'congregation.manage'].some(p => (u.permissions || []).includes(p)) || (!!u.entity && ['committee', 'group'].includes(u.entity.type)), icon: 'M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z' },
   { section: 'Plan & Report', href: '/reports.html', label: 'Reports', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8' },
   { section: 'Committees & Groups', href: '/committees.html', label: 'Committees', entityTypes: ['committee'], scopedLabel: 'My Committee', icon: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
   { section: 'Committees & Groups', href: '/groups.html', label: 'Groups', entityTypes: ['group'], scopedLabel: 'My Group', icon: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' },
@@ -1020,18 +1025,18 @@ const NAV_ITEMS = [
   { section: 'Meetings & Attendance', href: '/diary.html', label: 'Church Diary', icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 14h2M14 14h2M8 18h2' },
   { section: 'Meetings & Attendance', href: '/meetings.html', label: 'Meetings', icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z' },
   { section: 'Meetings & Attendance', href: '/attendance.html', label: 'Attendance', entityTypes: ['group'], anyPerm: ['attendance.cs', 'attendance.jy', 'attendance.main', 'approvals.manage'], icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11' },
-  { section: 'Meetings & Attendance', href: '/checkin.html', label: 'Check-in', entityTypes: ['group'], icon: 'M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10' },
+  { section: 'Meetings & Attendance', href: '/checkin.html', label: 'Check-in', when: u => isElevated(u) || (u.permissions || []).includes('approvals.manage') || (!!u.entity && u.entity.type === 'group' && (u.permissions || []).includes('attendance.manage')), icon: 'M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10' },
   { section: 'Elections', href: '/elections.html', label: 'Group Elections', anyPerm: ['elections.manage', 'approvals.manage'], icon: 'M9 12l2 2 4-4M5 7h14l-1 13H6L5 7zM8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' },
   // Shown to named polling officers (pollOfficer from /auth/me) and the election officer.
   { section: 'Elections', href: '/poll-desk.html', label: 'Polling Desk', pollDesk: true, icon: 'M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6' },
-  { section: 'The Session', href: '/session-meetings.html', label: 'Session Meetings', anyPerm: ['approvals.manage', 'session.manage', 'congregation.view'], icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z' },
-  { section: 'The Session', href: '/session-composition.html', label: 'Session Composition', anyPerm: ['approvals.manage', 'session.manage', 'congregation.view'], icon: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
-  { section: 'The Session', href: '/session-matters.html', label: 'Outstanding Matters', anyPerm: ['approvals.manage', 'session.manage', 'congregation.view'], icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11' },
+  { section: 'The Session', href: '/session-meetings.html', label: 'Session Meetings', when: u => !!u.sessionView, icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z' },
+  { section: 'The Session', href: '/session-composition.html', label: 'Session Composition', when: u => !!u.sessionView, icon: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
+  { section: 'The Session', href: '/session-matters.html', label: 'Outstanding Matters', when: u => !!u.sessionView, icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11' },
   { section: 'The Session', href: '/correspondence.html', label: 'Correspondence Inbox', anyPerm: ['approvals.manage', 'session.manage', 'correspondence.intake'], icon: 'M4 4h16v16H4zM4 13h4l2 3h4l2-3h4' },
-  { section: 'The Session', href: '/minutes.html', label: 'Session Minutes', anyPerm: ['approvals.manage', 'session.manage', 'congregation.view'], icon: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z' },
+  { section: 'The Session', href: '/minutes.html', label: 'Session Minutes', when: u => !!u.sessionView, icon: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z' },
   { section: 'Ministry', href: '/visitors.html', label: 'Visitors & New Members', perm: 'visitors.manage', icon: 'M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M8.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM20 8v6M23 11h-6' },
   { section: 'Ministry', href: '/counselling.html', label: 'Counselling', perm: 'counselling.manage', icon: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z' },
-  { section: 'Ministry', href: '/marriage.html', label: 'Intended Marriages', perm: 'counselling.manage', icon: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z' },
+  { section: 'Ministry', href: '/marriage.html', label: 'Intended Marriages', anyPerm: ['counselling.manage', 'approvals.manage'], icon: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z' },
   { section: 'Money', href: '/finance-weekly.html', label: 'Weekly Finance', anyPerm: ['finance.weekly', 'finance.weekly.confirm', 'finance.quarterly', 'approvals.manage'], icon: 'M3 3v18h18M7 14l4-4 3 3 5-6' },
   { section: 'Money', href: '/fundraising.html', label: 'Harvest & Fundraising', anyPerm: ['fundraising.manage', 'fundraising.verify', 'fundraising.approve', 'finance.quarterly'], icon: 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' },
   { section: 'ShareHub', href: '/documents.html', label: 'ShareHub', icon: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12' },
@@ -1081,6 +1086,7 @@ function visibleNavItems(user) {
   const scopedType = user.entity && user.entity.type !== 'congregation' ? user.entity.type : null;
   return NAV_ITEMS.filter(item => {
     if (item.adminOnly && user.role !== 'admin') return false;
+    if (item.when) return item.when(user);
     if (item.pollDesk) return !!user.pollOfficer || isElevated(user) || (user.permissions || []).includes('elections.manage');
     // A matching anyPerm grant shows the page even for scoped accounts of a
     // different entity type (e.g. a committee-scoped CS recorder still gets
@@ -1156,6 +1162,7 @@ const WS_ROLE_SHORT = {
 const WS_ICON = {
   committee: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
   group: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
+  session: 'M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6',
 };
 
 // Turn raw workspaces from /auth/me into display rows (resolved name + code),
@@ -1171,6 +1178,7 @@ async function resolveWorkspaces(user) {
   ]);
   const nameOf = ent => {
     if (!ent || ent.type === 'congregation') return { name: 'Congregation-wide', code: '' };
+    if (ent.type === 'session') return { name: 'The Session', code: '' };
     const rec = (ent.type === 'committee' ? coms : grps).find(x => x.id === Number(ent.id));
     if (rec) return { name: rec.name, code: rec.code || '' };
     // Fallback if the name can't be resolved: at least say which kind it is.
@@ -1190,10 +1198,11 @@ async function switchWorkspace(id, destHref) {
 }
 
 function workspaceSwitcherHtml(ws, id) {
-  const opt = w => `<option value="${w.id}" ${w.active ? 'selected' : ''}>${esc(w.name)}${w.role && WS_ROLE_SHORT[w.role] ? ' · ' + WS_ROLE_SHORT[w.role] : ''}</option>`;
+  const opt = w => `<option value="${w.id}" ${w.active ? 'selected' : ''}>${esc(w.name)}${w.role && WS_ROLE_SHORT[w.role] ? ' · ' + WS_ROLE_SHORT[w.role] : ''}${w.unread ? ` (${w.unread} new)` : ''}</option>`;
   const coms = ws.filter(w => w.entity && w.entity.type === 'committee');
   const grps = ws.filter(w => w.entity && w.entity.type === 'group');
-  const other = ws.filter(w => !w.entity || w.entity.type === 'congregation');
+  // The Session, congregation-wide, and any kind added later: never left out.
+  const other = ws.filter(w => !w.entity || !['committee', 'group'].includes(w.entity.type));
   let inner = '';
   if (coms.length) inner += `<optgroup label="Committees">${coms.map(opt).join('')}</optgroup>`;
   if (grps.length) inner += `<optgroup label="Groups">${grps.map(opt).join('')}</optgroup>`;
@@ -1213,7 +1222,8 @@ function workspaceNavHtml(ws, activeHref) {
     ).join('');
     return out;
   };
-  return section(ws.filter(w => w.entity && w.entity.type === 'committee'), 'My Committee', '/committees.html')
+  return section(ws.filter(w => w.entity && w.entity.type === 'session'), 'My Session', '/session-meetings.html')
+       + section(ws.filter(w => w.entity && w.entity.type === 'committee'), 'My Committee', '/committees.html')
        + section(ws.filter(w => w.entity && w.entity.type === 'group'), 'My Group', '/groups.html');
 }
 
@@ -1414,26 +1424,11 @@ function initMemberPhotoField() {
   rm.onclick = () => { _memberPhoto = ''; img.style.display = 'none'; img.removeAttribute('src'); rm.style.display = 'none'; };
 }
 
-// Fetch & open a committee/group's member QR-card sheet (cookie-auth), with a
-// download fallback if the pop-up is blocked and a clean toast on any error.
-async function printMemberCards(entityType, entityId, name) {
-  try {
-    const res = await fetch(`/api/checkin/cards.pdf?entityType=${entityType}&entityId=${entityId}`, { credentials: 'same-origin' });
-    if (!res.ok) {
-      let msg = 'Could not generate member cards.';
-      try { msg = (await res.json()).error || msg; } catch (e) {}
-      throw new Error(msg);
-    }
-    const url = URL.createObjectURL(await res.blob());
-    const win = window.open(url, '_blank');
-    if (!win) {
-      const a = document.createElement('a');
-      a.href = url; a.download = `${(name || 'members').replace(/\s+/g, '_')}_QR_cards.pdf`;
-      document.body.appendChild(a); a.click(); a.remove();
-    }
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    toast(`QR cards ready${name ? ' for ' + name : ''}.`);
-  } catch (e) { toast(e.message, true); }
+// Open a committee/group's member QR-card sheet in the app's document viewer.
+// The viewer fetches the address itself (and shows a refusal as text), so it is
+// given the address, never a blob: made here — that one it could not fetch.
+function printMemberCards(entityType, entityId, name) {
+  window.openDocViewer(`/api/checkin/cards.pdf?entityType=${entityType}&entityId=${entityId}`, `Member cards${name ? ' — ' + name : ''}`);
 }
 
 // Which sidebar sections this person has folded away, kept in this browser.
@@ -1572,6 +1567,15 @@ function addPageBack() {
   main.insertBefore(b, main.firstChild);
 }
 
+function showUnreachable() {
+  if (document.getElementById('unreachable')) return;
+  const el = document.createElement('div');
+  el.id = 'unreachable'; el.className = 'unreachable'; el.setAttribute('role', 'alert');
+  el.innerHTML = '<div class="card"><h2>Could not reach the server</h2><p class="sub">Check your connection. You are still signed in.</p><button type="button" class="btn btn-primary">Try again</button></div>';
+  el.querySelector('button').addEventListener('click', () => location.reload());
+  document.body.appendChild(el);
+}
+
 async function requireAuthAndRenderShell(activeHref) {
   // A page that does not say which it is (the dashboard) is the page it is on,
   // so Home is lit in the sidebar and on the phone's tab bar.
@@ -1580,7 +1584,10 @@ async function requireAuthAndRenderShell(activeHref) {
   try {
     user = await api('/auth/me');
   } catch (e) {
-    window.location.href = '/login.html';
+    // Only "not signed in" goes to the sign-in page. A server that is restarting
+    // or a lost connection used to look like being signed out.
+    if (e.status === 401) window.location.href = '/login.html';
+    else showUnreachable();
     return null;
   }
 
@@ -1643,7 +1650,7 @@ async function requireAuthAndRenderShell(activeHref) {
         <span class="theme-toggle-label">Refresh page</span>
       </button>
       <div class="user-box">
-        <div class="u-name">${user.name}</div>
+        <div class="u-name">${esc(user.name)}</div>
         <div class="role-tag">${esc(roleLabel(user.role))}</div>
         <div class="entity-tag" id="entityTag"></div>
         <button class="logout-btn" onclick="logout()">Log out</button>
@@ -1692,7 +1699,10 @@ async function requireAuthAndRenderShell(activeHref) {
   window.currentPaletteUser = user;
   // AOTC Track: resolve the user's committee/group so every page can show it.
   window.myEntity = null;
-  if (user.entity && user.entity.type && user.entity.type !== 'congregation') {
+  if (user.entity && user.entity.type === 'session') {
+    const tag = document.getElementById('entityTag');
+    if (tag) tag.textContent = 'The Session';
+  } else if (user.entity && user.entity.type && user.entity.type !== 'congregation') {
     try {
       const list = await api(user.entity.type === 'committee' ? '/setup/committees' : '/setup/groups');
       const rec = list.find(x => x.id === Number(user.entity.id));
@@ -2196,7 +2206,17 @@ function confirmTypedDelete(opts) {
 }
 
 async function logout() {
-  await api('/auth/logout', { method: 'POST' });
+  // Say which device this is, so it stops getting this person's notifications.
+  // Never wait long for it: logging out has to work whatever the browser says.
+  const endpoint = await Promise.race([
+    (async () => {
+      const reg = 'serviceWorker' in navigator && await navigator.serviceWorker.getRegistration();
+      const sub = reg && reg.pushManager && await reg.pushManager.getSubscription();
+      return sub ? sub.endpoint : '';
+    })().catch(() => ''),
+    new Promise(r => setTimeout(() => r(''), 1500)),
+  ]);
+  await api('/auth/logout', { method: 'POST', body: { pushEndpoint: endpoint } });
   window.location.href = '/login.html';
 }
 
@@ -2752,6 +2772,8 @@ document.addEventListener('DOMContentLoaded', () => {
     part('image').classList.remove('btn-primary'); part('image').classList.add('btn-secondary');
     part('image').disabled = false;
     part('share').style.display = 'none';
+    // viewOnly: a document this person may read but not keep (ShareHub).
+    part('download').style.display = opts.viewOnly ? 'none' : '';
     el.style.display = 'flex';
     document.body.style.overflow = 'hidden';
     history.pushState({ docViewer: true }, '');
@@ -2770,7 +2792,7 @@ document.addEventListener('DOMContentLoaded', () => {
       mine.name = fileNameFrom(res, url, type.includes('pdf') ? 'document.pdf' : 'document');
       if (!title) part('title').textContent = mine.title = mine.name;
       const f = new File([blob], mine.name, { type: blob.type });
-      if (navigator.canShare && navigator.canShare({ files: [f] })) part('share').style.display = '';
+      if (!opts.viewOnly && navigator.canShare && navigator.canShare({ files: [f] })) part('share').style.display = '';
 
       if (type.startsWith('image/')) {
         const img = document.createElement('img');
@@ -2789,7 +2811,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (current !== mine) return;
       mine.pdf = pdf;
       part('pages').innerHTML = '';
-      part('image').style.display = '';
+      if (!opts.viewOnly) part('image').style.display = '';
       // The message to go with the picture (the agenda for WhatsApp), shown
       // above it and editable before sharing.
       if (mine.textUrl) {

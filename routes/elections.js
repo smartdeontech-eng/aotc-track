@@ -78,8 +78,9 @@ function settingsFrom(body) {
   if (body.title !== undefined) out.title = String(body.title || '').trim().slice(0, 120);
   if (body.smsTitle !== undefined) out.smsTitle = String(body.smsTitle || '').trim().slice(0, 38);
   if (body.description !== undefined) out.description = String(body.description || '').trim().slice(0, 2000);
-  if (body.openAt !== undefined) out.openAt = body.openAt ? new Date(body.openAt).toISOString() : null;
-  if (body.closeAt !== undefined) out.closeAt = body.closeAt ? new Date(body.closeAt).toISOString() : null;
+  const at = (v, what) => { const d = new Date(v); if (isNaN(d)) throw new ElectionError(`The ${what} time is not a valid date.`); return d.toISOString(); };
+  if (body.openAt !== undefined) out.openAt = body.openAt ? at(body.openAt, 'opening') : null;
+  if (body.closeAt !== undefined) out.closeAt = body.closeAt ? at(body.closeAt, 'closing') : null;
   for (const k of ['verifyDob', 'verifyMemberNo', 'shuffle']) if (body[k] !== undefined) out[k] = !!body[k];
   if (body.liveMode !== undefined) out.liveMode = body.liveMode === 'full' ? 'full' : 'turnout';
   return out;
@@ -239,6 +240,7 @@ router.post('/:id/extend', requireAuth, officer, h((req, res) => {
   mustBe(e, ['open', 'confirmed'], 'Changing the closing time');
   const closeAt = req.body && req.body.closeAt ? new Date(req.body.closeAt) : null;
   if (!closeAt || isNaN(closeAt) || closeAt <= new Date()) throw new ElectionError('Choose a closing time in the future.');
+  if (e.status === 'confirmed' && e.openAt && closeAt <= new Date(e.openAt)) throw new ElectionError('Polls must close after they open.');
   const u = db.update(C.elections, e.id, { closeAt: closeAt.toISOString() });
   E.logEvent(e.id, 'extended', who(req), `Closing time changed to ${closeAt.toLocaleString('en-GB')}.`);
   E.changed(e.id, 'status');
@@ -429,7 +431,7 @@ router.post('/:id/voters/preview', requireAuth, manage, h(async (req, res) => {
   else if (Array.isArray(b.rows)) rows = b.rows;
   else throw new ElectionError('Nothing to check.');
   const checked = E.reviewRows(e, rows);
-  res.json({ rows: checked, ok: checked.filter(r => r.status === 'ok').length, problems: checked.filter(r => r.status !== 'ok').length });
+  res.json({ rows: checked, ok: checked.filter(r => r.status === 'ok').length, warned: checked.filter(r => r.warnings.length).length, problems: checked.filter(r => r.status !== 'ok').length });
 }));
 
 router.post('/:id/voters/import', requireAuth, manage, h((req, res) => {

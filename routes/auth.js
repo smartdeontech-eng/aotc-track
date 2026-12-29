@@ -8,7 +8,7 @@ const totp = require('../utils/totp');
 const { validatePassword } = require('../utils/passwordPolicy');
 const {
   requireAuth, requireRole, requirePermission, requireAnyPermission, JWT_SECRET,
-  PERMISSIONS, ROLE_DEFAULT_PERMISSIONS, ROLES,
+  PERMISSIONS, ROLE_DEFAULT_PERMISSIONS, ROLES, SENSITIVE_PERMISSIONS,
   SESSION_ROLE_PRESETS, resolveSessionPreset,
 } = require('../middleware/auth');
 const { sendPasswordResetEmail, sendForgotEmailRequest, sendMail } = require('../utils/mailer');
@@ -17,6 +17,8 @@ const { sendSms } = require('../utils/sms');
 const { notifyApprovers, notifyUser } = require('../utils/approvalNotify');
 const { logNotification } = require('../utils/notifications');
 const { isDisabled, DISABLED_MESSAGE } = require('../utils/accountStatus');
+const { personGroup, canReadSession } = require('../utils/scope');
+const push = require('../utils/push');
 const webauthn = require('../utils/webauthn');
 
 const router = express.Router();
@@ -78,17 +80,19 @@ function safeUser(user) {
 //
 // Grouping: a workspace account carries linkedTo = <primary id>; the primary
 // (and any standalone account) has no linkedTo. primaryIdOf() collapses either
-// side to the group's primary id; personGroup() returns the whole set.
+// side to the group's primary id; personGroup() (utils/scope.js) returns the
+// whole set.
+//
+// loginOf() is the account the person signs in with. The password, the login
+// email and phone, two-factor and passkeys all live there, so everything on My
+// Account reads and writes that one, whichever workspace is open. (A workspace's
+// own password is random: checking against it always failed.)
 function primaryIdOf(user) {
   if (!user) return null;
   return user.linkedTo ? Number(user.linkedTo) : Number(user.id);
 }
-function personGroup(user) {
-  const pid = primaryIdOf(user);
-  if (!pid) return [];
-  const primary = db.findById('users', pid);
-  const secondaries = db.findAll('users', u => Number(u.linkedTo) === pid);
-  return primary ? [primary, ...secondaries] : secondaries;
+function loginOf(user) {
+  return (user && user.linkedTo && db.findById('users', Number(user.linkedTo))) || user;
 }
 
 // Session length: 12 hours normally, 30 days if "Remember me" was checked.
@@ -102,7 +106,7 @@ function sessionDuration(remember) {
 // the "you're now logged in" step shared by password, 2FA, OTP and passkey
 // logins — kept in one place so every path sets an identical cookie/claims.
 // Embeds the account's current sessionVersion so a later bump (see
-// bumpSessionVersion) invalidates this token — see requireAuth.
+// signOutPerson) invalidates this token — see requireAuth.
 function finalizeLogin(res, user, remember) {
   const { expiresIn, maxAge } = sessionDuration(remember);
   const token = jwt.sign(
@@ -114,16 +118,48 @@ function finalizeLogin(res, user, remember) {
   return { id: user.id, name: user.name, email: user.email, role: user.role, permissions: user.permissions || [] };
 }
 
-// Increments the account's sessionVersion, which immediately invalidates
-// every session token issued before the call (they carry the old version —
-// see requireAuth). Used anywhere a password is reset/changed on someone's
-// behalf, or as part of full account recovery, so a compromised session
-// doesn't just ride out its remaining cookie lifetime (up to 30 days).
-// extraPatch lets the caller fold in other fields in the same db.update.
-function bumpSessionVersion(userId, extraPatch = {}) {
-  const user = db.findById('users', userId);
-  if (!user) return null;
-  return db.update('users', userId, { sessionVersion: (user.sessionVersion || 0) + 1, ...extraPatch });
+// Signs a PERSON out everywhere: raises the sessionVersion of their login and of
+// every linked workspace, which invalidates every session token issued before
+// the call (they carry the old version — see requireAuth). Used anywhere a
+// password is reset/changed, or as part of full account recovery, so a
+// compromised session doesn't just ride out its remaining cookie lifetime (up
+// to 30 days). It has to be the whole group: a session left open in a second
+// workspace could otherwise switch back into the login (POST /switch).
+// loginPatch is folded into the login's update, everyPatch into every account's.
+function signOutPerson(login, loginPatch = {}, everyPatch = {}) {
+  personGroup(login).forEach(u => db.mutate('users', u.id, x => ({
+    ...x, sessionVersion: (x.sessionVersion || 0) + 1, ...everyPatch, ...(x.id === login.id ? loginPatch : {}),
+  })));
+  return db.findById('users', login.id);
+}
+
+// Reissue THIS request's own cookie for one of the person's accounts, keeping
+// the remaining lifetime — after the change that signed everyone else out, or
+// when switching workspace.
+function reissueSession(req, res, account) {
+  const remainingSec = Math.max(60, (req.user.exp || 0) - Math.floor(Date.now() / 1000));
+  const token = jwt.sign(
+    { id: account.id, name: account.name, email: account.email, role: account.role, sv: account.sessionVersion || 0 },
+    JWT_SECRET,
+    { expiresIn: remainingSec }
+  );
+  res.cookie('token', token, cookieOptions(remainingSec * 1000));
+}
+
+// Notifications and registered devices belong to a person, not to an id.
+function clearPersonal(userId) {
+  ['user_notifications', 'push_subscriptions'].forEach(c =>
+    db.findAll(c, x => Number(x.userId) === Number(userId)).forEach(x => db.remove(c, x.id)));
+}
+
+// Every new account goes through here. It starts from a random sessionVersion,
+// so no cookie issued to anyone else can ever fit it, and with an empty inbox —
+// before Dec 2026 a deleted account's id could be given out again, and what the
+// old holder left behind is still there on such ids.
+function insertUser(record) {
+  const user = db.insert('users', { ...record, sessionVersion: crypto.randomInt(1, 2 ** 31) });
+  clearPersonal(user.id);
+  return user;
 }
 
 // The seed admin account (id 1) gets extra protection beyond every other
@@ -240,6 +276,15 @@ function canonPhone(v) {
   let d = String(v || '').replace(/\D/g, '');
   if (d.startsWith('233') && d.length > 9) d = '0' + d.slice(3);
   return d.length >= 9 ? d : null;
+}
+// Is this phone number already ANOTHER person's? It signs people in, so two
+// people on one number means the first one found gets in. Checked only when a
+// number is being set or changed; the person's own workspaces do not count.
+const PHONE_TAKEN = 'Another account already uses that phone number.';
+function phoneTaken(phone, user) {
+  const p = canonPhone(phone);
+  if (!p || (user && canonPhone(user.phone) === p)) return false;
+  return !!db.findOne('users', u => canonPhone(u.phone) === p && (!user || primaryIdOf(u) !== primaryIdOf(user)));
 }
 function findUserByIdentifier(identifier) {
   const idStr = String(identifier || '').trim();
@@ -472,6 +517,10 @@ router.post('/login/verify-2fa', (req, res) => {
 
 router.post('/logout', (req, res) => {
   res.clearCookie('token');
+  // This device stops getting the person's notifications. Signing in on it again
+  // registers it for whoever that is (app.js initPushQuietly).
+  const endpoint = req.body && req.body.pushEndpoint;
+  if (typeof endpoint === 'string' && endpoint) push.removeSubscription(endpoint);
   res.json({ ok: true });
 });
 
@@ -496,13 +545,7 @@ router.post('/switch/:id', requireAuth, (req, res) => {
   if (isDisabled(target)) return res.status(403).json({ error: 'That workspace has been switched off.' });
   // Reissue the session cookie as the target account, preserving the remaining
   // lifetime of the current session so a "remember me" login stays long-lived.
-  const remainingSec = Math.max(60, (req.user.exp || 0) - Math.floor(Date.now() / 1000));
-  const token = jwt.sign(
-    { id: target.id, name: target.name, email: target.email, role: target.role, sv: target.sessionVersion || 0 },
-    JWT_SECRET,
-    { expiresIn: remainingSec }
-  );
-  res.cookie('token', token, cookieOptions(remainingSec * 1000));
+  reissueSession(req, res, target);
   res.json({ ok: true, id: target.id, role: target.role, entity: target.entity || null });
 });
 
@@ -513,30 +556,33 @@ router.get('/me', requireAuth, (req, res) => {
   // hand the shell the full set (with which one is active) so it can render the
   // switcher + per-entity nav. Empty for ordinary single-workspace accounts.
   const group = personGroup(fresh);
+  const login = loginOf(fresh);
+  // Unread inbox count per account. Chat messages are counted on Messages, not
+  // here (Dec 2026), so the same message is not badged twice.
+  const unread = {};
+  db.findAll('user_notifications', n => !n.readAt
+    && n.kind !== 'message' && !String(n.url || '').startsWith('/messages.html?c='))
+    .forEach(n => { unread[Number(n.userId)] = (unread[Number(n.userId)] || 0) + 1; });
   const workspaces = group.length > 1
-    ? group.map(u => ({ id: u.id, role: u.role, entity: u.entity || null, active: u.id === fresh.id }))
+    ? group.map(u => ({ id: u.id, role: u.role, entity: u.entity || null, active: u.id === fresh.id, unread: unread[Number(u.id)] || 0 }))
     : [];
   res.json({
-    id: fresh.id, name: fresh.name, email: fresh.email, role: fresh.role,
+    id: fresh.id, name: fresh.name, email: login.email, role: fresh.role,
     entity: fresh.entity || null, // committee/group scope — drives nav + workspace
     workspaces, // [] unless this person has 2+ linked committee/group workspaces
-    // Unread inbox count — piggybacked here so the shell can badge the bell
-    // without an extra round-trip on every page load.
-    // Chat messages are counted on Messages, not here (Dec 2026), so the same
-    // message is not badged twice.
-    unreadNotifications: db.findAll('user_notifications', n =>
-      Number(n.userId) === Number(fresh.id) && !n.readAt
-      && n.kind !== 'message' && !String(n.url || '').startsWith('/messages.html?c=')).length,
+    // Piggybacked here so the shell can badge the bell without an extra
+    // round-trip on every page load.
+    unreadNotifications: unread[Number(fresh.id)] || 0,
+    // Opens The Session in the menu (utils/scope.js canReadSession).
+    sessionView: canReadSession(fresh),
     // Named as a polling officer for an election that is confirmed or open —
     // shows "Polling Desk" in the menu (Elections).
     pollOfficer: db.findAll('elections', e => ['confirmed', 'open'].includes(e.status)
       && (e.officers || []).some(o => Number(o.userId) === primaryIdOf(fresh))).length > 0,
-    permissions: fresh.permissions || [], twoFactorEnabled: !!fresh.twoFactorEnabled,
-    twoFactorMethod: fresh.twoFactorMethod || (fresh.twoFactorEnabled ? 'totp' : null),
-    phone: fresh.phone || '', hasPhone: !!fresh.phone,
-    passkeys: (fresh.passkeys || []).map(p => ({
-      id: p.id, deviceName: p.deviceName, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt,
-    })),
+    permissions: fresh.permissions || [], twoFactorEnabled: !!login.twoFactorEnabled,
+    twoFactorMethod: currentFactor(login),
+    phone: login.phone || '', hasPhone: !!login.phone,
+    passkeys: passkeyList(group),
   });
 });
 
@@ -553,8 +599,8 @@ router.get('/me', requireAuth, (req, res) => {
 // stale precomputed value would silently undo that bump instead of stacking
 // on top of it.
 function applyProfileChange(req, res, user, patch, emailChanged, oldEmail) {
-  if (emailChanged) patch.sessionVersion = (user.sessionVersion || 0) + 1;
-  const updated = db.update('users', user.id, patch);
+  const updated = emailChanged ? signOutPerson(user, patch) : db.update('users', user.id, patch);
+  if (patch.name) keepNameOnWorkspaces(updated);
   if (emailChanged) {
     sendMail({
       to: oldEmail,
@@ -566,14 +612,20 @@ function applyProfileChange(req, res, user, patch, emailChanged, oldEmail) {
       message: `${updated.name}'s login email was changed (was ${oldEmail}, now ${updated.email}).`,
     });
   }
-  const remainingSec = Math.max(60, (req.user.exp || 0) - Math.floor(Date.now() / 1000));
-  const token = jwt.sign(
-    { id: updated.id, name: updated.name, email: updated.email, role: updated.role, sv: updated.sessionVersion || 0 },
-    JWT_SECRET,
-    { expiresIn: remainingSec }
-  );
-  res.cookie('token', token, cookieOptions(remainingSec * 1000));
+  reissueSession(req, res, db.findById('users', req.user.id));
   res.json(safeUser(updated));
+}
+
+// A person's linked workspaces show the same name as their login.
+function keepNameOnWorkspaces(login) {
+  db.findAll('users', u => Number(u.linkedTo) === Number(login.id) && u.name !== login.name)
+    .forEach(u => db.update('users', u.id, { name: login.name }));
+}
+
+// The second factor an account signs in with now ('totp' is what an account
+// switched on before methods existed has), or null when it has none.
+function currentFactor(user) {
+  return user.twoFactorMethod || (user.twoFactorEnabled ? 'totp' : null);
 }
 
 // Verifies a 2FA-style code for a step-up confirmation (not a full login).
@@ -588,12 +640,34 @@ function verifyStepUpCode(user, { code, backupCode }) {
     return idx === -1 ? { ok: false } : { ok: true, usedBackupCode: idx };
   }
   if (!code) return { ok: false };
-  const method = user.twoFactorMethod || 'email';
+  const method = currentFactor(user) || 'email';
   if (method === 'totp') {
     return { ok: totp.verifyToken(user.twoFactorSecret, code) };
   }
   const notExpired = user.stepUpOtpHash && user.stepUpOtpExpires && Date.now() < user.stepUpOtpExpires;
   return { ok: !!notExpired && bcrypt.compareSync(String(code).trim(), user.stepUpOtpHash) };
+}
+
+// A step-up answered: check it under the same lockout as a sign-in code, and burn
+// it so it can't be replayed. Returns true, or answers the request itself.
+function passStepUp(req, res, user, given) {
+  const minutesLeft = checkLockout(user.email);
+  if (minutesLeft !== null) {
+    res.status(429).json({ error: `Too many failed attempts. Please try again in about ${minutesLeft} minute${minutesLeft === 1 ? '' : 's'}.` });
+    return false;
+  }
+  const result = verifyStepUpCode(user, given);
+  if (!result.ok) {
+    logLogin({ userId: user.id, email: user.email, success: false, reason: 'invalid-2fa-code', ip: clientIp(req), userAgent: req.get('user-agent') || '' });
+    res.status(401).json({ error: 'Incorrect code. Please try again.' });
+    return false;
+  }
+  const burn = { stepUpOtpHash: null, stepUpOtpExpires: null };
+  if (result.usedBackupCode !== undefined && result.usedBackupCode !== null) {
+    burn.backupCodeHashes = (user.backupCodeHashes || []).filter((_, i) => i !== result.usedBackupCode);
+  }
+  db.update('users', user.id, burn);
+  return true;
 }
 
 // Builds and validates the intended name/email/phone patch, without writing
@@ -621,6 +695,7 @@ function buildProfilePatch(user, { name, email, phone }) {
   if (phone !== undefined) {
     const trimmed = String(phone).trim();
     if (trimmed !== (user.phone || '')) phoneChanged = true;
+    if (phoneTaken(trimmed, user)) throw { status: 409, error: PHONE_TAKEN };
     patch.phone = trimmed;
   }
   return { patch, emailChanged, phoneChanged };
@@ -651,10 +726,10 @@ function buildProfilePatch(user, { name, email, phone }) {
 // being switched to, since the point is proving you still control the old
 // one before letting it be replaced.
 router.put('/me', requireAuth, async (req, res) => {
-  const user = db.findById('users', req.user.id);
+  const user = loginOf(db.findById('users', req.user.id));
   if (!user) return res.status(401).json({ error: 'Account no longer exists.' });
   const { name, email, phone, currentPassword } = req.body;
-  if (!bcrypt.compareSync(currentPassword || '', user.passwordHash)) {
+  if (!passwordIs(user, currentPassword)) {
     return res.status(401).json({ error: 'Current password is incorrect.' });
   }
 
@@ -672,7 +747,7 @@ router.put('/me', requireAuth, async (req, res) => {
       JWT_SECRET,
       { expiresIn: '10m' }
     );
-    const method = user.twoFactorMethod || 'email';
+    const method = currentFactor(user) || 'email';
     if (method === 'totp') {
       return res.json({ confirmationRequired: true, pendingToken, method });
     }
@@ -705,22 +780,13 @@ router.post('/me/confirm', requireAuth, (req, res) => {
   } catch (e) {
     return res.status(401).json({ error: 'This confirmation step expired. Please try again.' });
   }
-  if (payload.id !== req.user.id) {
+  const user = loginOf(db.findById('users', req.user.id));
+  if (!user) return res.status(401).json({ error: 'Account no longer exists.' });
+  if (payload.id !== user.id) {
     return res.status(403).json({ error: 'This confirmation belongs to a different account.' });
   }
-  const user = db.findById('users', payload.id);
-  if (!user) return res.status(401).json({ error: 'Account no longer exists.' });
 
-  const result = verifyStepUpCode(user, { code, backupCode });
-  if (!result.ok) {
-    return res.status(401).json({ error: 'Incorrect code. Please try again.' });
-  }
-  // Burn the used code/backup code so it can't be replayed.
-  const burn = { stepUpOtpHash: null, stepUpOtpExpires: null };
-  if (result.usedBackupCode !== undefined && result.usedBackupCode !== null) {
-    burn.backupCodeHashes = (user.backupCodeHashes || []).filter((_, i) => i !== result.usedBackupCode);
-  }
-  db.update('users', user.id, burn);
+  if (!passStepUp(req, res, user, { code, backupCode })) return;
 
   const patch = payload.patch || {};
   const emailChanged = !!patch.email && patch.email !== user.email.toLowerCase();
@@ -731,31 +797,31 @@ router.post('/me/confirm', requireAuth, (req, res) => {
     const clash = db.findOne('users', u => u.id !== user.id && u.email.toLowerCase() === patch.email);
     if (clash) return res.status(409).json({ error: 'Another account has since taken that email. Please start again.' });
   }
+  if (patch.phone !== undefined && phoneTaken(patch.phone, user)) return res.status(409).json({ error: PHONE_TAKEN });
   applyProfileChange(req, res, user, patch, emailChanged, user.email);
 });
 
+// Anything but the right text is simply a wrong password (a missing one made
+// the comparison throw, a 500).
+function passwordIs(user, given) {
+  return bcrypt.compareSync(typeof given === 'string' ? given : '', user.passwordHash);
+}
+
 router.post('/change-password', requireAuth, (req, res) => {
   const { currentPassword, newPassword } = req.body;
-  const user = db.findById('users', req.user.id);
-  if (!bcrypt.compareSync(currentPassword, user.passwordHash)) {
+  const user = loginOf(db.findById('users', req.user.id));
+  if (!passwordIs(user, currentPassword)) {
     return res.status(401).json({ error: 'Current password is incorrect.' });
   }
   const result = validatePassword(newPassword, { email: user.email, name: user.name });
   if (!result.valid) {
     return res.status(400).json({ error: 'Password is not strong enough.', failedRules: result.failedRules });
   }
-  // Bumping the session version here kicks out any other session on this
-  // account (e.g. one an attacker is holding) — but that would also log out
-  // *this* request's own cookie, so we immediately reissue a fresh token
-  // carrying the new version to keep the person who just changed it signed in.
-  const updated = bumpSessionVersion(user.id, { passwordHash: bcrypt.hashSync(newPassword, 10), mustChangePassword: false });
-  const remainingSec = Math.max(60, (req.user.exp || 0) - Math.floor(Date.now() / 1000));
-  const token = jwt.sign(
-    { id: updated.id, name: updated.name, email: updated.email, role: updated.role, sv: updated.sessionVersion || 0 },
-    JWT_SECRET,
-    { expiresIn: remainingSec }
-  );
-  res.cookie('token', token, cookieOptions(remainingSec * 1000));
+  // Kicks out every other session of this person (e.g. one an attacker is
+  // holding) — but that would also log out *this* request's own cookie, so it is
+  // reissued to keep the person who just changed it signed in, where they are.
+  signOutPerson(user, { passwordHash: bcrypt.hashSync(newPassword, 10), mustChangePassword: false });
+  reissueSession(req, res, db.findById('users', req.user.id));
   res.json({ ok: true });
 });
 
@@ -777,6 +843,7 @@ router.post('/forgot-password', async (req, res) => {
   if (!user && submitted === SEED_ADMIN_RECOVERY_EMAIL.toLowerCase()) {
     user = db.findById('users', SEED_ADMIN_ID);
   }
+  user = loginOf(user); // a workspace has no password of its own
   // A switched-off account gets no reset link (the same "check your email"
   // reply goes back either way, so this reveals nothing).
   if (user && isDisabled(user)) user = null;
@@ -803,7 +870,7 @@ router.post('/reset-password', (req, res) => {
   if (!id || !token || !newPassword) return res.status(400).json({ error: 'Missing required fields.' });
 
   const user = db.findById('users', id);
-  if (!user || !user.passwordResetTokenHash || !user.passwordResetExpiresAt) {
+  if (!user || user.linkedTo || !user.passwordResetTokenHash || !user.passwordResetExpiresAt) {
     return res.status(400).json({ error: 'This reset link is invalid or has already been used.' });
   }
   if (new Date(user.passwordResetExpiresAt) < new Date()) {
@@ -827,7 +894,7 @@ router.post('/reset-password', (req, res) => {
   // proven who they are. It re-anchors on email-code 2FA rather than
   // dropping to no 2FA at all — safe to do here specifically, since clicking
   // this link already proved control of that exact inbox.
-  bumpSessionVersion(user.id, {
+  signOutPerson(user, {
     passwordHash: bcrypt.hashSync(newPassword, 10),
     passwordResetTokenHash: null,
     passwordResetExpiresAt: null,
@@ -835,18 +902,18 @@ router.post('/reset-password', (req, res) => {
     twoFactorEnabled: true, twoFactorMethod: 'email',
     twoFactorSecret: null, twoFactorTempSecret: null, twoFactorTempMethod: null,
     twoFactorTempOtpHash: null, twoFactorTempOtpExpires: null, backupCodeHashes: [],
-    passkeys: [],
-  });
+  }, { passkeys: [] });
   res.json({ ok: true });
 });
 
 // ---- Forgot login email (no SMTP-less fallback here; notifies admins) ----
 router.post('/forgot-email', async (req, res) => {
-  const { phone, name } = req.body;
+  const { name } = req.body;
+  const phone = canonPhone(req.body.phone); // a blank one matched the first account without a phone
   const generic = { ok: true, message: 'If we found a matching account, an administrator has been notified and will help you sign in.' };
   if (!phone) return res.json(generic);
 
-  const user = db.findOne('users', u => (u.phone || '').replace(/\s+/g, '') === String(phone).replace(/\s+/g, ''));
+  const user = db.findOne('users', u => canonPhone(u.phone) === phone);
   if (user) {
     const admins = db.findAll('users', u => u.role === 'admin');
     sendForgotEmailRequest({ user, requestedName: name || '', admins }).catch(err => console.error('[forgot-email]', err.message));
@@ -908,15 +975,36 @@ router.post('/notifications/mark-read', requireAuth, requirePermission('staff.ma
 //   'sms'   — a 6-digit code texted at each login
 // Setup is a two-step handshake so we confirm the new channel actually works
 // before switching over: /2fa/setup starts it, /2fa/enable confirms a code.
-// Changing method requires the current password, since this is otherwise a
-// quiet way for a hijacked session to redirect future codes to an attacker's
-// own inbox/phone.
+// Changing method requires the current password AND a code from the method in
+// force now (or a backup code), since this is otherwise a quiet way for someone
+// who has the password to redirect future codes to themselves — and, on the
+// seed admin, to get round the code asked for on an email change (PUT /me).
+// The first call without a code sends one and answers currentCodeRequired;
+// the page asks for it and calls again with currentCode / currentBackupCode.
+// Someone who can reach neither has their sign-in reset by an administrator.
 router.post('/2fa/setup', requireAuth, async (req, res) => {
-  const { password } = req.body;
+  const { password, currentCode, currentBackupCode } = req.body;
   const method = req.body.method || 'totp';
-  const user = db.findById('users', req.user.id);
-  if (!bcrypt.compareSync(password || '', user.passwordHash)) {
+  const user = loginOf(db.findById('users', req.user.id));
+  if (!passwordIs(user, password)) {
     return res.status(401).json({ error: 'Password is incorrect.' });
+  }
+  if (!['totp', 'email', 'sms'].includes(method)) return res.status(400).json({ error: 'Unknown 2FA method.' });
+  if (method === 'sms' && !user.phone) {
+    return res.status(400).json({ error: 'Add a phone number to your account first (ask an admin), then set up SMS codes.' });
+  }
+  if (user.twoFactorEnabled) {
+    if (!currentCode && !currentBackupCode) {
+      const now = currentFactor(user);
+      let sentTo = null;
+      if (now !== 'totp') {
+        const code = generateOtp();
+        db.update('users', user.id, { stepUpOtpHash: bcrypt.hashSync(code, 10), stepUpOtpExpires: Date.now() + OTP_TTL_MS });
+        try { sentTo = await deliverOtp(user, now, code, 'setup'); } catch (e) { console.error('[2fa-step-up] send failed:', e.message); }
+      }
+      return res.json({ currentCodeRequired: true, currentMethod: now, sentTo });
+    }
+    if (!passStepUp(req, res, user, { code: currentCode, backupCode: currentBackupCode })) return;
   }
 
   if (method === 'totp') {
@@ -933,9 +1021,6 @@ router.post('/2fa/setup', requireAuth, async (req, res) => {
   }
 
   if (method === 'email' || method === 'sms') {
-    if (method === 'sms' && !user.phone) {
-      return res.status(400).json({ error: 'Add a phone number to your account first (ask an admin), then set up SMS codes.' });
-    }
     const code = generateOtp();
     db.update('users', user.id, {
       twoFactorTempMethod: method,
@@ -955,13 +1040,11 @@ router.post('/2fa/setup', requireAuth, async (req, res) => {
     }
     return res.json({ method, sentTo });
   }
-
-  return res.status(400).json({ error: 'Unknown 2FA method.' });
 });
 
 router.post('/2fa/enable', requireAuth, (req, res) => {
   const { token } = req.body;
-  const user = db.findById('users', req.user.id);
+  const user = loginOf(db.findById('users', req.user.id));
   const method = user.twoFactorTempMethod || (user.twoFactorTempSecret ? 'totp' : null);
   if (!method) return res.status(400).json({ error: 'Start setup again — nothing pending.' });
 
@@ -1010,6 +1093,14 @@ router.post('/2fa/enable', requireAuth, (req, res) => {
 // Storage: user.passkeys = [{ id, publicKey, counter, transports, deviceName,
 // createdAt, lastUsedAt }], id/publicKey base64url-encoded strings.
 
+// Enrolled on the person's login; those enrolled from inside a workspace before
+// Dec 2026 sit on that workspace's record, so listing and removing cover both.
+function passkeyList(group) {
+  return group.flatMap(u => u.passkeys || []).map(p => ({
+    id: p.id, deviceName: p.deviceName, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt,
+  }));
+}
+
 function findUserByPasskeyId(credId) {
   return db.findOne('users', u => (u.passkeys || []).some(p => p.id === credId));
 }
@@ -1017,7 +1108,7 @@ function findUserByPasskeyId(credId) {
 // Step 1 of enrolment: hand the browser a challenge + params. Auth required —
 // you enrol a device only while already logged in.
 router.post('/passkey/register/options', requireAuth, async (req, res) => {
-  const user = db.findById('users', req.user.id);
+  const user = loginOf(db.findById('users', req.user.id));
   const { rpName, rpID, origin } = webauthn.getRP(req);
   try {
     const options = await webauthn.generateRegistrationOptions({
@@ -1040,7 +1131,7 @@ router.post('/passkey/register/options', requireAuth, async (req, res) => {
 
 // Step 2 of enrolment: verify the attestation and store the credential.
 router.post('/passkey/register/verify', requireAuth, async (req, res) => {
-  const user = db.findById('users', req.user.id);
+  const user = loginOf(db.findById('users', req.user.id));
   const chal = readChallengeCookie(req, 'wa_reg', 'wa-reg');
   res.clearCookie('wa_reg');
   if (!chal || chal.uid !== user.id) {
@@ -1081,20 +1172,13 @@ router.post('/passkey/register/verify', requireAuth, async (req, res) => {
 });
 
 router.get('/passkey/list', requireAuth, (req, res) => {
-  const user = db.findById('users', req.user.id);
-  res.json({
-    passkeys: (user.passkeys || []).map(p => ({
-      id: p.id, deviceName: p.deviceName, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt,
-    })),
-  });
+  res.json({ passkeys: passkeyList(personGroup(db.findById('users', req.user.id))) });
 });
 
 router.delete('/passkey/:id', requireAuth, (req, res) => {
-  const user = db.findById('users', req.user.id);
-  const passkeys = user.passkeys || [];
-  const next = passkeys.filter(p => p.id !== req.params.id);
-  if (next.length === passkeys.length) return res.status(404).json({ error: 'Passkey not found.' });
-  db.update('users', user.id, { passkeys: next });
+  const holder = personGroup(db.findById('users', req.user.id)).find(u => (u.passkeys || []).some(p => p.id === req.params.id));
+  if (!holder) return res.status(404).json({ error: 'Passkey not found.' });
+  db.update('users', holder.id, { passkeys: holder.passkeys.filter(p => p.id !== req.params.id) });
   res.json({ ok: true });
 });
 
@@ -1193,9 +1277,30 @@ router.post('/passkey/login/verify', async (req, res) => {
 
 // ---- Permission catalog (for building the staff permissions UI) ----
 router.get('/permissions', requireAuth, requirePermission('staff.manage'), (req, res) => {
-  const { SENSITIVE_PERMISSIONS } = require('../middleware/auth');
   res.json({ permissions: PERMISSIONS, roleDefaults: ROLE_DEFAULT_PERMISSIONS, sensitive: SENSITIVE_PERMISSIONS, sessionRoles: SESSION_ROLE_PRESETS });
 });
+
+const isAdminTier = role => ['admin', 'localadmin'].includes(role);
+// Is this account (or the login it hangs from) the signed-in person's own?
+function isMe(req, user) {
+  return !!user && primaryIdOf(user) === primaryIdOf(db.findById('users', req.user.id));
+}
+// An access level that brings sensitive rights, and an account that has either.
+const sensitiveRole = role => isAdminTier(role) || (ROLE_DEFAULT_PERMISSIONS[role] || []).some(p => SENSITIVE_PERMISSIONS.includes(p));
+const holdsSensitive = u => sensitiveRole(u.role) || (u.permissions || []).some(p => SENSITIVE_PERMISSIONS.includes(p));
+
+// AOTC Track: committees with a special module grant its permission
+// automatically (M&E -> visitors, CFL -> counselling, Harvest -> fundraising,
+// Finance -> finance.quarterly).
+const SPECIAL_PERM = { visitors: 'visitors.manage', counselling: 'counselling.manage', fundraising: 'fundraising.manage', finance: 'finance.quarterly' };
+function committeePerm(entity) {
+  const com = entity && entity.type === 'committee' ? db.findById('committees', Number(entity.id)) : null;
+  return (com && SPECIAL_PERM[com.special]) || null;
+}
+function withCommitteePerm(perms, entity) {
+  const p = committeePerm(entity);
+  return p && !perms.includes(p) ? [...perms, p] : perms;
+}
 
 // Two rules on every change to someone's permissions (Oct 2026):
 //  1. A SENSITIVE permission (middleware/auth.js) may be granted or removed
@@ -1205,16 +1310,16 @@ router.get('/permissions', requireAuth, requirePermission('staff.manage'), (req,
 //     their own accounts (a person's workspaces are linked accounts).
 // Returns an error message, or null when the change is allowed.
 function permissionChangeError(req, target, before, after) {
-  if (['admin', 'localadmin'].includes(req.user.role)) return null;
-  const { SENSITIVE_PERMISSIONS } = require('../middleware/auth');
+  if (isAdminTier(req.user.role)) return null;
   const b = new Set(before || []), a = new Set(after || []);
   const changed = [...new Set([...b, ...a])].filter(p => b.has(p) !== a.has(p));
   if (!changed.length) return null;
-  const me = db.findById('users', req.user.id) || {};
-  const myRoot = Number(me.linkedTo || me.id);
-  if (target && Number(target.linkedTo || target.id) === myRoot) {
+  if (target && isMe(req, target)) {
     return 'You cannot change your own permissions. Ask an administrator.';
   }
+  return sensitiveError(changed);
+}
+function sensitiveError(changed) {
   const sens = changed.filter(p => SENSITIVE_PERMISSIONS.includes(p));
   if (sens.length) {
     return `Only an administrator can grant or remove: ${sens.map(p => PERMISSIONS[p] || p).join('; ')}.`;
@@ -1238,6 +1343,7 @@ router.get('/users', requireAuth, requirePermission('staff.manage'), (req, res) 
 
 router.post('/users', requireAuth, requirePermission('staff.manage'), (req, res) => {
   let { name, email, password, role, permissions, phone, entity, position } = req.body;
+  email = String(email || '').trim(); // a stray space made an address nobody could sign in with
   // AOTC Track: attaching to "The Session" — the chosen Session office (sent as
   // sessionRole) decides the account role, the permission bundle and the title.
   // Resolve it up front so the usual role/permission validation below applies to
@@ -1270,30 +1376,23 @@ router.post('/users', requireAuth, requirePermission('staff.manage'), (req, res)
   if (Array.isArray(permissions) && permissions.includes('staff.manage') && !callerIsAdmin) {
     return res.status(403).json({ error: 'Only an administrator can grant staff-management access.' });
   }
+  // With the committee's own right included, so a CFL account (which opens the
+  // confidential cases) is an administrator's to create, like any other.
+  const grantedPerms = withCommitteePerm(Array.isArray(permissions) ? permissions : (ROLE_DEFAULT_PERMISSIONS[role] || []), entity);
   {
-    const want = Array.isArray(permissions) ? permissions : (ROLE_DEFAULT_PERMISSIONS[role] || []);
-    const err = permissionChangeError(req, null, [], want);
+    const err = permissionChangeError(req, null, [], grantedPerms)
+      || (!isAdminTier(req.user.role) && sensitiveRole(role) ? 'Only an administrator can give this access level.' : null);
     if (err) return res.status(403).json({ error: err });
   }
   if (db.findOne('users', u => u.email.toLowerCase() === email.toLowerCase())) {
     return res.status(409).json({ error: 'A user with that email already exists.' });
   }
+  if (phoneTaken(phone)) return res.status(409).json({ error: PHONE_TAKEN });
   const result = validatePassword(password, { email, name });
   if (!result.valid) {
     return res.status(400).json({ error: 'Password is not strong enough.', failedRules: result.failedRules });
   }
-  // AOTC Track: committees with a special module grant its permission
-  // automatically (M&E -> visitors, CFL -> counselling, Harvest -> fundraising,
-  // Finance -> finance.quarterly).
-  let grantedPerms = Array.isArray(permissions) ? permissions : (ROLE_DEFAULT_PERMISSIONS[role] || []);
-  if (entity && entity.type === 'committee') {
-    const com = db.findById('committees', Number(entity.id));
-    const SPECIAL_PERM = { visitors: 'visitors.manage', counselling: 'counselling.manage', fundraising: 'fundraising.manage', finance: 'finance.quarterly' };
-    if (com && com.special && SPECIAL_PERM[com.special] && !grantedPerms.includes(SPECIAL_PERM[com.special])) {
-      grantedPerms = [...grantedPerms, SPECIAL_PERM[com.special]];
-    }
-  }
-  const user = db.insert('users', {
+  const user = insertUser({
     name, email, role, phone: phone || '',
     // Church position/title (Chairperson, Secretary, Coordinator...) — display
     // only; access is governed by role + permissions, never by position.
@@ -1366,12 +1465,7 @@ function insertLinkedWorkspace(root, entity, role, position) {
     const coll = entity.type === 'committee' ? 'committees' : 'groups';
     entRec = db.findById(coll, Number(entity.id));
     if (!entRec) return { error: 'That committee or group no longer exists.' };
-    grantedPerms = (ROLE_DEFAULT_PERMISSIONS[role] || []).slice().filter(p => p !== 'staff.manage');
-    if (entity.type === 'committee' && entRec.special) {
-      const SPECIAL_PERM = { visitors: 'visitors.manage', counselling: 'counselling.manage', fundraising: 'fundraising.manage', finance: 'finance.quarterly' };
-      const sp = SPECIAL_PERM[entRec.special];
-      if (sp && !grantedPerms.includes(sp)) grantedPerms.push(sp);
-    }
+    grantedPerms = withCommitteePerm((ROLE_DEFAULT_PERMISSIONS[role] || []).filter(p => p !== 'staff.manage'), entity);
   }
   const dup = personGroup(root).find(u => u.entity && u.entity.type === entity.type && Number(u.entity.id) === Number(entity.id));
   if (dup) return { skipped: true };
@@ -1384,7 +1478,7 @@ function insertLinkedWorkspace(root, entity, role, position) {
   while (db.findOne('users', u => u.email.toLowerCase() === candidate.toLowerCase())) {
     candidate = `${localp}+${entity.type}${entity.id}-${n}@${domain}`; n++;
   }
-  const ws = db.insert('users', {
+  const ws = insertUser({
     name: root.name, email: candidate, role, phone: '',
     position: typeof position === 'string' ? position.trim() : '',
     entity: { type: entity.type, id: Number(entity.id) },
@@ -1448,6 +1542,7 @@ router.post('/access-requests', requireAuth, requireAnyPermission('users.request
   if (db.findOne('access_requests', r => r.kind !== 'add-workspace' && r.status === 'pending' && r.email && r.email.toLowerCase() === email.toLowerCase())) {
     return res.status(409).json({ error: 'A request for that email is already awaiting approval.' });
   }
+  if (phoneTaken(phone)) return res.status(409).json({ error: PHONE_TAKEN });
   const rec = db.insert('access_requests', {
     kind: 'new-user', name, email, phone, assignments,
     role: assignments[0].role, position: assignments[0].position, entity: assignments[0].entity,
@@ -1478,6 +1573,23 @@ router.post('/access-requests/:id/approve', ...accessApprover, async (req, res) 
       return res.status(400).json({ error: 'This request cannot be approved into that access level — decline it and create the account directly.' });
     }
   }
+  // Below the admin tier nobody approves what they asked for themselves, or
+  // access for themselves. And approving is not a way round the rule on
+  // sensitive rights: someone who only manages accounts (staff.manage) may not
+  // hand them out here either. The Session Clerk (approvals.manage) may — that
+  // approval is what the request was sent for.
+  if (!isAdminTier(req.user.role)) {
+    const subject = rec.kind === 'add-workspace' ? db.findById('users', Number(rec.targetUserId)) : null;
+    if (isMe(req, subject)) return res.status(403).json({ error: 'You cannot approve access for yourself. Someone else has to decide this one.' });
+    if (isMe(req, db.findById('users', Number(rec.requestedById)))) return res.status(403).json({ error: 'You made this request, so someone else has to decide it.' });
+    if (!((db.findById('users', req.user.id) || {}).permissions || []).includes('approvals.manage')) {
+      for (const a of assignments) {
+        const preset = a.entity && a.entity.type === 'session' ? resolveSessionPreset(a.role) : null;
+        const err = sensitiveError(preset ? preset.permissions : withCommitteePerm(ROLE_DEFAULT_PERMISSIONS[a.role] || [], a.entity));
+        if (err) return res.status(403).json({ error: err });
+      }
+    }
+  }
 
   // ---- Add committee/group to an existing person (no new login, no password) ----
   if (rec.kind === 'add-workspace') {
@@ -1502,20 +1614,14 @@ router.post('/access-requests/:id/approve', ...accessApprover, async (req, res) 
     db.update('access_requests', rec.id, { status: 'declined', decidedBy: who, decidedAt: new Date().toISOString(), reason: 'A user with this email already exists.' });
     return res.status(409).json({ error: `A user with ${rec.email} already exists — the request was closed.` });
   }
+  if (phoneTaken(rec.phone)) return res.status(409).json({ error: `${PHONE_TAKEN} Decline this request and ask for a different number.` });
   const password = String(req.body.password || '');
   const result = validatePassword(password, { email: rec.email, name: rec.name });
   if (!result.valid) return res.status(400).json({ error: 'The initial password is not strong enough.', failedRules: result.failedRules });
 
   // Permissions = the role's defaults (+ any special committee module), never staff.manage via this path.
-  let grantedPerms = (ROLE_DEFAULT_PERMISSIONS[primary.role] || []).filter(p => p !== 'staff.manage');
-  if (primary.entity && primary.entity.type === 'committee') {
-    const com = db.findById('committees', Number(primary.entity.id));
-    const SPECIAL_PERM = { visitors: 'visitors.manage', counselling: 'counselling.manage', fundraising: 'fundraising.manage', finance: 'finance.quarterly' };
-    if (com && com.special && SPECIAL_PERM[com.special] && !grantedPerms.includes(SPECIAL_PERM[com.special])) {
-      grantedPerms = [...grantedPerms, SPECIAL_PERM[com.special]];
-    }
-  }
-  const user = db.insert('users', {
+  const grantedPerms = withCommitteePerm((ROLE_DEFAULT_PERMISSIONS[primary.role] || []).filter(p => p !== 'staff.manage'), primary.entity);
+  const user = insertUser({
     name: rec.name, email: rec.email, role: primary.role, phone: rec.phone || '',
     position: primary.position || '',
     entity: primary.entity && primary.entity.type ? { type: primary.entity.type, id: Number(primary.entity.id) } : null,
@@ -1609,7 +1715,7 @@ router.post('/users/:id/workspaces', requireAuth, requirePermission('staff.manag
     if (!entRec) return res.status(400).json({ error: 'That committee or group no longer exists.' });
     // Permissions: caller-supplied, else the role's defaults; never staff.manage
     // on a scoped hat; plus the committee's special-module grant.
-    grantedPerms = (Array.isArray(permissions) ? permissions : (ROLE_DEFAULT_PERMISSIONS[wsRole] || [])).slice().filter(p => p !== 'staff.manage');
+    grantedPerms = withCommitteePerm((Array.isArray(permissions) ? permissions : (ROLE_DEFAULT_PERMISSIONS[wsRole] || [])).filter(p => p !== 'staff.manage'), entity);
   }
 
   // No duplicate: a person can't hold two workspaces on the same entity.
@@ -1618,13 +1724,9 @@ router.post('/users/:id/workspaces', requireAuth, requirePermission('staff.manag
   if (dup) return res.status(409).json({ error: `${root.name} is already attached to ${entRec.name}.` });
 
   {
-    const err = permissionChangeError(req, root, [], grantedPerms);
+    const err = permissionChangeError(req, root, [], grantedPerms)
+      || (!isAdminTier(req.user.role) && sensitiveRole(wsRole) ? 'Only an administrator can give this access level.' : null);
     if (err) return res.status(403).json({ error: err });
-  }
-  if (!isSession && entity.type === 'committee' && entRec.special) {
-    const SPECIAL_PERM = { visitors: 'visitors.manage', counselling: 'counselling.manage', fundraising: 'fundraising.manage', finance: 'finance.quarterly' };
-    const sp = SPECIAL_PERM[entRec.special];
-    if (sp && !grantedPerms.includes(sp)) grantedPerms.push(sp);
   }
 
   // Synthetic, unique login email — never typed by anyone; the person always
@@ -1640,7 +1742,7 @@ router.post('/users/:id/workspaces', requireAuth, requirePermission('staff.manag
     n++;
   }
 
-  const ws = db.insert('users', {
+  const ws = insertUser({
     name: root.name,
     email: candidate,
     role: wsRole,
@@ -1657,6 +1759,11 @@ router.post('/users/:id/workspaces', requireAuth, requirePermission('staff.manag
   });
   res.status(201).json(safeUser(ws));
 });
+
+// Administrators, other than this one, whose account is switched on.
+function otherWorkingAdmins(user) {
+  return db.findAll('users', u => u.role === 'admin' && !u.disabled && u.id !== user.id).length;
+}
 
 // Update a user's role, permissions, and phone.
 // staff.manage is normally admin-only but can be granted to non-admin staff.
@@ -1682,8 +1789,29 @@ router.put('/users/:id', requireAuth, requirePermission('staff.manage'), (req, r
   }
   const { name, email, role, permissions, phone, entity, position, otpChannel } = req.body;
   const patch = {};
+  const callerIsAdminTier = isAdminTier(req.user.role);
+  const own = isMe(req, user);
+  let entityMoved = false;
   if (entity !== undefined) {
     patch.entity = entity && entity.type ? { type: entity.type, id: Number(entity.id) } : null;
+    const key = e => (e && e.type ? `${e.type}:${Number(e.id)}` : '');
+    entityMoved = key(patch.entity) !== key(user.entity);
+    if (entityMoved && own && !callerIsAdminTier) {
+      return res.status(403).json({ error: 'You cannot change your own committee or group. Ask an administrator.' });
+    }
+  }
+  // The login email and phone are the way into an account. Your own change on My
+  // Account, with your password; those of someone holding sensitive rights (the
+  // Session Clerk, the Treasurer) only an administrator changes. The page sends
+  // every field, so only a real difference counts.
+  const newEmail = email !== undefined && String(email).trim().toLowerCase() !== String(user.email || '').toLowerCase();
+  const newPhone = phone !== undefined && String(phone || '').trim() !== String(user.phone || '').trim();
+  if (newEmail || newPhone) {
+    if (own) return res.status(403).json({ error: 'Change your own email or phone in My Account.' });
+    if (!callerIsAdminTier && personGroup(user).some(holdsSensitive)) {
+      return res.status(403).json({ error: 'Only an administrator can change the email or phone of this account.' });
+    }
+    if (newPhone && phoneTaken(phone, user)) return res.status(409).json({ error: PHONE_TAKEN });
   }
   if (name !== undefined) {
     const trimmed = String(name).trim();
@@ -1712,25 +1840,36 @@ router.put('/users/:id', requireAuth, requirePermission('staff.manage'), (req, r
     if ((['admin', 'localadmin'].includes(role) || ['admin', 'localadmin'].includes(user.role)) && !callerIsAdmin) {
       return res.status(403).json({ error: 'Only an administrator can grant or change admin-level access.' });
     }
-    // Never demote the last remaining admin — that would lock everyone out of admin.
-    if (user.role === 'admin' && role !== 'admin') {
-      const adminCount = db.findAll('users', u => u.role === 'admin').length;
-      if (adminCount <= 1) {
-        return res.status(400).json({ error: 'This is the only administrator account and cannot be demoted.' });
-      }
+    if (role !== user.role && !callerIsAdminTier) {
+      if (own) return res.status(403).json({ error: 'You cannot change your own access level. Ask an administrator.' });
+      if (sensitiveRole(role) || sensitiveRole(user.role)) return res.status(403).json({ error: 'Only an administrator can give or take away this access level.' });
+    }
+    // Never demote the last working admin — that would lock everyone out of admin.
+    if (user.role === 'admin' && role !== 'admin' && !otherWorkingAdmins(user)) {
+      return res.status(400).json({ error: 'This is the only working administrator account and cannot be demoted.' });
     }
     patch.role = role;
   }
-  if (Array.isArray(permissions)) {
+  if (Array.isArray(permissions) || entityMoved) {
+    const had = user.permissions || [];
+    let want = Array.isArray(permissions) ? permissions : had;
+    // Moving committee moves its special right too: a counsellor sent to another
+    // committee kept reading every case, and the one who came could not work.
+    // (Kept when the access level itself brings it, as the Treasurer's does.)
+    if (entityMoved && !isAdminTier(role || user.role)) {
+      const old = committeePerm(user.entity);
+      if (old && !(ROLE_DEFAULT_PERMISSIONS[role || user.role] || []).includes(old)) want = want.filter(p => p !== old);
+      want = withCommitteePerm(want, patch.entity);
+    }
     // Granting staff.manage is an admin-equivalent right — admin-only.
-    if (permissions.includes('staff.manage') && !(user.permissions || []).includes('staff.manage') && !callerIsAdmin) {
+    if (want.includes('staff.manage') && !had.includes('staff.manage') && !callerIsAdmin) {
       return res.status(403).json({ error: 'Only an administrator can grant staff-management access.' });
     }
-    const err = permissionChangeError(req, user, user.permissions || [], permissions);
+    const err = permissionChangeError(req, user, had, want);
     if (err) return res.status(403).json({ error: err });
-    patch.permissions = permissions;
+    patch.permissions = want;
   }
-  if (phone !== undefined) patch.phone = phone;
+  if (phone !== undefined) patch.phone = String(phone || '').trim();
   if (position !== undefined) patch.position = String(position).trim();
   // Where login codes go: 'auto' (follow the identifier used at login),
   // or pinned to 'email' / 'sms'. Editable by staff managers at any time.
@@ -1744,11 +1883,7 @@ router.put('/users/:id', requireAuth, requirePermission('staff.manage'), (req, r
     patch.otpChannel = otpChannel;
   }
   const updated = db.update('users', req.params.id, patch);
-  // Keep a person's linked workspaces showing the same name as their primary.
-  if (patch.name && !user.linkedTo) {
-    db.findAll('users', u => Number(u.linkedTo) === Number(user.id))
-      .forEach(sec => db.update('users', sec.id, { name: patch.name }));
-  }
+  if (patch.name && !user.linkedTo) keepNameOnWorkspaces(updated);
   res.json(safeUser(updated));
 });
 
@@ -1785,15 +1920,12 @@ router.post('/users/:id/status', requireAuth, requirePermission('staff.manage'),
   if (!target) return res.status(404).json({ error: 'User not found.' });
   if (req.body.enabled !== true && req.body.enabled !== false) return res.status(400).json({ error: 'Say whether to switch the account on or off.' });
   const enable = req.body.enabled === true;
-  const me = db.findById('users', req.user.id) || {};
-  const root = u => Number(u.linkedTo || u.id);
-  if (root(target) === root(me)) return res.status(403).json({ error: 'You cannot switch your own account off or on.' });
+  if (isMe(req, target)) return res.status(403).json({ error: 'You cannot switch your own account off or on.' });
   if (['admin', 'localadmin'].includes(target.role) && req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Only an administrator can switch an admin account on or off.' });
   }
   if (!enable && target.role === 'admin') {
-    const others = db.findAll('users', u => u.role === 'admin' && !u.disabled && u.id !== target.id).length;
-    if (!others) return res.status(400).json({ error: 'This is the only working administrator account; it cannot be switched off.' });
+    if (!otherWorkingAdmins(target)) return res.status(400).json({ error: 'This is the only working administrator account; it cannot be switched off.' });
   }
   const reason = String(req.body.reason || '').trim().slice(0, 300);
   if (!enable && !reason) return res.status(400).json({ error: 'Give a short reason — it is kept on the account and in the activity log.' });
@@ -1801,9 +1933,11 @@ router.post('/users/:id/status', requireAuth, requirePermission('staff.manage'),
   const { actor } = require('../utils/scope');
   const who = actor(req).userName;
   const now = new Date().toISOString();
+  const off = { disabled: true, disabledAt: now, disabledBy: who, disabledReason: reason };
   const updated = enable
     ? db.update('users', target.id, { disabled: false, enabledAt: now, enabledBy: who })
-    : bumpSessionVersion(target.id, { disabled: true, disabledAt: now, disabledBy: who, disabledReason: reason });
+    : target.linkedTo ? db.update('users', target.id, { ...off, sessionVersion: (target.sessionVersion || 0) + 1 })
+      : signOutPerson(target, off);
   require('../utils/activityLog').logActivity({ ...actor(req),
     action: enable ? 'SWITCHED ON account' : `SWITCHED OFF account: ${reason}`,
     entityType: 'user', entityId: target.id, entityLabel: target.name });
@@ -1812,7 +1946,8 @@ router.post('/users/:id/status', requireAuth, requirePermission('staff.manage'),
 
 // Admin-assisted password reset (for staff who can't complete the email flow)
 router.post('/users/:id/reset-password', requireAuth, requirePermission('staff.manage'), (req, res) => {
-  const user = db.findById('users', req.params.id);
+  // The password is the login's, also when a workspace was named.
+  const user = loginOf(db.findById('users', req.params.id));
   if (!user) return res.status(404).json({ error: 'User not found.' });
   // Resetting another admin's password is an account takeover of an admin —
   // only a real admin may do it (not merely a staff.manage holder).
@@ -1824,10 +1959,10 @@ router.post('/users/:id/reset-password', requireAuth, requirePermission('staff.m
   if (!result.valid) {
     return res.status(400).json({ error: 'Password is not strong enough.', failedRules: result.failedRules });
   }
-  // Bumping the session version signs out any session already open on this
-  // account — including one an attacker is holding — rather than leaving it
-  // to ride out its remaining cookie lifetime (up to 30 days).
-  bumpSessionVersion(user.id, {
+  // Signs out any session already open on any of this person's accounts —
+  // including one an attacker is holding — rather than leaving it to ride out
+  // its remaining cookie lifetime (up to 30 days).
+  signOutPerson(user, {
     passwordHash: bcrypt.hashSync(newPassword, 10),
     // Clear any authenticator-app / passkey-adjacent 2FA state (covers the
     // "lost my phone" case this reset is usually for), but don't drop below
@@ -1838,9 +1973,8 @@ router.post('/users/:id/reset-password', requireAuth, requirePermission('staff.m
     twoFactorEnabled: true, twoFactorMethod: 'email',
     twoFactorSecret: null, twoFactorTempSecret: null, twoFactorTempMethod: null,
     twoFactorTempOtpHash: null, twoFactorTempOtpExpires: null, backupCodeHashes: [],
-    passkeys: [],
     mustChangePassword: true, // this is a temporary password the admin just set
-  });
+  }, { passkeys: [] });
   res.json({ ok: true });
 });
 
@@ -1850,24 +1984,23 @@ router.delete('/users/:id', requireAuth, requirePermission('staff.manage'), (req
   }
   const target = db.findById('users', req.params.id);
   if (!target) return res.status(404).json({ error: 'User not found.' });
+  // Nor the login behind the workspace you are in — it takes them all with it.
+  if (!target.linkedTo && isMe(req, target)) return res.status(400).json({ error: 'You cannot delete your own account.' });
   // Deleting an admin-level account is an admin-only action, and the last
   // admin can never be deleted.
   if (['admin', 'localadmin'].includes(target.role)) {
     if (req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Only an administrator can delete an admin-level account.' });
     }
-    const adminCount = db.findAll('users', u => u.role === 'admin').length;
-    if (adminCount <= 1) {
-      return res.status(400).json({ error: 'This is the only administrator account and cannot be deleted.' });
+    if (target.role === 'admin' && !otherWorkingAdmins(target)) {
+      return res.status(400).json({ error: 'This is the only working administrator account and cannot be deleted.' });
     }
   }
   // Removing a person removes all their linked committee/group workspaces too
   // (a workspace has no independent login, so it must never be orphaned).
-  if (!target.linkedTo) {
-    db.findAll('users', u => Number(u.linkedTo) === Number(target.id))
-      .forEach(sec => db.remove('users', sec.id));
-  }
-  db.remove('users', req.params.id);
+  // Their notifications and registered devices go with them.
+  const gone = target.linkedTo ? [target] : personGroup(target);
+  gone.forEach(u => { db.remove('users', u.id); clearPersonal(u.id); });
   res.json({ ok: true });
 });
 

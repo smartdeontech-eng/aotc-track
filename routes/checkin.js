@@ -27,11 +27,25 @@ function canScan(req, ctx) {
   const ent = userEntity(req);
   return ['admin', 'localadmin'].includes(req.user.role) || (ent && ent.type === 'group' && Number(ent.id) === Number(entityId));
 }
-// Who may create/manage a group's meetings: admins, the Clerk, or that group.
+// Whose meetings these are: admins, the Clerk, or that group.
 function canManageMeeting(req, entityId) {
   if (isClerkOrAdmin(req)) return true;
   const ent = userEntity(req);
   return !!(ent && ent.type === 'group' && Number(ent.id) === Number(entityId));
+}
+// Creating, changing and removing one needs the attendance right as well, as
+// scanning does: a viewer attached to a group may look, not change.
+function canChangeMeeting(req, entityId) {
+  if (isClerkOrAdmin(req)) return true;
+  const perms = (db.findById('users', req.user.id) || {}).permissions || [];
+  return perms.includes('attendance.manage') && canManageMeeting(req, entityId);
+}
+// A real calendar day, YYYY-MM-DD. The date is printed into pages, so nothing
+// else is ever stored.
+function isRealDay(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !isNaN(d) && d.toISOString().slice(0, 10) === v;
 }
 // (member number + QR token assignment lives in utils/memberIdentity.js)
 
@@ -159,9 +173,10 @@ router.get('/meetings', requireAuth, (req, res) => {
 router.post('/meetings', requireAuth, (req, res) => {
   const { entityId, date, label, time } = req.body;
   if (!entityId || !date) return res.status(400).json({ error: 'Group and date are required.' });
-  if (!canManageMeeting(req, Number(entityId))) return res.status(403).json({ error: 'You can only create meetings for your own group.' });
+  if (!canChangeMeeting(req, Number(entityId))) return res.status(403).json({ error: 'You can only create meetings for your own group.' });
+  if (!isRealDay(date)) return res.status(400).json({ error: 'Enter a real date.' });
   const rec = db.insert('group_meetings', {
-    entityId: Number(entityId), date: String(date),
+    entityId: Number(entityId), date,
     label: String(label || 'Meeting').trim() || 'Meeting', time: String(time || '').trim(),
     createdBy: actor(req).userName,
   });
@@ -172,9 +187,12 @@ router.post('/meetings', requireAuth, (req, res) => {
 router.put('/meetings/:id', requireAuth, (req, res) => {
   const rec = db.findById('group_meetings', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Meeting not found.' });
-  if (!canManageMeeting(req, rec.entityId)) return res.status(403).json({ error: 'Not your group.' });
+  if (!canChangeMeeting(req, rec.entityId)) return res.status(403).json({ error: 'Not your group.' });
   const patch = {};
-  if (req.body.date !== undefined && req.body.date) patch.date = String(req.body.date);
+  if (req.body.date) {
+    if (!isRealDay(req.body.date)) return res.status(400).json({ error: 'Enter a real date, as YYYY-MM-DD.' });
+    patch.date = req.body.date;
+  }
   if (req.body.label !== undefined) patch.label = String(req.body.label).trim() || 'Meeting';
   if (req.body.time !== undefined) patch.time = String(req.body.time).trim();
   const updated = db.update('group_meetings', rec.id, patch);
@@ -184,7 +202,7 @@ router.put('/meetings/:id', requireAuth, (req, res) => {
 router.delete('/meetings/:id', requireAuth, (req, res) => {
   const rec = db.findById('group_meetings', Number(req.params.id));
   if (!rec) return res.status(404).json({ error: 'Meeting not found.' });
-  if (!canManageMeeting(req, rec.entityId)) return res.status(403).json({ error: 'Not your group.' });
+  if (!canChangeMeeting(req, rec.entityId)) return res.status(403).json({ error: 'Not your group.' });
   // Don't silently discard check-ins already recorded against this meeting.
   const checkins = db.findAll('checkins', c => c.key === `gmtg:${rec.id}`);
   if (checkins.length) {

@@ -42,7 +42,7 @@ document.getElementById('testEmailBtn').addEventListener('click', async () => {
   try {
     const r = await api('/settings/test-email', { method: 'POST' });
     el.textContent = `Sent to ${r.sentTo}. Check that inbox (and spam folder).`;
-    el.style.color = 'var(--primary)';
+    el.style.color = 'var(--primary-text)';
   } catch (err) { el.textContent = err.message; el.style.color = 'var(--pcg-red)'; }
 });
 
@@ -54,7 +54,7 @@ document.getElementById('testSmsBtn').addEventListener('click', async () => {
   try {
     const r = await api('/settings/test-sms', { method: 'POST', body: { to, phoneCountry: '+233' } });
     el.textContent = `Sent to ${r.sentTo}. It should arrive within a minute.`;
-    el.style.color = 'var(--primary)';
+    el.style.color = 'var(--primary-text)';
   } catch (err) { el.textContent = err.message; el.style.color = 'var(--pcg-red)'; }
 });
 

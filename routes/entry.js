@@ -12,7 +12,8 @@ const { logActivity } = require('../utils/activityLog');
 const { notifyUser, notifyApprovers } = require('../utils/approvalNotify');
 const { sortGroups } = require('../utils/groupOrder');
 const { posterSvg } = require('../utils/submissionPoster');
-const { statsFor } = require('../utils/derivedKpi');
+const { statsFor, automaticKpi } = require('../utils/derivedKpi');
+const { periodFrom, periodError, pickSubmission, submissionRow } = require('../utils/reportPeriod');
 const { resolveWindow } = require('../utils/unlockKinds');
 
 // How long an approved change request keeps a submitted quarter open when the
@@ -82,8 +83,8 @@ function lockedError(res) {
 
 // GET /api/entry/data?year=&quarter=&entityType=&entityId=
 router.get('/data', requireAuth, (req, res) => {
-  const year = Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year;
-  const quarter = Number(req.query.quarter) || Math.floor(new Date().getMonth() / 3) + 1;
+  const { year, quarter, error } = periodFrom(req.query);
+  if (error) return res.status(400).json({ error });
   let ent = resolveEntity(req);
   if (!ent) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
   if (!canViewAll(req)) {
@@ -100,7 +101,7 @@ router.get('/data', requireAuth, (req, res) => {
   const actIds = new Set(activities.map(a => a.id));
   const activityUpdates = db.findAll('activity_updates', u => u.year === year && actIds.has(u.activityId));
   const narrative = db.findOne('narratives', n => n.year === year && n.quarter === quarter && n.entityType === ent.type && Number(n.entityId) === Number(ent.id)) || null;
-  const submission = db.findOne('submissions', s => s.year === year && s.quarter === quarter && s.entityType === ent.type && Number(s.entityId) === Number(ent.id)) || null;
+  const submission = submissionRow(year, quarter, ent.type, ent.id);
 
   const special = {};
   if (code === 'Fin') special.finance = db.findOne('finance_quarterly', f => f.year === year && f.quarter === quarter) || null;
@@ -109,6 +110,12 @@ router.get('/data', requireAuth, (req, res) => {
     special.pdbp = db.findOne('pdbp_quarterly', p => p.year === year && p.quarter === quarter) || null;
     special.lands = db.findAll('lands');
     special.properties = db.findAll('properties');
+  }
+  // The Harvest Committee's goals for the quarter are its scheduled harvests.
+  const HP = require('../utils/harvestPlan');
+  if (ent.type === 'committee' && HP.isHarvestCommittee('committee', db.findById('committees', Number(ent.id)))) {
+    const plan = HP.planFor(year);
+    special.harvest = { ...plan.quarters[quarter - 1], yearTarget: plan.target, yearRealised: plan.realised, undated: plan.events.filter(e => !e.date).map(e => e.name) };
   }
   // ---- Live stats gathered elsewhere in the system that inform KPI figures --
   // These are DERIVED, never typed: the Attendance page is the single source of
@@ -143,8 +150,11 @@ router.get('/data', requireAuth, (req, res) => {
 // PUT /api/entry/kpi  { year, quarter, goalId, values: [] }
 router.put('/kpi', requireAuth, requirePermission('entry.manage'), (req, res) => {
   const { year, quarter, goalId, values } = req.body;
+  const bad = periodError(year, quarter); if (bad) return res.status(400).json({ error: bad });
+  if (!Array.isArray(values)) return res.status(400).json({ error: 'No figures were sent.' });
   const goal = db.findById('goals', Number(goalId));
   if (!goal) return res.status(404).json({ error: 'Goal not found.' });
+  if (Number(goal.year) !== Number(year)) return res.status(400).json({ error: `${goal.code} is a ${goal.year} goal. Open ${goal.year} to enter its figures.` });
   const ent = userEntity(req);
   const crossEntity = canManageAllEntities(req);
   const isOwn = crossEntity || (ent && entityCode(ent.type, ent.id) === goal.ownerCode);
@@ -153,7 +163,17 @@ router.put('/kpi', requireAuth, requirePermission('entry.manage'), (req, res) =>
   const entId = type === 'congregation' ? 0 : (crossEntity ? (db.findOne(type === 'committee' ? 'committees' : 'groups', c => c.code === goal.ownerCode) || {}).id : ent.id);
   if (isLocked(year, quarter, type, entId)) return lockedError(res);
   const existing = db.findOne('kpi_entries', e => e.year === Number(year) && e.quarter === Number(quarter) && e.goalId === goal.id);
-  const vals = Array.isArray(values) ? values.slice(0, goal.kpis.length) : [];
+  // Figures the app works out are not taken from the page: they are stored as
+  // worked out here, and CLN-02's parent copy (shown, but made up of the
+  // groups' own entries) is never stored at all, or it would count twice.
+  const cache = {};
+  const vals = (goal.kpis || []).map((k, i) => {
+    const a = automaticKpi(goal, i, { year: Number(year), quarter: Number(quarter), entityType: type, entityId: Number(entId), cache });
+    if (!a) return values[i] === undefined ? null : values[i];
+    if (a.displayOnly) return null;
+    const kept = existing && existing.values ? existing.values[i] : null;
+    return a.value !== null && a.value !== undefined ? a.value : kept === undefined ? null : kept;
+  });
   let rec;
   if (existing) rec = db.update('kpi_entries', existing.id, { values: vals });
   else rec = db.insert('kpi_entries', { year: Number(year), quarter: Number(quarter), goalId: goal.id, entityType: type, entityId: Number(entId), ownerCode: goal.ownerCode, values: vals });
@@ -164,8 +184,10 @@ router.put('/kpi', requireAuth, requirePermission('entry.manage'), (req, res) =>
 // PUT /api/entry/activity-update  { year, quarter, activityId, actual, remarks, actualSpend }
 router.put('/activity-update', requireAuth, requirePermission('entry.manage'), (req, res) => {
   const { year, quarter, activityId } = req.body;
+  const bad = periodError(year, quarter); if (bad) return res.status(400).json({ error: bad });
   const act = db.findById('activities', Number(activityId));
   if (!act) return res.status(404).json({ error: 'Activity not found.' });
+  if (Number(act.year) !== Number(year)) return res.status(400).json({ error: `That activity is on the ${act.year} plan, not ${year}.` });
   const ent = userEntity(req);
   const isOwn = canManageAllEntities(req) || (ent && ent.type === act.entityType && Number(ent.id) === Number(act.entityId));
   if (!isOwn) return res.status(403).json({ error: 'You can only update your own activities.' });
@@ -186,6 +208,7 @@ router.put('/activity-update', requireAuth, requirePermission('entry.manage'), (
 // PUT /api/entry/narrative  { year, quarter, preamble, achievements, challenges, recommendations }
 router.put('/narrative', requireAuth, requirePermission('entry.manage'), (req, res) => {
   const { year, quarter } = req.body;
+  const bad = periodError(year, quarter); if (bad) return res.status(400).json({ error: bad });
   let ent = resolveEntity(req);
   if (!ent || ent.type === 'congregation' && !isAdmin(req)) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
   if (isLocked(year, quarter, ent.type, ent.id)) return lockedError(res);
@@ -215,6 +238,7 @@ function specialGuard(req, res, code) {
 router.put('/finance', requireAuth, requirePermission('finance.quarterly'), (req, res) => {
   if (!specialGuard(req, res, 'Fin')) return;
   const { year, quarter, earmarked, almanac } = req.body;
+  const bad = periodError(year, quarter); if (bad) return res.status(400).json({ error: bad });
   const finEnt = db.findOne('committees', c => c.code === 'Fin');
   if (isLocked(year, quarter, 'committee', finEnt.id)) return lockedError(res);
   const existing = db.findOne('finance_quarterly', f => f.year === Number(year) && f.quarter === Number(quarter));
@@ -237,6 +261,7 @@ router.put('/finance', requireAuth, requirePermission('finance.quarterly'), (req
 router.put('/membership', requireAuth, requirePermission('entry.manage'), (req, res) => {
   if (!specialGuard(req, res, 'AHRM')) return;
   const { year, quarter, categories } = req.body;
+  const bad = periodError(year, quarter); if (bad) return res.status(400).json({ error: bad });
   const ahrm = db.findOne('committees', c => c.code === 'AHRM');
   if (isLocked(year, quarter, 'committee', ahrm.id)) return lockedError(res);
   const existing = db.findOne('membership_quarterly', m => m.year === Number(year) && m.quarter === Number(quarter));
@@ -249,6 +274,7 @@ router.put('/membership', requireAuth, requirePermission('entry.manage'), (req, 
 router.put('/pdbp', requireAuth, requirePermission('entry.manage'), (req, res) => {
   if (!specialGuard(req, res, 'PDBP')) return;
   const { year, quarter, lands, properties } = req.body;
+  const bad = periodError(year, quarter); if (bad) return res.status(400).json({ error: bad });
   const pd = db.findOne('committees', c => c.code === 'PDBP');
   if (isLocked(year, quarter, 'committee', pd.id)) return lockedError(res);
   const existing = db.findOne('pdbp_quarterly', p => p.year === Number(year) && p.quarter === Number(quarter));
@@ -264,16 +290,23 @@ router.put('/pdbp', requireAuth, requirePermission('entry.manage'), (req, res) =
 // ---- Submit / lock / unlock ----
 router.post('/submit', requireAuth, requirePermission('entry.manage'), (req, res) => {
   const { year, quarter } = req.body;
+  const bad = periodError(year, quarter); if (bad) return res.status(400).json({ error: bad });
   let ent = resolveEntity(req);
   if (!ent || (ent.type === 'congregation' && !isAdmin(req))) return res.status(403).json({ error: 'Your account is not attached to a committee or group.' });
   if (isLocked(year, quarter, ent.type, ent.id)) return res.status(400).json({ error: 'Already submitted.' });
   // Resubmitting during an approved change window closes the window and
   // re-locks immediately (rather than inserting a duplicate submission).
-  const existing = findSubmission(year, quarter, ent.type, ent.id);
+  // So does resubmitting after an admin unlock: the same row goes back to
+  // submitted. (A second row used to be added, and every reader kept finding
+  // the unlocked one, so the quarter read "Reopened" while saving was refused.)
+  const existing = submissionRow(year, quarter, ent.type, ent.id);
   let rec;
   if (existing) {
+    const wasUnlocked = existing.status !== 'submitted';
     rec = db.update('submissions', existing.id, {
-      reopenedUntil: null,
+      status: 'submitted', reopenedUntil: null,
+      ...(wasUnlocked ? { reopenedBy: null, reopenedAt: null, reopenedMode: null } : {}),
+      unlockedBy: null, unlockedAt: null,
       resubmittedBy: actor(req).userName, resubmittedAt: new Date().toISOString(),
     });
     // Mark the change request(s) that opened this window as completed.
@@ -281,7 +314,7 @@ router.post('/submit', requireAuth, requirePermission('entry.manage'), (req, res
       r.entityType === ent.type && Number(r.entityId) === Number(ent.id) &&
       Number(r.year) === Number(year) && Number(r.quarter) === Number(quarter)
     ).forEach(r => db.update('change_requests', r.id, { status: 'completed', completedAt: new Date().toISOString() }));
-    logActivity({ ...actor(req), action: `Resubmitted Q${quarter} ${year} (change window closed)`, entityType: 'submission', entityId: rec.id, entityLabel: rec.ownerCode });
+    logActivity({ ...actor(req), action: `Resubmitted Q${quarter} ${year} (${wasUnlocked ? 'after an unlock' : 'change window closed'})`, entityType: 'submission', entityId: rec.id, entityLabel: rec.ownerCode });
   } else {
     rec = db.insert('submissions', {
       year: Number(year), quarter: Number(quarter), entityType: ent.type, entityId: Number(ent.id),
@@ -337,7 +370,7 @@ function buildBoard(year, quarter) {
   const now = new Date();
 
   const rowFor = (type, e) => {
-    const sub = subs.find(s => s.entityType === type && Number(s.entityId) === Number(e.id)) || null;
+    const sub = pickSubmission(subs.filter(s => s.entityType === type && Number(s.entityId) === Number(e.id)));
     // Two ways a submitted quarter can be open again: a timed change window,
     // or an admin stripping the lock outright (POST /unlock sets status to
     // 'unlocked' and no expiry). Both are "open"; counting the second as
@@ -384,15 +417,13 @@ function buildBoard(year, quarter) {
 }
 
 function boardQuery(req) {
-  return {
-    year: Number(req.query.year) || (db.findOne('years', y => y.active) || {}).year,
-    quarter: Number(req.query.quarter) || Math.floor(new Date().getMonth() / 3) + 1,
-  };
+  return periodFrom(req.query);
 }
 
 router.get('/submission-board', requireAuth, (req, res) => {
   if (!canViewAll(req)) return res.status(403).json({ error: 'This is a congregation-wide view.' });
-  const { year, quarter } = boardQuery(req);
+  const { year, quarter, error } = boardQuery(req);
+  if (error) return res.status(400).json({ error });
   res.json(buildBoard(year, quarter));
 });
 
@@ -403,7 +434,8 @@ router.get('/submission-board', requireAuth, (req, res) => {
 // canvas and saves the PNG, which also keeps it working offline.
 router.get('/submission-board/poster.svg', requireAuth, (req, res) => {
   if (!canViewAll(req)) return res.status(403).json({ error: 'This is a congregation-wide view.' });
-  const { year, quarter } = boardQuery(req);
+  const { year, quarter, error } = boardQuery(req);
+  if (error) return res.status(400).json({ error });
   const svg = posterSvg(buildBoard(year, quarter));
   res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
 });

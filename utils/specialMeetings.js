@@ -20,6 +20,9 @@
 //                 Session Clerk or an admin (utils/smsSenders.js), like
 //                 announcements. Nothing reaches invitees before approval;
 //                 reminders run only once approved.
+//   inviteBefore  the details as last approved, while a change to them waits
+//                 (null otherwise). Invitees go on seeing these; a declined
+//                 change puts them back.
 //   rsvps         { [rid]: { answer: 'yes' | 'no', at, by } } — Coming / Not
 //                 coming, in the app (an invitee with a login answers; the
 //                 organiser can mark anyone's answer, e.g. after a phone call).
@@ -175,9 +178,11 @@ async function approveSpecialInvites(approver, id) {
   const rec = db.findById('meetings', Number(id));
   if (!rec || rec.kind !== 'special') return { status: 404, body: { error: 'Meeting not found.' } };
   if (rec.inviteStatus !== 'pending') return { status: 409, body: { error: 'These invitations have already been decided.' } };
-  const upd = db.update('meetings', rec.id, { inviteStatus: 'approved', inviteDecidedBy: approver.name || '', inviteDecidedAt: new Date().toISOString() });
+  // A change to a meeting people were already invited to reads as a change.
+  const changed = !!rec.inviteBefore;
+  const upd = db.update('meetings', rec.id, { inviteStatus: 'approved', inviteBefore: null, inviteDecidedBy: approver.name || '', inviteDecidedAt: new Date().toISOString() });
   const when = toLocalDate(rec.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
-  const sent = await notifyInvitees(upd, `${rec.specialType}: ${rec.title}`, 'You are invited:', `${rec.title} — ${when} at ${rec.time}, ${rec.venueName || 'venue TBA'}.\n${rec.agenda || ''}`);
+  const sent = await notifyInvitees(upd, `${changed ? 'Meeting updated: ' : ''}${rec.specialType}: ${rec.title}`, changed ? 'UPDATED —' : 'You are invited:', `${rec.title} — ${when} at ${rec.time}, ${rec.venueName || 'venue TBA'}.\n${rec.agenda || ''}`);
   try { require('./activityLog').logActivity({ userId: approver.id, userName: approver.name, action: `Approved ${String(rec.specialType).toLowerCase()} invitations — ${sent.people} people, ${sent.sms} by SMS`, entityType: 'meeting', entityId: rec.id, entityLabel: rec.title }); } catch (e) {}
   if (rec.createdById) { try { await push.sendPushToUsers([rec.createdById], { title: 'Invitations approved and sent', body: `"${rec.title}" — ${sent.people} invited, ${sent.sms} by SMS.`, url: `/meetings.html?m=${rec.id}`, kind: 'approval-status' }); } catch (e) {} }
   return { status: 200, body: { id: rec.id, ...sent } };
@@ -189,6 +194,13 @@ async function declineSpecialInvites(approver, id, reason) {
   if (!rec || rec.kind !== 'special') return { status: 404, body: { error: 'Meeting not found.' } };
   if (rec.inviteStatus !== 'pending') return { status: 409, body: { error: 'These invitations have already been decided.' } };
   const why = String(reason || '').trim().slice(0, 300);
+  // A declined CHANGE leaves the meeting as it was approved, and as people know it.
+  if (rec.inviteBefore) {
+    db.update('meetings', rec.id, { ...rec.inviteBefore, inviteBefore: null, inviteStatus: 'approved', declineReason: why });
+    try { require('./activityLog').logActivity({ userId: approver.id, userName: approver.name, action: `Declined a change to a ${String(rec.specialType).toLowerCase()}${why ? `: ${why}` : ''}`, entityType: 'meeting', entityId: rec.id, entityLabel: rec.inviteBefore.title }); } catch (e) {}
+    if (rec.createdById) { try { await push.sendPushToUsers([rec.createdById], { title: 'Change not approved', body: `"${rec.inviteBefore.title}" stays as it was${why ? ` — ${why}` : ''}.`, url: '/meetings.html', kind: 'approval-status' }); } catch (e) {} }
+    return { status: 200, body: { id: rec.id, declined: true, kept: true } };
+  }
   // Declined = the meeting does not go ahead as scheduled; nobody was told of it.
   db.update('meetings', rec.id, { inviteStatus: 'declined', status: 'cancelled', inviteDecidedBy: approver.name || '', inviteDecidedAt: new Date().toISOString(), declineReason: why });
   try { require('./activityLog').logActivity({ userId: approver.id, userName: approver.name, action: `Declined ${String(rec.specialType).toLowerCase()} invitations${why ? `: ${why}` : ''}`, entityType: 'meeting', entityId: rec.id, entityLabel: rec.title }); } catch (e) {}

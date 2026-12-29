@@ -1,9 +1,19 @@
 // Automatic + on-demand backups of the data/ folder (the SQLite database, as a
-// snapshot plus a JSON copy of every collection, and settings/photos) and
-// public/uploads/ (product photos). Backups are plain directory copies under
-// backups/<timestamp>/ — no extra dependency needed to create them, and
-// they're trivial to restore (just copy back). A ZIP of any backup can be
-// streamed on demand for downloading via the browser (uses `archiver`).
+// snapshot plus a JSON copy of every collection, and settings/photos) and of
+// every folder of uploaded files the records point to. Backups are plain
+// directory copies under backups/<timestamp>/ — no extra dependency needed to
+// create them. A ZIP of any backup can be streamed on demand for downloading
+// via the browser (uses `archiver`).
+//
+// TO RESTORE (app stopped), copy each folder of the backup back to its place:
+//   data/            → data/ (first move the live aotc.db-wal and aotc.db-shm away;
+//                      data/json is a readable copy, not needed)
+//   uploads/         → public/uploads/
+//   document-files/  → document-files/   (ShareHub)
+//   marriage-files/  → marriage-files/
+//   minutes/         → minutes/          (minutes and correspondence scans)
+// Each backup carries the same list in RESTORE.txt. Always COPY out of a backup
+// (cp -r), never edit or move a file in it: see copyTree below.
 const fs = require('fs');
 const path = require('path');
 const archiver = require('archiver');
@@ -11,8 +21,23 @@ const { logNotification } = require('./notifications');
 
 const ROOT = path.join(__dirname, '..');
 const DATA_DIR_LINK = path.join(ROOT, 'data');
-const UPLOADS_DIR_LINK = path.join(ROOT, 'public', 'uploads');
+// folder in the backup → where the live one is. Until Dec 2026 only uploads was
+// here: the records of ShareHub, marriages and minutes were saved, their files not.
+const FILE_FOLDERS = {
+  uploads: path.join(ROOT, 'public', 'uploads'),
+  'document-files': path.join(ROOT, 'document-files'),
+  'marriage-files': path.join(ROOT, 'marriage-files'),
+  minutes: path.join(ROOT, 'minutes'),
+};
 const BACKUPS_DIR = path.join(ROOT, 'backups');
+const RESTORE_NOTE = `To restore this backup, stop the app and COPY each folder back to its place in the app's folder:
+  data            to data            (first move the live aotc.db-wal and aotc.db-shm out of data; data/json is a readable copy, not needed)
+  uploads         to public/uploads
+  document-files  to document-files
+  marriage-files  to marriage-files
+  minutes         to minutes
+Copy, do not move or edit: unchanged files are shared with the other backups.
+`;
 
 // Kept: the last backup of each of the last 14 days that have one, and the newest
 // 5 whatever their day. (It was simply the newest 14, and one is made at every
@@ -54,9 +79,39 @@ function timestampName() {
 // 2026). Every path here is resolved to the real folder first.
 const real = p => { try { return fs.realpathSync(p); } catch (e) { return p; } };
 
+// Copy a folder of uploaded files, following links (statSync and copyFileSync
+// both do), so the copy never contains a link to the live folder. A file that is
+// the same as in the previous backup (size and time) is hard-linked to THAT
+// COPY instead of written again: nineteen kept backups then hold one copy of
+// each scan. The live file itself is never linked, removing a backup leaves the
+// others whole, and where links do not work (a mounted drive) it is copied.
+function copyTree(src, dest, prev) {
+  ensureDir(dest);
+  for (const name of fs.readdirSync(src)) {
+    const from = path.join(src, name), to = path.join(dest, name), old = prev && path.join(prev, name);
+    let st;
+    try { st = fs.statSync(from); } catch (e) { if (e.code === 'ENOENT') continue; throw e; } // removed meanwhile, or a dead link
+    if (st.isDirectory()) { copyTree(from, to, old); continue; }
+    if (!st.isFile()) continue;
+    if (old) {
+      try {
+        const o = fs.lstatSync(old);
+        if (o.isFile() && o.size === st.size && Math.abs(o.mtimeMs - st.mtimeMs) < 2) { fs.linkSync(old, to); continue; }
+      } catch (e) { /* not there, or no links here: copy */ }
+    }
+    try { fs.copyFileSync(from, to); fs.utimesSync(to, st.atime, st.mtime); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+}
+// The newest backup in `dir` before `name`, to compare with.
+function previousBackup(dir, name) {
+  const names = fs.readdirSync(dir, { withFileTypes: true })
+    .filter(e => e.isDirectory() && e.name.startsWith('backup-') && e.name < name).map(e => e.name).sort();
+  return names.length ? path.join(dir, names[names.length - 1]) : null;
+}
+
 function runBackup() {
   ensureDir(BACKUPS_DIR);
-  const DATA_DIR = real(DATA_DIR_LINK), UPLOADS_DIR = real(UPLOADS_DIR_LINK), BACKUPS_DIR_REAL = real(BACKUPS_DIR);
+  const DATA_DIR = real(DATA_DIR_LINK), BACKUPS_DIR_REAL = real(BACKUPS_DIR);
   const name = timestampName();
   const dest = path.join(BACKUPS_DIR_REAL, name);
   ensureDir(dest);
@@ -77,9 +132,12 @@ function runBackup() {
     db.snapshot(path.join(dest, 'data', path.basename(db.DB_PATH)));
     db.exportJson(path.join(dest, 'data', 'json'));
   }
-  if (fs.existsSync(UPLOADS_DIR)) {
-    fs.cpSync(UPLOADS_DIR, path.join(dest, 'uploads'), { recursive: true, dereference: true });
+  const prev = previousBackup(BACKUPS_DIR_REAL, name);
+  for (const [folder, link] of Object.entries(FILE_FOLDERS)) {
+    const from = real(link);
+    if (fs.existsSync(from)) copyTree(from, path.join(dest, folder), prev && path.join(prev, folder));
   }
+  fs.writeFileSync(path.join(dest, 'RESTORE.txt'), RESTORE_NOTE);
 
   pruneOldBackups();
   mirrorOffsite(name, dest);
@@ -98,7 +156,7 @@ function mirrorOffsite(name, dest) {
   if (!mirror) return;
   try {
     ensureDir(mirror);
-    fs.cpSync(dest, path.join(mirror, name), { recursive: true });
+    copyTree(dest, path.join(mirror, name), previousBackup(mirror, name));
     const entries = fs.readdirSync(mirror, { withFileTypes: true })
       .filter(e => e.isDirectory() && e.name.startsWith('backup-')).map(e => e.name).sort();
     toPrune(entries).forEach(n => fs.rmSync(path.join(mirror, n), { recursive: true, force: true }));

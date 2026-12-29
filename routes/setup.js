@@ -27,6 +27,8 @@ const goalsManage = [requireAuth, requireAnyPermission('goals.manage', 'planning
 // a dozen route files and now live in one place.
 const { actor, userEntity, isAdmin, canViewAll, userEntityIds, deriveOwnerType } = require('../utils/scope');
 const { sortGroups } = require('../utils/groupOrder');
+const { figuresFor, familyOf } = require('../utils/goalRollup');
+const RF = require('../public/js/report-figures');
 // May a goal this person creates go live immediately? Only the Admin tier and
 // the Session Clerk (approvals.manage). Everyone else who can reach the goals
 // form (e.g. the Reporting Coordinator with goals.manage) must submit the goal
@@ -97,8 +99,7 @@ router.put('/years/:id/activate', ...yearsManage, (req, res) => {
 
 // ---------- Year rollover ----------
 // Creates the new year: copies every goal, auto-filling "previous year
-// actual" from this year's entered figures (sum for counts, last value for
-// %/dates). TYRP targets are cleared (the new template sets them); local
+// actual" from this year's figures. TYRP targets are cleared (the new template sets them); local
 // goals keep their text targets. Activities copy as drafts.
 router.post('/rollover', ...yearsManage, (req, res) => {
   const newYear = Number(req.body.newYear);
@@ -107,51 +108,47 @@ router.post('/rollover', ...yearsManage, (req, res) => {
   const fromYear = newYear - 1;
   const goals = db.findAll('goals', g => g.year === fromYear);
   if (!goals.length) return res.status(400).json({ error: `No ${fromYear} goals to roll over.` });
-  const entries = db.findAll('kpi_entries', e => e.year === fromYear);
 
-  let created = 0;
-  goals.forEach(g => {
-    const kpis = (g.kpis || []).map((k, i) => {
-      let prev = null;
-      const unit = (k.unit || '').toLowerCase();
-      if (unit === '%' || unit === 'date') {
-        for (let q = 4; q >= 1; q--) {
-          const e = entries.find(x => x.goalId === g.id && x.quarter === q);
-          const v = e && e.values ? e.values[i] : null;
-          if (v !== null && v !== undefined && v !== '') { prev = v; break; }
-        }
-      } else {
-        let sum = 0, any = false;
-        for (let q = 1; q <= 4; q++) {
-          const e = entries.find(x => x.goalId === g.id && x.quarter === q);
-          const v = e && e.values ? Number(e.values[i]) : NaN;
-          if (!isNaN(v)) { sum += v; any = true; }
-        }
-        prev = any ? sum : null;
-      }
-      return { ...k, prevActual: prev, target: (g.source === 'tyrp' || g.source === 'merged') ? null : k.target };
-    });
-    db.insert('goals', { ...g, id: undefined, year: newYear, kpis, createdAt: undefined });
-    created++;
+  // "Previous year actual" is the year's figure as the reports print it:
+  // worked-out and shared figures included, counts added up, averages and
+  // percentages averaged over the quarters reported, the last date given.
+  const F = figuresFor(fromYear);
+  const newGoals = goals.map(g => ({
+    ...g, year: newYear,
+    kpis: (g.kpis || []).map((k, i) => ({
+      ...k, prevActual: RF.yearFigure(k, [1, 2, 3, 4].map(q => F.value(g, i, q))),
+      target: (g.source === 'tyrp' || g.source === 'merged') ? null : k.target,
+    })),
+  }));
+  const oldActs = req.body.copyActivities === false ? [] : db.findAll('activities', a => a.year === fromYear);
+  const missingEvents = ['Launch', '1st Fundraising', '2nd Fundraising', 'Main Harvest']
+    .map((name, i) => ({ year: newYear, name, target: null, order: i + 1 }))
+    .filter(e => !db.findOne('fundraising_events', x => x.year === newYear && x.name === e.name));
+  const needMeta = !db.findOne('fundraising_meta', m => m.year === newYear);
+  const needYear = !db.findOne('years', y => y.year === newYear);
+
+  // All or nothing: half a new year could not be rolled over again.
+  // db.insert() opens a transaction of its own and they do not nest, so the
+  // rows are written here in the same shape it gives them.
+  const add = (collection, rec) => {
+    const id = db.nextId(collection);
+    const { createdAt, updatedAt, ...rest } = rec;
+    const row = { ...rest, id, createdAt: new Date().toISOString() };
+    db.sql.run('INSERT INTO records (collection, id, doc) VALUES (?, ?, ?)', collection, id, JSON.stringify(row));
+    return row;
+  };
+  const newIdOf = new Map(); // last year's goal → this year's copy
+  db.transaction(() => {
+    newGoals.forEach(g => newIdOf.set(Number(g.id), add('goals', g).id));
+    // Activities come over as drafts, under the NEW year's copy of their goal.
+    oldActs.forEach(a => add('activities', { ...a, year: newYear, actualSpend: null, goalId: a.goalId ? newIdOf.get(Number(a.goalId)) || null : null }));
+    missingEvents.forEach(e => add('fundraising_events', e));
+    if (needMeta) add('fundraising_meta', { year: newYear, annualTarget: null });
+    if (needYear) add('years', { year: newYear, active: false, quarters: { 1: 'open', 2: 'open', 3: 'open', 4: 'open' } });
   });
+  const created = newGoals.length, acts = oldActs.length;
 
-  // carry activities as drafts
-  let acts = 0;
-  if (req.body.copyActivities !== false) {
-    db.findAll('activities', a => a.year === fromYear).forEach(a => {
-      db.insert('activities', { ...a, id: undefined, year: newYear, actualSpend: null, createdAt: undefined });
-      acts++;
-    });
-  }
-  // fundraising events for the new year
-  ['Launch', '1st Fundraising', '2nd Fundraising', 'Main Harvest'].forEach((name, i) => {
-    if (!db.findOne('fundraising_events', e => e.year === newYear && e.name === name)) {
-      db.insert('fundraising_events', { year: newYear, name, target: null, order: i + 1 });
-    }
-  });
-  if (!db.findOne('fundraising_meta', m => m.year === newYear)) db.insert('fundraising_meta', { year: newYear, annualTarget: null });
-
-  const yr = db.findOne('years', y => y.year === newYear) || db.insert('years', { year: newYear, active: false, quarters: { 1: 'open', 2: 'open', 3: 'open', 4: 'open' } });
+  const yr = db.findOne('years', y => y.year === newYear);
   logActivity({ ...actor(req), action: `Rolled over to ${newYear} (${created} goals, ${acts} activities)`, entityType: 'year', entityId: yr.id, entityLabel: String(newYear) });
   res.json({ ok: true, goals: created, activities: acts });
 });
@@ -176,6 +173,12 @@ const normEntName = n => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim
 function clash(collection, { code, name }, exceptId) {
   const all = db.findAll(collection, r => Number(r.id) !== Number(exceptId));
   const byCode = code !== undefined && all.find(r => normEntCode(r.code) === normEntCode(code));
+  // A code names ONE body: goals and reports find their owner by it, so a group
+  // may not take a committee's code either, nor anyone the congregation's own.
+  if (code !== undefined && normEntCode(code) === 'OG') return 'The code OG belongs to the congregation. Choose another.';
+  const other = collection === 'groups' ? 'committees' : 'groups';
+  const across = code !== undefined && db.findOne(other, r => normEntCode(r.code) === normEntCode(code));
+  if (across) return `The code ${across.code} is already used by the ${other === 'groups' ? 'group' : 'committee'} \u201c${across.name}\u201d.`;
   if (byCode) return `The code ${byCode.code} is already used by \u201c${byCode.name}\u201d${byCode.active === false ? ' (archived \u2014 restore it instead)' : ''}.`;
   const byName = name !== undefined && all.find(r => normEntName(r.name) === normEntName(name));
   if (byName) return `\u201c${byName.name}\u201d already exists${byName.active === false ? ' but is archived \u2014 restore it instead of creating a new one' : ''}.`;
@@ -649,6 +652,50 @@ router.post('/goals', ...goalsManage, (req, res) => {
   res.json({ pending: true, request: reqRec });
 });
 
+// ---------- Changing a goal's KPIs ----------
+// Quarterly figures are stored by a KPI's POSITION in its goal, and so are the
+// special meetings counted toward it. Taking out the first of three KPIs used
+// to slide every figure onto the wrong one, in locked quarters too. So: work
+// out which old KPI each new row is, refuse to drop one that has figures, and
+// move the figures of the rest along with them.
+//
+// The page sends `from` (the old position; null = a new row). An older page or
+// request without it is matched by description, then by position when nothing
+// was added or removed.
+//   → { error } or { kpis, from, apply() }
+const kpiName = k => String((k && k.description) || '').trim().toLowerCase();
+function planKpis(goal, sent) {
+  if (!Array.isArray(sent)) return { error: 'The KPIs were not sent properly. Refresh the page and try again.' };
+  const old = goal.kpis || [];
+  const taken = new Set();
+  const take = i => { if (!Number.isInteger(i) || !old[i] || taken.has(i)) return null; taken.add(i); return i; };
+  const marked = sent.some(k => k && k.from !== undefined);
+  const from = sent.map(k => (marked && k.from !== null && k.from !== undefined ? take(Number(k.from)) : null));
+  if (!marked) {
+    sent.forEach((k, i) => { if (old[i] && kpiName(old[i]) === kpiName(k)) from[i] = take(i); });
+    sent.forEach((k, i) => { if (from[i] === null) from[i] = take(old.findIndex((o, j) => !taken.has(j) && kpiName(o) === kpiName(k))); });
+    if (sent.length === old.length) sent.forEach((k, i) => { if (from[i] === null) from[i] = take(i); });
+  }
+  const entries = db.findAll('kpi_entries', e => Number(e.goalId) === goal.id);
+  const linked = db.findAll('meetings', m => m.kpiLink && Number(m.kpiLink.goalId) === goal.id);
+  for (let i = 0; i < old.length; i++) {
+    if (taken.has(i)) continue;
+    const has = entries.filter(e => { const v = (e.values || [])[i]; return v !== null && v !== undefined && v !== ''; });
+    if (has.length) return { error: `\u201c${old[i].description}\u201d cannot be removed: it has figures for ${has.map(e => `Q${e.quarter} ${e.year}`).sort().join(', ')}.` };
+    if (linked.some(m => Number(m.kpiLink.index) === i && m.status !== 'cancelled')) return { error: `\u201c${old[i].description}\u201d cannot be removed: a meeting counts toward it.` };
+  }
+  const moved = from.some((f, i) => f !== null && f !== i);
+  // The copies of a shared goal are added together by position.
+  if (moved && familyOf(goal)) return { error: `${goal.code} is shared with other committees or groups, so only its last KPI can be removed.` };
+  const kpis = sent.map((k, i) => { const { from: _f, ...rest } = k || {}; return { ...(from[i] === null ? {} : old[from[i]]), ...rest }; });
+  const apply = () => {
+    if (!moved) return;
+    entries.forEach(e => db.update('kpi_entries', e.id, { values: from.map(f => (f === null || (e.values || [])[f] === undefined ? null : e.values[f])) }));
+    linked.forEach(m => { const at = from.indexOf(Number(m.kpiLink.index)); if (at >= 0) db.update('meetings', m.id, { kpiLink: { ...m.kpiLink, index: at } }); });
+  };
+  return { kpis, from, apply };
+}
+
 // ---------- Goal requests (propose -> Session Clerk approves) ----------
 // Approvers see every pending request; a proposer sees only their own.
 router.get('/goal-requests', requireAuth, (req, res) => {
@@ -669,6 +716,13 @@ router.post('/goal-requests/:id/approve', ...approve, (req, res) => {
     }
     const patch = { ...(rec.patch || {}) };
     delete patch.ownerCode; delete patch.ownerType;
+    if (patch.kpis !== undefined) {
+      const was = ((rec.before || {}).kpis || goal.kpis || []).map(kpiName).join('|');
+      if (was !== (goal.kpis || []).map(kpiName).join('|')) return res.status(409).json({ error: `The KPIs of ${goal.code} have changed since this was proposed. Decline it and ask for it to be sent again.` });
+      const plan = planKpis(goal, patch.kpis);
+      if (plan.error) return res.status(409).json({ error: plan.error });
+      patch.kpis = plan.kpis; plan.apply();
+    }
     const updated = db.update('goals', goal.id, patch);
     db.update('goal_requests', rec.id, { status: 'approved', decidedBy: actor(req).userName, decidedAt: new Date().toISOString() });
     logActivity({ ...actor(req), action: 'Approved goal change', entityType: 'goal', entityId: goal.id, entityLabel: goal.code });
@@ -722,7 +776,16 @@ router.put('/goals/:id', ...goalsManage, (req, res) => {
     patch.ownerType = t;
   }
 
+  let kpiPlan = null;
+  if (patch.kpis !== undefined) {
+    kpiPlan = planKpis(rec, patch.kpis);
+    if (kpiPlan.error) return res.status(409).json({ error: kpiPlan.error });
+    patch.kpis = kpiPlan.kpis;
+  }
+
   if (access === 'propose') {
+    // Which old KPI each row is, for when the Clerk approves it.
+    if (kpiPlan) patch.kpis = kpiPlan.kpis.map((k, i) => ({ ...k, from: kpiPlan.from[i] }));
     // A secretary may not hand their goal to somebody else.
     if (patch.ownerCode !== undefined && patch.ownerCode !== rec.ownerCode) {
       return res.status(403).json({ error: 'Only the Session Clerk can move a goal to another committee or group.' });
@@ -749,6 +812,7 @@ router.put('/goals/:id', ...goalsManage, (req, res) => {
     return res.json({ pending: true, request: reqRec });
   }
 
+  if (kpiPlan) kpiPlan.apply();
   const updated = db.update('goals', rec.id, patch);
   logActivity({ ...actor(req), action: 'Updated goal', entityType: 'goal', entityId: rec.id, entityLabel: rec.code });
   res.json(updated);
@@ -773,7 +837,6 @@ router.delete('/goals/:id', requireAuth, (req, res) => {
 
   const entries = db.findAll('kpi_entries', e => Number(e.goalId) === rec.id);
   const acts = db.findAll('activities', a => Number(a.goalId) === rec.id);
-  const { familyOf } = require('../utils/goalRollup');
   const fam = familyOf(rec);
   const isParent = !!(fam && fam.parent.id === rec.id);
 

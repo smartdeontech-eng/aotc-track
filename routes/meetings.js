@@ -14,7 +14,8 @@ const multer = require('multer');
 const db = require('../utils/db');
 const CC = require('../utils/chairChanges');
 const { activeUsers } = require('../utils/accountStatus');
-const { toLocalDate, yearOfDay, quarterOfDay } = require('../utils/dates');
+const { toLocalDate, yearOfDay, quarterOfDay, toDayKey } = require('../utils/dates');
+const { isDay } = require('../utils/serviceDays');
 const { requireAuth, requirePermission, canManageAllEntities } = require('../middleware/auth');
 const { sendPushToEntityUsers, sendPushByContacts } = require('../utils/push');
 const { sendMail } = require('../utils/mailer');
@@ -70,6 +71,14 @@ async function notifyMeetingAudience(rec, title, smsMsg, opts = {}) {
     const lead = /cancel/i.test(title) ? 'CANCELLED —' : /updat|chang/i.test(title) ? 'UPDATED —' : 'You are invited:';
     return SM.notifyInvitees(rec, title, lead, opts.pushBody);
   }
+  // A Session meeting is the Session's business: its own members, never every
+  // office-holder (the record's audience is only a placeholder).
+  if (rec.sessionMinutesId) {
+    const to = require('../utils/reminders').sessionContacts();
+    for (const p of require('../utils/textLimit').toText(to.phones, title)) await sendSms({ to: p, message: smsMsg }).catch(() => {});
+    require('../utils/push').sendPushToUsers(to.userIds, { title, body: smsMsg, url: '/minutes.html' }).catch(() => {});
+    return;
+  }
   const roster = resolveMeetingRoster(rec);
   const phones = roster.map(x => x.phone).filter(Boolean);
   const emails = roster.map(x => x.email).filter(Boolean);
@@ -97,8 +106,7 @@ function resolveEntity(req) {
   // Reading across entities needs congregation.view; WRITING for another
   // entity (scheduling on its behalf) needs admin, the Session Clerk
   // (approvals.manage) or the Reporting Coordinator (congregation.manage).
-  const clerkish = () => ((db.findById('users', req.user.id) || {}).permissions || []).includes('approvals.manage');
-  const crossEntity = req.method === 'GET' ? canViewAll(req) : (canManageAllEntities(req) || clerkish());
+  const crossEntity = req.method === 'GET' ? canViewAll(req) : canManageCongregation(req);
   if (crossEntity) {
     const type = req.query.entityType || (req.body && req.body.entityType);
     const id = req.query.entityId !== undefined ? req.query.entityId : (req.body && req.body.entityId);
@@ -116,7 +124,7 @@ function entityName(type, id) {
 function clerkish(req) {
   return ((db.findById('users', req.user.id) || {}).permissions || []).includes('approvals.manage');
 }
-function canManageCongregation(req) { return canManageAllEntities(req) || clerkish(req); }
+function canManageCongregation(req) { return isAdmin(req) || canManageAllEntities(req) || clerkish(req); }
 function isLeader(m) { return (m.position || 'Member') !== 'Member'; }
 // A friendly label for a congregation-wide meeting's audience (used in the
 // meeting list, announcements and minutes header).
@@ -158,11 +166,57 @@ function resolveMeetingRoster(rec) {
   if (rec.kind === 'executive') list = list.filter(isLeader);
   return list;
 }
+// Who was on a recorded roll. The roll holds member ids; the names and positions
+// are kept beside them when attendance is saved (`attendance.people`), so taking
+// somebody off the roster later does not take them out of minutes already
+// written. Records from before that fall back to the copy the activity log keeps
+// of a removed member. (Ids are max + 1, so the id of the newest member, once
+// removed, goes to the next one added: a member younger than the record is not
+// the person on it.)
+function rollPeople(rec) {
+  const att = rec.attendance || {};
+  const kept = new Map((att.people || []).map(p => [Number(p.id), p]));
+  const invited = new Map(rec.kind === 'special' ? SM.rosterRows(rec).map(p => [Number(p.id), p]) : []);
+  let removed = null; // read only when somebody is missing
+  return rawId => {
+    const id = Number(rawId);
+    if (invited.has(id)) return invited.get(id);
+    const live = db.findById('members', id);
+    if (live && stillOnRoster(rec, id)) return live;
+    if (kept.has(id)) return kept.get(id);
+    if (!removed) {
+      removed = new Map();
+      db.findAll('activity_logs', a => a.entityType === 'member' && a.snapshot && a.snapshot.name)
+        .forEach(a => { if (!removed.has(Number(a.entityId)) || !(a.snapshot.createdAt > att.recordedAt)) removed.set(Number(a.entityId), a.snapshot); });
+    }
+    return removed.get(id) || live || null;
+  };
+}
+// Still the person the recorded roll means (see above), not removed since.
+function stillOnRoster(rec, id) {
+  const live = db.findById('members', Number(id)), att = rec.attendance || {};
+  if (!live || (att.people || []).some(p => Number(p.id) === Number(id) && p.left)) return false;
+  return !(att.recordedAt && live.createdAt > att.recordedAt);
+}
+
+// A Session meeting put on this page carries the Session's agenda, which is as
+// confidential as its minutes: the same people may read it (canView in
+// routes/minutes.js). Everyone else sees that the Session meets, when and where.
+function hidesSession(req, rec) {
+  return !!rec.sessionMinutesId && !require('./minutes')._home.canView(req);
+}
+function withoutSessionText(req, rec) {
+  return hidesSession(req, rec) ? { ...rec, agenda: '', minutes: null, attendance: null, conflicts: null } : rec;
+}
+function startsAt(rec) { return new Date(`${rec.date}T${rec.time || '00:00'}:00`); }
+
 // May this user schedule/edit/record/minute THIS meeting?
 function canManageMeeting(req, rec) {
   if (rec.kind === 'special') return require('../utils/smsSenders').canSendSms(db.findById('users', req.user.id));
   if (rec.entityType === 'congregation') return canManageCongregation(req);
-  if (canManageAllEntities(req)) return true;
+  // Whoever may schedule for a committee or group may also change, cancel and
+  // record what they scheduled.
+  if (canManageCongregation(req)) return true;
   const ent = userEntity(req);
   return !!(ent && ent.type === rec.entityType && Number(ent.id) === Number(rec.entityId));
 }
@@ -263,9 +317,13 @@ router.get('/', requireAuth, (req, res) => {
   // carries who may manage it, the replies so far and this person's own reply.
   const meUser = db.findById('users', req.user.id);
   const mayManageSpecial = require('../utils/smsSenders').canSendSms(meUser);
-  list = list.filter(m => m.kind !== 'special' || m.inviteStatus === 'approved' || mayManageSpecial)
+  list = list.filter(m => m.kind !== 'special' || m.inviteStatus === 'approved' || m.inviteBefore || mayManageSpecial)
+    // While a change waits for approval, the people invited still see what was approved.
+    .map(m => (m.kind === 'special' && m.inviteBefore ? { ...m, ...(mayManageSpecial ? {} : { ...m.inviteBefore, inviteStatus: 'approved' }), inviteBefore: undefined } : m))
     .map(m => {
-      if (m.kind !== 'special') return m;
+      // Names kept for the minutes are of no use to a list; they would double it.
+      if (m.attendance && m.attendance.people) m = { ...m, attendance: { ...m.attendance, people: undefined } };
+      if (m.kind !== 'special') return withoutSessionText(req, m);
       const mine = SM.myInvitee(m, meUser);
       const r = (m.rsvps || {});
       return { ...m, canManage: mayManageSpecial, invited: !!mine, myRid: mine ? mine.rid : null,
@@ -296,6 +354,7 @@ router.post('/special', requireAuth, async (req, res) => {
   const specialType = String(b.specialType || '').trim().slice(0, 40) || 'Training';
   const { date, time } = b;
   if (!date || !time) return res.status(400).json({ error: 'Date and time are required.' });
+  if (!isDay(date)) return res.status(400).json({ error: 'That date does not exist.' });
   const invitees = SM.buildInvitees(b.to, b.guests);
   if (!invitees.length) return res.status(400).json({ error: 'Invite at least one person — tick a group or add someone by name.' });
   const isPast = new Date(`${date}T${time}:00`) < new Date();
@@ -390,6 +449,7 @@ router.post('/', requireAuth, requirePermission('meetings.manage'), async (req, 
   }
   const { title, date, time, durationMins, venueId, kind, proceedAnyway, mode, link, agenda } = req.body;
   if (!date || !time) return res.status(400).json({ error: 'Date and time are required.' });
+  if (!isDay(date)) return res.status(400).json({ error: 'That date does not exist.' });
   const meetingMode = ['online', 'hybrid'].includes(mode) ? mode : 'in-person';
   // A meeting dated in the past is a RETROSPECTIVE record — it already
   // happened. It's saved as "held" straight away (so minutes can be uploaded
@@ -485,7 +545,11 @@ router.put('/:id', requireAuth, requirePermission('meetings.manage'), async (req
   if (rec.attendance && rec.attendance.locked) {
     return res.status(400).json({ error: 'Attendance has been recorded and locked for this meeting.' });
   }
+  if (rec.sessionMinutesId) {
+    return res.status(400).json({ error: 'This is a Session meeting. Change it on Session Meetings, so its minutes, agenda and notice stay together.' });
+  }
   const { title, date, time, durationMins, venueId, mode, link, proceedAnyway, agenda } = req.body;
+  if (date && !isDay(date)) return res.status(400).json({ error: 'That date does not exist.' });
   const newDate = date || rec.date;
   const newTime = time || rec.time;
   const newMode = ['online', 'hybrid', 'in-person'].includes(mode) ? mode : rec.mode;
@@ -505,6 +569,15 @@ router.put('/:id', requireAuth, requirePermission('meetings.manage'), async (req
   const movedOrRelocated = newDate !== rec.date || newTime !== rec.time || newMode !== rec.mode ||
     Number(effectiveVenueId || 0) !== Number(rec.venueId || 0) || String(link || '') !== String(rec.link || '');
   const agendaChanged = newAgenda !== (rec.agenda || '');
+  // What invitees were told was approved. Somebody who may not approve changing
+  // it sends it back to wait, and nothing goes out until it is approved again.
+  const S = require('../utils/smsSenders');
+  const titleChanged = title !== undefined && String(title).trim() !== rec.title;
+  const durationChanged = !!Number(durationMins) && Number(durationMins) !== rec.durationMins;
+  const changer = db.findById('users', req.user.id);
+  const reapprove = rec.kind === 'special' && rec.inviteStatus === 'approved' && !S.isMessageApprover(changer)
+    && (movedOrRelocated || agendaChanged || titleChanged || durationChanged);
+  const KEPT = ['title', 'date', 'time', 'durationMins', 'venueId', 'venueName', 'mode', 'link', 'agenda', 'year', 'quarter', 'conflicts'];
   const updated = db.update('meetings', rec.id, {
     title: title !== undefined ? String(title).trim() : rec.title,
     date: newDate, time: newTime,
@@ -515,9 +588,18 @@ router.put('/:id', requireAuth, requirePermission('meetings.manage'), async (req
     agenda: newAgenda,
     year: yearOfDay(newDate), quarter: quarterOf(newDate),
     conflicts: hasConflict ? conflicts : null,
+    ...(reapprove ? { inviteStatus: 'pending', inviteBefore: Object.fromEntries(KEPT.map(k => [k, rec[k] === undefined ? null : rec[k]])) } : {}),
   });
-  logActivity({ ...actor(req), action: 'Edited scheduled meeting', entityType: 'meeting', entityId: rec.id, entityLabel: `${updated.entityName} ${updated.date} ${updated.time}` });
+  logActivity({ ...actor(req), action: `Edited scheduled meeting${reapprove ? ' (change waiting for approval)' : ''}`, entityType: 'meeting', entityId: rec.id, entityLabel: `${updated.entityName} ${updated.date} ${updated.time}` });
 
+  if (reapprove) {
+    require('../utils/push').sendPushToUsers(S.messageApproverIds().filter(id => Number(id) !== Number(req.user.id)), {
+      title: `A change to a ${String(updated.specialType || 'meeting').toLowerCase()} is waiting for your approval`,
+      body: `${actor(req).userName}: "${updated.title}" on ${updated.date} at ${updated.time}. Nobody has been told of the change yet.`,
+      url: '/messages.html?tab=approvals', kind: 'approval',
+    }).catch(() => {});
+    return res.json({ ...updated, inviteBefore: undefined, pending: true });
+  }
   // Tell everyone if the details OR the agenda changed — same audience.
   if (movedOrRelocated || agendaChanged) {
     try {
@@ -531,7 +613,7 @@ router.put('/:id', requireAuth, requirePermission('meetings.manage'), async (req
       });
     } catch (e) { console.error('[meetings] change announcement failed:', e.message); }
   }
-  res.json(updated);
+  res.json(updated.kind === 'special' ? { ...updated, inviteBefore: undefined, pending: updated.inviteStatus === 'pending' } : updated);
 });
 
 router.delete('/:id', requireAuth, requirePermission('meetings.manage'), async (req, res) => {
@@ -550,7 +632,9 @@ router.delete('/:id', requireAuth, requirePermission('meetings.manage'), async (
     try {
       const whenStr = toLocalDate(rec.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
       const msg = `PCG-AOTC: CANCELLED — ${rec.entityName} ${rec.title} that was scheduled for ${whenStr} at ${rec.time} will no longer hold.`;
-      await notifyMeetingAudience(rec, `Meeting cancelled: ${rec.title}`, msg);
+      // A change still waiting for approval: people know the meeting as it was.
+      const known = rec.inviteBefore ? { ...rec, ...rec.inviteBefore, inviteStatus: 'approved' } : rec;
+      await notifyMeetingAudience(known, `Meeting cancelled: ${known.title}`, msg);
     } catch (e) { console.error('[meetings] cancellation notice failed:', e.message); }
   }
   res.json({ ok: true });
@@ -563,6 +647,9 @@ router.post('/:id/attendance', requireAuth, requirePermission('attendance.manage
   if (!canManageMeeting(req, rec)) {
     return res.status(403).json({ error: 'You can only record attendance for your own meetings.' });
   }
+  if (rec.status === 'cancelled') return res.status(400).json({ error: 'That meeting was cancelled, so it has no attendance.' });
+  // By the day, not the hour: a roll is often started before the opening prayer.
+  if (rec.date > toDayKey(new Date())) return res.status(400).json({ error: 'That meeting has not taken place yet. Record its attendance on the day or after.' });
   // SELF-CORRECT WINDOW. Attendance locks the instant it is saved, so a name
   // ticked wrongly on a phone during the meeting used to need an administrator.
   // For a few hours afterwards the person who recorded it can simply fix it —
@@ -593,6 +680,9 @@ router.post('/:id/attendance', requireAuth, requirePermission('attendance.manage
   if (isHeadcountMeeting(rec)) {
     const group = db.findById('groups', Number(rec.entityId));
     if (!group) return res.status(404).json({ error: 'Group not found.' });
+    const { membersMale, membersFemale, onlineMale, onlineFemale } = req.body;
+    const bad = require('./attendance').badCount({ membersMale, membersFemale, onlineMale, onlineFemale });
+    if (bad) return res.status(400).json({ error: bad });
     const counts = {
       membersMale: num(req.body.membersMale), membersFemale: num(req.body.membersFemale),
       onlineMale: num(req.body.onlineMale), onlineFemale: num(req.body.onlineFemale),
@@ -625,6 +715,14 @@ router.post('/:id/attendance', requireAuth, requirePermission('attendance.manage
   // subset is kept separately purely as a label for the summary and minutes.
   const ids = [...new Set([...inPersonIds, ...onlineIds])];
   const apologyIds = Array.isArray(req.body.apologyMemberIds) ? req.body.apologyMemberIds.map(Number) : [];
+  // Correcting an earlier record: somebody who has left the roster since is not
+  // on the page to be ticked, so they stay as they were recorded.
+  const before = rec.attendance || {};
+  const gone = list => (rec.kind === 'special' ? [] : (list || []).map(Number).filter(id => !stillOnRoster(rec, id) && !ids.includes(id) && !apologyIds.includes(id)));
+  const goneAbsent = gone(before.absentMemberIds), goneApology = gone(before.apologyMemberIds), gonePresent = gone(before.presentMemberIds);
+  const leftIds = new Set([...goneAbsent, ...goneApology, ...gonePresent]);
+  onlineIds.push(...gonePresent.filter(id => (before.onlinePresentMemberIds || []).map(Number).includes(id)));
+  ids.push(...gonePresent); apologyIds.push(...goneApology);
   // Names typed in at the meeting for people not on any roster (visitors,
   // walk-ins). They are recorded on this meeting only and never touch the
   // Members database — a person the recorder wants kept is saved separately
@@ -639,7 +737,14 @@ router.post('/:id/attendance', requireAuth, requirePermission('attendance.manage
   // for attendance analytics later.
   const roster = resolveMeetingRoster(rec);
   const present = new Set(ids), apology = new Set(apologyIds);
-  const absentIds = roster.map(m => m.id).filter(id => !present.has(id) && !apology.has(id));
+  const absentIds = [...roster.map(m => m.id), ...goneAbsent].filter(id => !present.has(id) && !apology.has(id));
+  const personOf = rollPeople(rec);
+  const people = [...new Set([...ids, ...apologyIds, ...absentIds])].map(id => {
+    const p = personOf(id);
+    // `left`: gone from the roster by the time the roll was corrected, so their
+    // number may since belong to somebody else.
+    return p ? { id, name: p.name, position: p.position || 'Member', ...(leftIds.has(id) ? { left: true } : {}) } : null;
+  }).filter(Boolean);
   // Meeting proceedings captured alongside attendance: the actual times and the
   // movers/seconders picked from the roster. These auto-write into the minutes
   // template; anything left blank stays a fill-in there.
@@ -657,6 +762,7 @@ router.post('/:id/attendance', requireAuth, requirePermission('attendance.manage
       onlinePresentMemberIds: onlineIds,
       apologyMemberIds: apologyIds,
       absentMemberIds: absentIds,
+      people,
       guestsPresent, guestsApology, guestsOnline,
       proceedings,
       recordedBy: actor(req).userName, recordedAt: new Date().toISOString(),
@@ -677,7 +783,7 @@ router.post('/:id/attendance', requireAuth, requirePermission('attendance.manage
     if (newlyFlagged.length) notifyHeadOfAbsences(rec, newlyFlagged, th).catch(() => {});
   } catch (e) { console.error('[attendance] flag check failed:', e.message); }
 
-  res.json(updated);
+  res.json(withoutSessionText(req, updated));
 });
 
 // Resolved attendance roster for a meeting (the people to tick present/absent).
@@ -738,12 +844,13 @@ router.post('/:id/minutes', requireAuth, requirePermission('meetings.manage'), (
       minutes: { filename, originalName: req.file.originalname, uploadedBy: actor(req).userName, uploadedAt: new Date().toISOString(), size: req.file.size },
     });
     logActivity({ ...actor(req), action: 'Uploaded meeting minutes (PDF)', entityType: 'meeting', entityId: rec.id, entityLabel: `${rec.entityName} ${rec.date}` });
-    res.json(updated);
+    res.json(withoutSessionText(req, updated));
   });
 });
 router.get('/:id/minutes', requireAuth, (req, res) => {
   const rec = db.findById('meetings', Number(req.params.id));
   if (!rec || !rec.minutes) return res.status(404).json({ error: 'No minutes uploaded for this meeting.' });
+  if (hidesSession(req, rec)) return res.status(403).json({ error: 'You do not have access to Session minutes.' });
   if (!canViewAll(req) && rec.entityType !== 'congregation') {
     const ent = userEntity(req);
     if (!ent || ent.type !== rec.entityType || Number(ent.id) !== Number(rec.entityId)) {
@@ -783,8 +890,10 @@ router.get('/:id/minutes-template.docx', requireAuth, async (req, res) => {
       return res.status(403).json({ error: 'You can only build minutes for your own meetings.' });
     }
   }
-  const nameOf = id => { const m = db.findById('members', id); return m ? m.name : 'Member #' + id; };
-  const memberOf = id => { const m = db.findById('members', id); return { name: m ? m.name : 'Member #' + id, position: (m && m.position) || 'Member' }; };
+  if (hidesSession(req, rec)) return res.status(403).json({ error: 'You do not have access to Session minutes.' });
+  const personOf = rollPeople(rec);
+  const memberOf = id => { const m = personOf(id); return { name: m ? m.name : 'Member #' + id, position: (m && m.position) || 'Member' }; };
+  const nameOf = id => memberOf(id).name;
   const att = rec.attendance || {};
   const onlineSet = new Set((att.onlinePresentMemberIds || []).map(Number));
   const guestOnlineSet = new Set(att.guestsOnline || []);
@@ -886,19 +995,24 @@ router.get('/overview', requireAuth, (req, res) => {
   const inQuarter = all.filter(m => Number(m.year) === year && Number(m.quarter) === quarter);
   const held = inQuarter.filter(m => m.status === 'held');
   const locked = held.filter(m => m.attendance && m.attendance.locked);
+  // A meeting whose time has passed with nothing recorded is not "still to
+  // come": it is one whose attendance is missing. (The Session's roll is kept
+  // with its minutes, so none is owed here.)
+  const toCome = m => m.status === 'scheduled' && startsAt(m) > now;
+  const neverSent = m => m.kind === 'special' && m.inviteStatus !== 'approved' && !m.inviteBefore; // nobody was invited
+  const unrecorded = m => !toCome(m) && !(m.attendance && m.attendance.locked) && !m.sessionMinutesId && !neverSent(m);
 
-  // Turnout across the quarter's locked meetings: present (in person + online,
-  // members + guests) over everyone the meeting expected.
+  // Turnout across the quarter's locked meetings: present (members + guests)
+  // over everyone the meeting expected. Those who joined online are already in
+  // the present lists; the online lists only say which of them they were.
   let presentSum = 0, expectedSum = 0;
   locked.forEach(m => {
     const a = m.attendance || {};
-    const present = (a.presentMemberIds || []).length + (a.onlinePresentMemberIds || []).length
-      + (a.guestsPresent || []).length + (a.guestsOnline || []).length;
+    const present = (a.presentMemberIds || []).length + (a.guestsPresent || []).length;
     const expected = present + (a.apologyMemberIds || []).length + (a.absentMemberIds || []).length;
     presentSum += present; expectedSum += expected;
   });
 
-  const { toDayKey } = require('../utils/dates');
   const todayKey = toDayKey(new Date()); // local day, not UTC — see utils/dates
   const upcoming = all.filter(m => m.status === 'scheduled' && m.date >= todayKey)
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
@@ -922,13 +1036,12 @@ router.get('/overview', requireAuth, (req, res) => {
     const mine = inQuarter.filter(m => m.entityType === e.type && Number(m.entityId) === Number(e.id)
       && !(e.type === 'group' && m.kind === 'general'));
     const h = mine.filter(m => m.status === 'held');
-    const l = h.filter(m => m.attendance && m.attendance.locked);
     const stats = entityAttendance(e.type, e.id, { year, quarter });
     (stats.flagged || []).forEach(m => flagged.push({ ...m, entityName: name }));
     return {
       type: e.type, id: e.id, code: e.code || null, name,
-      held: h.length, scheduled: mine.length - h.length,
-      attendanceMissing: h.length - l.length,
+      held: h.length, scheduled: mine.filter(toCome).length,
+      attendanceMissing: mine.filter(unrecorded).length,
       minutesMissing: h.filter(m => !m.minutes).length,
       flagged: (stats.flagged || []).length,
     };
@@ -952,9 +1065,10 @@ router.get('/overview', requireAuth, (req, res) => {
   res.json({
     year, quarter, wide, scope,
     held: held.length,
-    scheduledInQuarter: inQuarter.length - held.length,
+    scheduledInQuarter: inQuarter.filter(toCome).length,
     attendanceRecorded: locked.length,
-    attendanceMissing: held.length - locked.length,
+    attendanceMissing: inQuarter.filter(unrecorded).length,
+    attendanceDue: locked.length + inQuarter.filter(unrecorded).length,
     minutesUploaded: held.filter(m => m.minutes).length,
     minutesMissing: held.filter(m => !m.minutes).length,
     turnoutPct: expectedSum ? Math.round((presentSum / expectedSum) * 100) : null,
@@ -969,6 +1083,7 @@ router.get('/overview', requireAuth, (req, res) => {
 // ---------- Action points (tasks carried out of a meeting) ----------
 function apMemberName(id) { const m = db.findById('members', Number(id)); return m ? m.name : ''; }
 function apCanView(req, rec) {
+  if (hidesSession(req, rec)) return false;
   if (canViewAll(req)) return true;
   if (rec.entityType === 'congregation') return true;
   const ent = userEntity(req);
@@ -1083,7 +1198,8 @@ router.delete('/action-points/:id', requireAuth, requirePermission('meetings.man
 // One record per meeting in `meeting_minutes`:
 //   { meetingId, status: 'draft'|'final', finalisedBy, finalisedAt,
 //     openingNote, previousDate, corrections: [{ from, to }],
-//     matters: [row], main: [row], other: [row], closingNote }
+//     matters: [row], main: [row], other: [row], closingNote,
+//     changed: { part: { at, byId, by } } — who last saved each part }
 //   row = { subject, body, action }
 // ============================================================================
 const MM_BOILER = /(opening|prayer|welcome|constitut|previous minutes|review of minutes|confirmation of minutes|matters arising|any other business|a\.?\s*o\.?\s*b|other matters|closing|closure|adjourn|benediction)/i;
@@ -1155,6 +1271,8 @@ function mmOrdinalDate(iso) {
   return `${n}${suf} ${d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}`;
 }
 function stop(v) { const t = String(v || '').trim(); return !t ? '' : /[.!?]$/.test(t) ? t : t + '.'; }
+// The parts of a set of minutes that are saved, and can clash, on their own.
+const MM_PARTS = ['openingNote', 'closingNote', 'previousDate', 'corrections', 'matters', 'main', 'other', 'proceedings', 'roll'];
 const PROC_KEYS = ['commencedAt', 'constitutedAt', 'constitutedBy', 'closedAt', 'openingBy', 'minutesMovedBy', 'minutesSecondedBy', 'closureMovedBy', 'closureSecondedBy'];
 // What happened at the meeting — times, who opened, who moved what. Typed on
 // the Minutes tab (doc.proceedings) and also captured when attendance is
@@ -1184,7 +1302,8 @@ function effectiveRoll(rec, doc) {
         source: 'draft', locked: false,
         presentIds: att.presentMemberIds.map(Number), onlineIds: (att.onlinePresentMemberIds || []).map(Number),
         apologyIds: (att.apologyMemberIds || []).map(Number),
-        absentIds: resolveMeetingRoster(rec).map(m => Number(m.id)).filter(i => !att.presentMemberIds.map(Number).includes(i) && !(att.apologyMemberIds || []).map(Number).includes(i)),
+        absentIds: [...resolveMeetingRoster(rec).map(m => Number(m.id)), ...(att.absentMemberIds || []).map(Number).filter(i => !stillOnRoster(rec, i))]
+          .filter(i => !att.presentMemberIds.map(Number).includes(i) && !(att.apologyMemberIds || []).map(Number).includes(i)),
         guestsPresent: att.guestsPresent || [], guestsApology: att.guestsApology || [],
       };
     }
@@ -1225,7 +1344,7 @@ function minutesRows(rec, doc) {
   // Times print as "6:30 pm", whatever form they were typed in (Oct 2026).
   const p = { ...effectiveProceedings(rec, doc) };
   ['commencedAt', 'constitutedAt', 'closedAt'].forEach(k => { if (p[k]) p[k] = MIN.minuteTime(p[k]); });
-  const filled = list => (list || []).filter(r => (r.subject || '').trim() || (r.body || '').trim() || (r.motions || []).length);
+  const filled = list => (list || []).filter(r => (r.subject || '').trim() || (r.body || '').trim() || (r.action || '').trim() || (r.motions || []).length);
   const fixes = (doc.corrections || []).filter(c => (c.from || '').trim() || (c.to || '').trim());
   const reviewed = !!(doc.previousDate || fixes.length || p.minutesMovedBy);
   const adopt = p.minutesMovedBy
@@ -1261,7 +1380,7 @@ function minutesRows(rec, doc) {
 const headTitle = rec => (rec && rec.entityType === 'group' ? 'President' : 'Chairperson');
 function minutesPrintData(rec, doc) {
   const roll = effectiveRoll(rec, doc);
-  const member = id => db.findById('members', id);
+  const member = rollPeople(rec);
   const online = new Set(roll.onlineIds);
   const pick = ids => (ids || []).map(Number).map(member).filter(Boolean)
     .map(m => ({ name: online.has(Number(m.id)) ? `${m.name} (online)` : m.name, position: m.position || 'Member' }));
@@ -1336,6 +1455,17 @@ router.put('/:id/write', requireAuth, requirePermission('meetings.manage'), (req
   const doc = minutesDocFor(rec, true);
   if (doc.status === 'final') return res.status(400).json({ error: 'These minutes are final. Reopen them before editing.' });
   const b = req.body || {};
+  // Two people may write at once. The page sends only the parts it changed, and
+  // `baseUpdatedAt`: how the minutes stood when it last had them. A part somebody
+  // ELSE has saved since is not overwritten; the page keeps the typed text and
+  // says who changed it. One's own saves never clash.
+  const changed = { ...(doc.changed || {}) };
+  const clash = b.baseUpdatedAt ? MM_PARTS.filter(k => b[k] !== undefined && changed[k] && changed[k].at > b.baseUpdatedAt && Number(changed[k].byId) !== Number(req.user.id)) : [];
+  if (clash.length) {
+    const c = changed[clash[0]];
+    const at = new Date(c.at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true });
+    return res.status(409).json({ error: `Changed by ${c.by} at ${at}. Copy what you typed, then reload.`, clash, by: c.by, at: c.at });
+  }
   const patch = {};
   if (b.openingNote !== undefined) patch.openingNote = mmClean(b.openingNote, 8000);
   if (b.closingNote !== undefined) patch.closingNote = mmClean(b.closingNote, 8000);
@@ -1363,6 +1493,8 @@ router.put('/:id/write', requireAuth, requirePermission('meetings.manage'), (req
     };
   }
   patch.updatedBy = actor(req).userName;
+  MM_PARTS.filter(k => patch[k] !== undefined).forEach(k => { changed[k] = { at: new Date().toISOString(), byId: req.user.id, by: patch.updatedBy }; });
+  patch.changed = changed;
   res.json(db.update('meeting_minutes', doc.id, patch));
 });
 

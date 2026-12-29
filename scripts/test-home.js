@@ -12,7 +12,7 @@ const USERS = [
   { id: 1, name: 'Clerk', role: 'admin', email: 'c@t', permissions: [] },
   { id: 2, name: 'Secretary', role: 'secretary', email: 's@t', permissions: ['entry.manage'], entity: { type: 'group', id: 1 } },
   { id: 3, name: 'Administrator', role: 'secretary', email: 'a@t', permissions: ['correspondence.intake'] },
-  { id: 4, name: 'Presbyter', role: 'secretary', email: 'p@t', permissions: ['congregation.view'] },
+  { id: 4, name: 'Presbyter', role: 'secretary', email: 'p@t', permissions: ['congregation.view'], entity: { type: 'session', id: 0 } },
 ];
 fs.writeFileSync(process.env.AOTC_DATA_DIR + '/users.json', JSON.stringify(USERS));
 ['minutes_docs', 'correspondence', 'minutes_proofreads', 'elections', 'session_members', 'pod_roster'].forEach(c => fs.writeFileSync(`${process.env.AOTC_DATA_DIR}/${c}.json`, '[]'));

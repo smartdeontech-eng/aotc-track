@@ -2,6 +2,11 @@
 let me, committees = [], membersCache = {}, currentCommittee = null;
 let memberMode = 'add'; // 'add' (admin) | 'coopt' (secretary request) | 'contact' (secretary request)
 let contactMemberId = null;
+// Buttons in the tables carry an id only, and the record is looked up here. A
+// name inside onclick="…" can run as script, and one like Men's Fellowship
+// broke its own button.
+let roster = [], archived = [];
+const byId = (list, id) => list.find(x => Number(x.id) === Number(id));
 
 // Oct 2026: 'setup.manage' was split. Creating / renaming / archiving a
 // committee is 'setup.structure'; editing any roster is 'roster.manage'. Must
@@ -15,7 +20,11 @@ function canApprove() { return isElevated(me) || (me.permissions || []).includes
 function canPropose() { return (me.permissions || []).includes('roster.propose') && me.entity && me.entity.type === 'committee'; }
 
 async function load() {
-  committees = await api('/setup/committees');
+  try { committees = await api('/setup/committees'); }
+  catch (e) {
+    document.getElementById('rows').innerHTML = `<tr><td colspan="7" class="sub">The committees could not be shown: ${esc(e.message)}</td></tr>`;
+    return;
+  }
   if (window.myEntity && window.myEntity.type === 'committee') {
     const h1 = document.querySelector('.page-header h1');
     if (h1) h1.textContent = window.myEntity.name;
@@ -33,9 +42,9 @@ async function load() {
       <td>${esc(head)}</td><td>${esc(sec)}</td>
       <td id="mcount-${c.id}">…</td>
       <td><button class="btn btn-secondary btn-sm" onclick="openRoster(${c.id})">Members</button>
-          ${canStructure() ? `<button class="btn btn-secondary btn-sm" onclick="editCommittee(${c.id})">Edit</button> <button class="btn btn-danger btn-sm" onclick="archiveCommittee(${c.id}, '${esc(c.name).replace(/'/g, "\\'")}')">Archive</button>` : ''}</td>
+          ${canStructure() ? `<button class="btn btn-secondary btn-sm" onclick="editCommittee(${c.id})">Edit</button> <button class="btn btn-danger btn-sm" onclick="archiveCommittee(${c.id})">Archive</button>` : ''}</td>
     </tr>`;
-  }).join('');
+  }).join('') || `<tr><td colspan="7" class="sub">${canStructure() ? 'No committees yet.' : 'No committees to show. You can only see the committee your account belongs to.'}</td></tr>`;
   const members = await api('/setup/members?entityType=committee').catch(() => []);
   committees.forEach(c => {
     const n = members.filter(m => Number(m.entityId) === c.id).length;
@@ -83,13 +92,14 @@ async function openRoster(id) {
   const flagBadge = s => s && s.flag === 'red'
     ? ` <span class="badge badge-critical" title="Absent ${s.consecutiveAbsences} consecutive meetings without apology">⚠ absence</span>`
     : s && s.flag === 'amber' ? ` <span class="badge badge-progress" title="Low attendance this year">low</span>` : '';
+  roster = members;
   document.getElementById('rosterRows').innerHTML = members.map(m => `<tr>
     <td class="mono">${esc(m.memberNo || '—')}</td>
     <td>${esc(m.name)}${m.coopted ? ' <span class="badge badge-progress">co-opted</span>' : ''}${flagBadge(stat[m.id])}</td>
     <td>${esc(m.position || 'Member')}</td>
     <td class="mono">${esc(m.phone || '—')}</td>
     <td>${esc(m.email || '—')}</td>
-    <td>${canDirectContact() ? `<button class="btn btn-secondary btn-sm" onclick="directContact(${m.id}, '${esc(m.name).replace(/'/g, "\\'")}', '${m.sex || ''}', '${esc(m.position || '').replace(/'/g, "\\'")}')">Edit</button>` : canPropose() && Number(me.entity.id) === id ? `<button class="btn btn-secondary btn-sm" onclick="proposeContact(${m.id}, '${esc(m.name).replace(/'/g, "\\'")}')">Update contact</button>` : ''}
+    <td>${canDirectContact() ? `<button class="btn btn-secondary btn-sm" onclick="directContact(${m.id})">Edit</button>` : canPropose() && Number(me.entity.id) === id ? `<button class="btn btn-secondary btn-sm" onclick="proposeContact(${m.id})">Update contact</button>` : ''}
         ${canRosterAll() ? `<button class="btn btn-danger btn-sm" onclick="removeMember(${m.id})">Remove</button>` : ''}</td>
   </tr>`).join('') || '<tr><td colspan="6" class="sub">No members yet.</td></tr>';
   const sumEl = document.getElementById('rosterAttSummary');
@@ -129,7 +139,9 @@ function openMemberModal(mode, title, note) {
   document.getElementById('memberOverlay').style.display = 'flex';
 }
 
-function proposeContact(memberId, name) {
+function proposeContact(memberId) {
+  const m = byId(roster, memberId); if (!m) return;
+  const name = m.name;
   contactMemberId = memberId;
   openMemberModal('contact', `Update contact — ${name}`, true);
   document.getElementById('mName').value = name;
@@ -138,7 +150,9 @@ function proposeContact(memberId, name) {
 
 // Direct contact edit (admin / setup.manage / Reporting Coordinator) —
 // saves immediately, no approval round-trip.
-function directContact(memberId, name, sex, position) {
+function directContact(memberId) {
+  const m = byId(roster, memberId); if (!m) return;
+  const { name, sex, position } = m;
   contactMemberId = memberId;
   openMemberModal('direct', `Edit member — ${name}`, false);
   document.getElementById('mName').value = name;
@@ -146,6 +160,10 @@ function directContact(memberId, name, sex, position) {
   // (memberNo / QR card) is separate and stays untouched.
   document.getElementById('mName').disabled = false;
   document.getElementById('mSex').value = sex || '';
+  // Every box is sent on Save, so every box must start with what is on record:
+  // left empty, these wiped the phone and email of whoever was edited.
+  document.getElementById('mPhone').value = m.phone || '';
+  document.getElementById('mEmail').value = m.email || '';
   document.getElementById('mPosition').value = position || 'Member';
   showMemberPhotoFor(memberId);
 }
@@ -199,19 +217,22 @@ async function loadArchived() {
   const card = document.getElementById('archivedCard');
   if (!card) return;
   const list = await api('/setup/committees/archived').catch(() => []);
+  archived = list;
   card.style.display = list.length ? '' : 'none';
   document.getElementById('archivedRows').innerHTML = list.map(c => `<tr>
     <td>${esc(c.name)}</td><td class="mono">${esc(c.code)}</td>
-    <td style="text-align:right;"><button class="btn btn-secondary btn-sm" onclick="restoreCommittee(${c.id}, '${esc(c.name).replace(/'/g, "\\'")}')">Restore</button></td>
+    <td style="text-align:right;"><button class="btn btn-secondary btn-sm" onclick="restoreCommittee(${c.id})">Restore</button></td>
   </tr>`).join('');
 }
-async function restoreCommittee(id, name) {
+async function restoreCommittee(id) {
+  const name = (byId(archived, id) || {}).name;
   if (!await confirmDialog(`Restore \u201c${name}\u201d? It comes back into every list and report, with its past records.`)) return;
   try { await api(`/setup/committees/${id}`, { method: 'PUT', body: { active: true } }); toast('Committee restored'); load(); }
   catch (e) { toast(e.message, true); }
 }
 
-async function archiveCommittee(id, name) {
+async function archiveCommittee(id) {
+  const name = (byId(committees, id) || {}).name;
   if (!await confirmDialog(`Archive “${name}”? It will no longer appear in lists or reports. Its past records are kept, and it can be restored from “Archived” below.`)) return;
   try { await api(`/setup/committees/${id}`, { method: 'PUT', body: { active: false } }); toast('Committee archived'); load(); }
   catch (e) { toast(e.message, true); }
@@ -265,6 +286,7 @@ document.getElementById('proposeCooptBtn').onclick = () => openMemberModal('coop
 document.getElementById('addBtn').onclick = () => { editingId = null; document.getElementById('comTitle').textContent = 'Add committee'; document.getElementById('comForm').reset(); document.getElementById('cCode').disabled = false; document.getElementById('comOverlay').style.display = 'flex'; };
 
 requireAuthAndRenderShell().then(u => {
+  if (!u) return;
   me = u;
   if (canStructure()) document.getElementById('addBtn').style.display = '';
   if (canDirectContact()) {

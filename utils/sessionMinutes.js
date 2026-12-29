@@ -288,8 +288,8 @@ function mattersFromDoc(doc) {
     due: it.targetDate,
     raisedAt: (doc && doc.date) || '',
     raisedIn: (doc && doc.id) || null,
-    status: it.deferred ? 'open' : 'in-progress',
-    source: it.deferred ? 'deferred to a later meeting' : `action recorded at item ${it.no}`,
+    status: it.deferred || it.notReached ? 'open' : 'in-progress',
+    source: it.deferred ? 'deferred to a later meeting' : it.notReached ? 'brought forward, but not reached at the meeting' : `action recorded at item ${it.no}`,
   }));
 }
 
@@ -1341,6 +1341,29 @@ function financeGrid(finance) {
 // Anything still open at the end of a meeting should meet the Session again:
 // action points that are not done, and items explicitly deferred. These become
 // pre-created Matters Arising sub-items (and agenda sub-items) next time.
+// Minutes adopted before an item with only an Action was printed keep the older
+// rule, so the signed record reads as it was signed (`actionsPrint` is set on
+// those adopted since).
+const actionOnlyOf = doc => !(doc && doc.locked && !doc.actionsPrint);
+const hasAction = c => !!String((c && c.action) || '').trim();
+// Does this report slot carry a report: typed text, the Treasurer's figures
+// (Church Finance), or a motion?
+function reportPresented(doc, c) {
+  return !!(String(c.body || '').trim() || c.table
+    || (/finance/i.test(c.subject || '') && doc.finance && hasFinanceFigures(doc.finance))
+    || (Array.isArray(c.motions) && c.motions.length));
+}
+// The items of a section that print, in order. The ONE rule for it: the printed
+// numbering and the number an item is carried forward under both come from here.
+function printedItems(doc, sec) {
+  const actionOnly = actionOnlyOf(doc);
+  let kids = Array.isArray(sec.children) ? sec.children.slice() : [];
+  // No report at all: one sentence under Reports, no empty headings — only a
+  // slot given something to do.
+  if (sec.key === 'reports' && !kids.some(c => reportPresented(doc, c))) kids = kids.filter(c => actionOnly && hasAction(c));
+  return kids.filter(c => MIN.hasText(c, { actionOnly }));
+}
+
 function openItemsOf(doc) {
   const out = [];
   let n = 0;
@@ -1348,7 +1371,13 @@ function openItemsOf(doc) {
     n += 1;
     const consider = (row, no, fallbackSubject) => {
       const hasOpenAction = (row.action || '').trim() && (row.actionStatus || 'open') !== 'done';
-      if (!hasOpenAction && !row.deferred) return;
+      // Brought forward from an earlier meeting but not reached at this one:
+      // nothing written, not marked done. It is still open, and would otherwise
+      // drop out of sight here.
+      const from = row.carriedFrom || {};
+      const notReached = !!from.date && !(row.body || '').trim() && !(row.action || '').trim()
+        && !(row.motions || []).length && row.actionStatus !== 'done';
+      if (!hasOpenAction && !row.deferred && !notReached) return;
       out.push({
         no,
         // The agenda heading this sits under: the numbered item's own Subject
@@ -1362,14 +1391,16 @@ function openItemsOf(doc) {
         // word for word tells the Session nothing. Where the row carries no
         // subject of its own the action it was given is the label.
         subject: (row.subject || row.action || fallbackSubject || '').trim(),
-        action: (row.action || '').trim(),
-        responsible: (row.actionResponsible || '').trim(),
-        targetDate: (row.actionDate || '').trim(),
+        action: (row.action || (notReached && from.text) || '').trim(),
+        responsible: (row.actionResponsible || (notReached && from.responsible) || '').trim(),
+        targetDate: (row.actionDate || (notReached && from.targetDate) || '').trim(),
         deferred: !!row.deferred,
+        ...(notReached ? { notReached: true } : {}),
       });
     };
     consider(sec, `${n}.0`, sec.subject);
-    (sec.children || []).forEach((c, i) => consider(c, `${n}.${i + 1}`, sec.subject));
+    const printed = printedItems(doc, sec);
+    (sec.children || []).forEach(c => { const i = printed.indexOf(c); consider(c, i < 0 ? `${n}.0` : `${n}.${i + 1}`, sec.subject); });
   });
   return out;
 }
@@ -1443,10 +1474,7 @@ function renderRows(doc, opts = {}) {
   const named = (v) => (v ? resolveName(opts.members || [], v) : v);
   // Which report slots actually carry a report: typed text, the Treasurer's
   // figures (Church Finance), or a motion. The lead-in counts only those.
-  const financeShown = !!(doc.finance && hasFinanceFigures(doc.finance));
-  const presented = c => !!(String(c.body || '').trim() || c.table
-    || (/finance/i.test(c.subject || '') && financeShown)
-    || (Array.isArray(c.motions) && c.motions.length));
+  const presented = c => reportPresented(doc, c);
   const repSec = sections.find(s => s.key === 'reports');
   const reportsPresented = repSec && Array.isArray(repSec.children) ? repSec.children.filter(presented).length : 0;
   // Visitors print as items of their own under Presentation (3.1, 3.2 …),
@@ -1486,6 +1514,7 @@ function renderRows(doc, opts = {}) {
     meta: metaFor,
     auto: (sec) => (sec.key === 'presentation' && visitorItems.length ? VisitorsText.visitorsLeadLine(visitorItems.length) : autoBody(sec.key, p, letterCtx)),
     motion: { nextMeeting: 'to the next meeting' },
+    actionOnly: actionOnlyOf(doc),
     // Children: from the register for Correspondence, generated for Review,
     // otherwise whatever the clerk typed.
     children: (sec) => {
@@ -1502,9 +1531,7 @@ function renderRows(doc, opts = {}) {
       if (sec.key === 'presentation' && visitorItems.length) return visitorItems;
       const children = Array.isArray(sec.children) ? sec.children.slice() : [];
       if (sec.key === 'review' && !children.length) return reviewChildren(doc, { clerk: opts.clerk, members: opts.members });
-      // No report at all: one sentence under Reports, no empty headings.
-      if (sec.key === 'reports' && reportsPresented === 0) return [];
-      return children;
+      return printedItems(doc, { ...sec, children });
     },
     child: (sec, c, i) => {
       const m = meta(sec.key);
@@ -1689,5 +1716,5 @@ module.exports = {
   isCoOpted, coOptionNote, coOptionExpired, sessionAttendance,
   DEFAULT_ACCOUNTS, FINANCE_INPUTS, newFinance, computeFinance, financeGrid,
   hasFinanceFigures, financeLead, money, num,
-  openItemsOf,
+  openItemsOf, printedItems,
 };

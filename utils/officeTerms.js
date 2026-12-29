@@ -81,13 +81,17 @@ function nameOn(officeKey, date) {
 // because a minister who has been transferred is removed from the roster, and
 // the minutes he confirmed must still print his name a year from now.
 function confer(officeKey, member, from, extra = {}) {
-  const day = dayOrNull(from) || toDayKey(new Date());
+  const given = dayOrNull(from);
+  const day = given || toDayKey(new Date());
   const open = currentHolder(officeKey);
   let closed = null;
   if (open) {
-    // Re-conferring on the same person is not a succession; just correct the date.
+    // Re-conferring on the same person is not a succession. Only a date that was
+    // actually given corrects the start; with none it stands — taking today
+    // instead put the start at the day somebody edited
+    // their phone number, and every earlier sitting printed the wrong office.
     if (Number(open.memberId) === Number(member && member.id) && member && member.id) {
-      return { opened: db.update(COLLECTION, open.id, { from: day }), closed: null, unchanged: true };
+      return { opened: given && given !== open.from ? db.update(COLLECTION, open.id, { from: given }) : open, closed: null, unchanged: true };
     }
     closed = db.update(COLLECTION, open.id, { to: day });
   }

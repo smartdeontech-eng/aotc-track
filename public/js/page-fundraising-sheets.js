@@ -13,7 +13,7 @@
 // save a sheet whose figures do not agree with what is written on it, so a
 // typing slip is caught at the desk. The board shows every sheet of the day.
 // Uses page-fundraising.js / app.js globals: data, api, toast, esc, gh, r2,
-// canManage, load, todayInputValue.
+// canManage, load, todayInputValue, dateBounds, samePesewas, otherTotalOk.
 (function () {
   const $ = id => document.getElementById(id);
   const S = { board: null, sheet: null, photoId: null, busy: false, step: null };
@@ -40,6 +40,7 @@
     if (!data || !data.events.length) return toast('Add the fundraising event first (Events, above).', true);
     fillEvents(eventId);
     $('sDate').value = date || todayInputValue();
+    dateBounds($('sDate'));
     const list = data.entries.filter(e => e.eventId === Number($('sEvent').value) && e.date === $('sDate').value);
     $('sDayType').value = list.some(e => e.service !== 'joint') ? 'dual' : (list.length ? 'joint' : $('sDayType').value || 'joint');
     $('sOverlay').style.display = 'flex';
@@ -122,6 +123,7 @@
     $('sDayType').disabled = !canManage() || b.rows.some(r => r.status !== 'missing') || !!b.locked;
     const done = b.entered === b.total;
     $('sProgress').innerHTML = `<b>${b.entered} of ${b.total}</b> sheets entered · day total <b class="mono">GHS ${gh(b.dayTotal)}</b>`
+      + (b.totalOnly > 0 ? ` · <span class="sub">GHS ${gh(b.totalOnly)} was typed as one total; the first sheet saved takes its place</span>` : '')
       + (b.locked ? ' · <span class="badge badge-info">signed off — locked</span>' : '')
       + (done && !b.locked ? ' · <span class="badge badge-done">every sheet is in</span> <button type="button" class="btn btn-primary btn-sm" id="sSubmitBtn">Submit the day for verification</button>' : '');
     const sb = $('sSubmitBtn');
@@ -222,12 +224,15 @@
       <td class="num"><input data-denom="${d.key}" inputmode="numeric" class="hs-pcs" data-nav autocomplete="off"></td>
       <td class="num mono" data-amt="${d.key}"></td></tr>`).join('');
   }
+  // A pledge paid since the sheet was typed shows as it is, and is not changed here.
   function rowHtml(kind, v) {
-    return `<div class="hs-row" data-row="${kind}" style="grid-template-columns:${gridCols(kind)}">` + LISTS[kind].map(([k, label, w, isNum, type]) => k === 'bank'
+    const paid = kind === 'ious' && !!(v && v.paid);
+    return `<div class="hs-row" data-row="${kind}"${paid ? ' data-paid' : ''} style="grid-template-columns:${gridCols(kind)}">` + LISTS[kind].map(([k, label, w, isNum, type]) => k === 'bank'
       ? `<span class="hs-bank">${bankPickHtml(`data-k="bank" data-nav`, v && v.bank)}</span>`
-      : `<input data-k="${k}" placeholder="${label}" aria-label="${label}" ${type ? `type="${type}"` : ''} ${isNum ? 'inputmode="decimal" class="hs-numin"' : ''} data-nav autocomplete="off" value="${v && v[k] != null ? esc(String(v[k])) : ''}">`).join('')
+      : `<input data-k="${k}" placeholder="${label}" aria-label="${label}" ${type ? `type="${type}"` : ''} ${isNum ? 'inputmode="decimal" class="hs-numin"' : ''} ${paid ? 'readonly title="Paid: it stays as it is"' : 'data-nav'} autocomplete="off" value="${v && v[k] != null ? esc(String(v[k])) : ''}">`).join('')
       + (kind === 'forex' ? '<span class="hs-ghs mono" data-ghs></span>' : '')
-      + '<button type="button" class="btn btn-secondary btn-sm" data-del title="Remove this line" tabindex="-1">✕</button></div>';
+      + (paid ? '<b class="hs-okmsg" title="Marked paid on the IOU register">✓</b></div>'
+        : '<button type="button" class="btn btn-secondary btn-sm" data-del title="Remove this line" tabindex="-1">✕</button></div>');
   }
   function headHtml(kind) {
     return `<div class="hs-row hs-rowhead" style="grid-template-columns:${gridCols(kind)}">`
@@ -244,7 +249,9 @@
   }
   function readRows(kind) {
     return [...document.querySelectorAll(`[data-row="${kind}"]`)].map(row => {
-      const o = {}; row.querySelectorAll('[data-k]').forEach(i => { o[i.dataset.k] = i.value.trim(); }); return o;
+      const o = {}; row.querySelectorAll('[data-k]').forEach(i => { o[i.dataset.k] = i.value.trim(); });
+      if (row.hasAttribute('data-paid')) o.paid = true;
+      return o;
     }).filter(o => Object.values(o).some(Boolean));
   }
   function collect() {
@@ -286,8 +293,8 @@
       row.querySelector('[data-ghs]').textContent = amt && rate ? gh(r2(amt * rate)) : '';
     });
     const wc = $('sWrittenCash').value.trim(), wt = $('sWrittenTotal').value.trim();
-    const cashOk = !wc || Math.abs(num(wc) - cash) <= 0.01;
-    const totOk = wt && Math.abs(num(wt) - total) <= 0.01;
+    const cashOk = !wc || samePesewas(num(wc), cash);
+    const totOk = wt && samePesewas(num(wt), total);
     $('sWrittenCash').classList.toggle('hs-bad', !!wc && !cashOk);
     $('sWrittenCash').classList.toggle('hs-good', !!wc && cashOk);
     $('sWrittenTotal').classList.toggle('hs-bad', !!wt && !totOk);
@@ -368,7 +375,8 @@
     if (S.busy) return;
     if (!S.sheet) { $('sNo').focus(); return toast('Type the sheet number first.', true); }
     const { c } = compute();
-    const body = { ...day(), ...c, writtenCash: $('sWrittenCash').value.trim(), writtenTotal: $('sWrittenTotal').value.trim(),
+    const written = id => { const v = $(id).value.trim(); return v ? String(num(v)) : ''; };
+    const body = { ...day(), ...c, writtenCash: written('sWrittenCash'), writtenTotal: written('sWrittenTotal'),
       seedBody: $('sSeedBody').value, corrected: $('sCorrected').checked, note: $('sNote').value.trim(), photoId: S.photoId || undefined,
       replace: replace || (S.sheet.entered ? true : undefined) };
     const typed = compute().total;
@@ -380,6 +388,7 @@
     // An empty basket replacing figures saved before: say so plainly first.
     if (!(typed > 0) && num(body.writtenTotal) === 0 && S.sheet.entered
         && !confirm(`Save sheet ${pad2(S.sheet.no)} as an EMPTY basket (GHS 0.00)?\n\nWhat was saved for it before is replaced. If it was a trial or the wrong sheet, choose Cancel and use "Remove this sheet" instead.`)) return;
+    if (!await otherTotalOk(body.eventId, body.date)) return;
     S.busy = true; $('sSaveBtn').disabled = true;
     try {
       const r = await api(`/fundraising/sheets/${S.sheet.no}`, { method: 'PUT', body });

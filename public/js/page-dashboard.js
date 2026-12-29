@@ -198,42 +198,48 @@
     if (li) location.href = li.dataset.href;
   });
 
+  // The report to chase is the quarter people are still reporting on: early in
+  // January that is Q4 of last year, until its own deadline has passed.
+  const rp = ReportFigures.reportPeriod(today);
+  const rpDue = new Date(rp.year, rp.quarter * 3, 5), rpDistrict = new Date(rp.year, rp.quarter * 3, 7);
+  const rpName = `Q${rp.quarter}${rp.year === year ? '' : ' ' + rp.year}`;
+
   async function gatherNeeds(me, s, home) {
     const needs = (home && home.needs ? home.needs : []).slice();
     const foot = [];
     const jobs = [];
     const entity = me.entity && me.entity.type !== 'congregation';
-    const dueIn = daysTo(reportDue);
+    const dueIn = daysTo(rpDue);
 
     // The quarter's report: for a committee or group, its own; congregation-wide, the count.
     if (entity) {
-      jobs.push(api(`/entry/data?quarter=${q}`).then(data => {
+      jobs.push(api(`/entry/data?year=${rp.year}&quarter=${rp.quarter}`).then(data => {
         const sub = data.submission;
         const reopen = sub && sub.reopenedUntil && new Date(sub.reopenedUntil) > new Date();
         if (reopen) {
           needs.push({ rank: 2, tone: 'amber', icon: 'unlock', title: 'Change window open — resubmit when done', meta: `Editing allowed until ${new Date(sub.reopenedUntil).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`, href: '/entry.html', cta: 'Open entry' });
-        } else if (sub) {
-          foot.push({ text: `Q${q} report submitted${sub.submittedBy ? ` by ${sub.submittedBy}` : ''}` });
+        } else if (sub && sub.status === 'submitted') {
+          foot.push({ text: `${rpName} report submitted${sub.submittedBy ? ` by ${sub.submittedBy}` : ''}` });
         } else {
-          const entered = new Set((data.kpiEntries || []).filter(e => e.quarter === q).map(e => e.goalId));
+          const entered = new Set((data.kpiEntries || []).filter(e => e.quarter === rp.quarter).map(e => e.goalId));
           const missK = (data.goals || []).filter(g => (g.kpis || []).length && !entered.has(g.id)).length;
-          const updated = new Set((data.activityUpdates || []).filter(u => u.quarter === q).map(u => u.activityId));
+          const updated = new Set((data.activityUpdates || []).filter(u => u.quarter === rp.quarter).map(u => u.activityId));
           const missA = (data.activities || []).filter(a => !updated.has(a.id)).length;
           if (missK + missA) {
-            needs.push({ rank: dueIn <= 14 ? 1 : 6, tone: dueIn <= 14 ? 'red' : 'amber', icon: 'chart', title: `Q${q} report — ${missK} goal figure${missK === 1 ? '' : 's'} and ${missA} activity update${missA === 1 ? '' : 's'} to enter`, meta: `Due ${fmtShort(reportDue)}`, due: dueIn <= 14 && dueIn >= 0 ? `${dueIn} day${dueIn === 1 ? '' : 's'} left` : '', href: '/entry.html', cta: 'Enter figures' });
+            needs.push({ rank: dueIn <= 14 ? 1 : 6, tone: dueIn <= 14 ? 'red' : 'amber', icon: 'chart', title: `${rpName} report — ${missK} goal figure${missK === 1 ? '' : 's'} and ${missA} activity update${missA === 1 ? '' : 's'} to enter`, meta: `Due ${fmtShort(rpDue)}`, due: dueIn <= 14 && dueIn >= 0 ? `${dueIn} day${dueIn === 1 ? '' : 's'} left` : '', href: '/entry.html', cta: 'Enter figures' });
           } else if ((data.goals || []).length + (data.activities || []).length) {
-            needs.push({ rank: 3, tone: 'green', icon: 'chart', title: `Q${q} report — everything entered`, meta: 'Ready to submit', href: '/entry.html', cta: 'Submit' });
+            needs.push({ rank: 3, tone: 'green', icon: 'chart', title: `${rpName} report — everything entered`, meta: 'Ready to submit', href: '/entry.html', cta: 'Submit' });
           }
         }
       }).catch(() => {}));
     } else if (hasPermission(me, 'congregation.view') || isElevated(me)) {
       jobs.push(Promise.all([api('/entry/submissions'), api('/setup/committees'), api('/setup/groups')]).then(([subs, coms, grps]) => {
         const total = coms.length + grps.length;
-        const done = new Set(subs.filter(x => x.year === year && Number(x.quarter) === q && x.status === 'submitted').map(x => `${x.entityType}:${x.entityId}`)).size;
+        const done = new Set(subs.filter(x => x.year === rp.year && Number(x.quarter) === rp.quarter && x.status === 'submitted' && !(x.reopenedUntil && new Date(x.reopenedUntil) > new Date())).map(x => `${x.entityType}:${x.entityId}`)).size;
         if (done < total && dueIn <= 21 && dueIn >= -7) {
-          needs.push({ rank: dueIn <= 7 ? 1 : 4, tone: dueIn <= 7 ? 'red' : 'amber', icon: 'chart', title: `Q${q} reports: ${total - done} of ${total} still to come in`, meta: `Due ${fmtShort(reportDue)} · District ${fmtShort(districtDue)}`, href: '/reports.html', cta: 'See who' });
+          needs.push({ rank: dueIn <= 7 ? 1 : 4, tone: dueIn <= 7 ? 'red' : 'amber', icon: 'chart', title: `${rpName} reports: ${total - done} of ${total} still to come in`, meta: `Due ${fmtShort(rpDue)} · District ${fmtShort(rpDistrict)}`, href: '/reports.html', cta: 'See who' });
         } else {
-          foot.push({ text: done >= total ? `Q${q} reports: all ${total} in` : `Q${q} reports: ${done} of ${total} in · due ${fmtShort(reportDue)}`, warn: done < total && dueIn <= 21 });
+          foot.push({ text: done >= total ? `${rpName} reports: all ${total} in` : `${rpName} reports: ${done} of ${total} in · due ${fmtShort(rpDue)}`, warn: done < total && dueIn <= 21 });
         }
       }).catch(() => {}));
     }
@@ -413,7 +419,7 @@
           <div class="hm-chart hm-kpi">${kp.length ? kp.map(k => `<p><b class="mono">${esc(k.code)}</b> ${esc(k.kpi)} — ${num(k.ytd)} / ${num(k.target)}</p><div class="hm-bar"><div data-w="${k.pct}"></div></div>`).join('') : '<p class="sub">No numeric targets to track yet.</p>'}</div>
         </section>
         <section class="hm-card rise" style="--i:9">
-          <header><h3>${esc(s.entityCode || 'My')} goals</h3><a class="lnk" href="/goals.html">View all →</a></header>
+          <header><h3>${esc(s.entityCode || 'My')} goals${s.year ? ` ${s.year}` : ''}</h3><a class="lnk" href="/goals.html">View all →</a></header>
           <div class="hm-goals"><table><tbody>${(goals || []).slice(0, 6).map(g => `<tr><td class="mono">${esc(g.code)}</td><td>${esc(g.description.length > 70 ? g.description.slice(0, 70) + '…' : g.description)}</td></tr>`).join('') || '<tr><td class="sub">No goals yet.</td></tr>'}</tbody></table></div>
         </section>
       </div>
@@ -440,13 +446,15 @@
       api('/setup/summary').catch(() => null), api('/setup/goals').catch(() => []),
       api('/analytics/dashboard').catch(() => null), api('/home').catch(() => null),
     ]);
+    // This year's goals only (the list holds every year on record).
+    const goalsNow = goals.filter(g => !s || !s.year || g.year === s.year);
     if (s && s.scope === 'entity') dateLine([me.title, s.entityName].filter(Boolean).join(' · '));
     else if (!me.title) dateLine('Congregation-wide');
 
     gatherNeeds(me, s, home).catch(() => paintNeeds([], []));
     gatherWeek(home).catch(() => {});
     if (an && an.scope === 'congregation') paintCongregation(an);
-    else if (an && s && s.scope === 'entity') paintEntity(an, s, goals);
+    else if (an && s && s.scope === 'entity') paintEntity(an, s, goalsNow);
     countUp($('hmPulse')); fillBars(document); growBars(document);
   });
 })();
