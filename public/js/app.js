@@ -1755,6 +1755,9 @@ async function requireAuthAndRenderShell(activeHref) {
     applyTheme();
   }
 
+  // The bar has room for one short word under each icon; the full name stays in
+  // the side menu, the More sheet, the page's own title and for screen readers.
+  const TAB_WORD = { '/goals.html': 'Goals', '/planning.html': 'Plan', '/entry.html': 'Entry', '/diary.html': 'Diary' };
   // Mobile bottom tab bar — 4 primary tabs + a "More" tab that opens a sheet
   // holding every remaining page plus the theme toggle and log out (which
   // otherwise live only in the desktop sidebar and were unreachable on phones).
@@ -1773,7 +1776,7 @@ async function requireAuthAndRenderShell(activeHref) {
     const overflow = items.slice(4);
     const activeInOverflow = overflow.some(i => i.href === activeHref);
     const tabs = primary
-      .map(item => `<a class="tab ${item.href === activeHref ? 'active' : ''}" href="${item.href}">${iconSvg(item.icon)}<span>${item.label}</span></a>`)
+      .map(item => `<a class="tab ${item.href === activeHref ? 'active' : ''}" href="${item.href}" aria-label="${esc(item.label)}"${item.href === activeHref ? ' aria-current="page"' : ''}>${iconSvg(item.icon)}<span>${esc(TAB_WORD[item.href] || item.label)}</span></a>`)
       .join('');
     const moreTab = `<button type="button" class="tab more-tab ${activeInOverflow ? 'active' : ''}" id="moreTabBtn" aria-label="More">${iconSvg('M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z')}<span>More</span></button>`;
     tabbar.innerHTML = tabs + moreTab;

@@ -1,5 +1,9 @@
 [
   [
+    "0.5.2",
+    "The menu at the bottom of the phone is redrawn. The page you are on is marked by a blue pill behind its icon, with the name clear underneath, so no name spills out of its highlight on any phone or text size. The names are one short word each (Home, Goals, Plan, Entry, More); the pages keep their full names. All five now sit on one line, and a red dot on More tells you when you have unread notifications."
+  ],
+  [
     "0.5.1",
     "A loading sign of its own. When something takes more than half a second, the church's crest appears with a ring in its blue, red and green turning round it, so you know the app is working. It shows while a page opens, when something you pressed is taking its time, when a document opens, and on the voting pages. Quick things show nothing."
   ],
