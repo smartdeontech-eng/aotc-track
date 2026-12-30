@@ -105,7 +105,7 @@
             d.meetingKind === 'emergency' ? ' <span class="badge">Emergency</span>' : ''}</td>
           <td>${esc(d.venue) || '<span class="sub">—</span>'}</td>
           <td>${d.present ? `${d.present} present${d.rollLocked ? ' · locked' : ''}` : '<span class="sub">not taken</span>'}</td>
-          <td><span class="badge ${d.status === 'final' ? 'badge-done' : ''}">${d.status === 'final' ? 'Final' : 'Draft'}</span></td>
+          <td><span class="badge ${d.status === 'final' ? 'badge-done' : 'badge-idle'}">${d.status === 'final' ? 'Final' : 'Draft'}</span></td>
           <td style="text-align:right;"><button class="btn btn-secondary btn-sm" onclick="open_(${d.id})">Open</button></td>
         </tr>`).join('')
         : '<tr><td colspan="6" class="sub">No Session meetings yet — press “Schedule a meeting”.</td></tr>';
@@ -183,9 +183,9 @@
         return `<div class="roll-row ${st === 'present' ? 'is-present' : st === 'apology' ? 'is-apology' : ''}">
           <div class="who"><b>${esc(m.name)}</b><span>${esc(m.position || 'Member')}</span></div>
           <div class="roll-seg">
-            <button class="${st === 'present' ? 'on' : ''}" onclick="setRoll(${m.id},'present')" ${dis}>P</button>
-            <button class="${st === 'apology' ? 'on apo' : ''}" onclick="setRoll(${m.id},'apology')" ${dis}>Apol</button>
-            <button class="${st === 'absent' ? 'on abs' : ''}" onclick="setRoll(${m.id},'absent')" ${dis}>Abs</button>
+            <button class="${st === 'present' ? 'on' : ''}" onclick="setRoll(${m.id},'present')" ${dis}>Present</button>
+            <button class="${st === 'apology' ? 'on apo' : ''}" onclick="setRoll(${m.id},'apology')" ${dis}>Apology</button>
+            <button class="${st === 'absent' ? 'on abs' : ''}" onclick="setRoll(${m.id},'absent')" ${dis}>Absent</button>
           </div>
         </div>`;
       }).join('');

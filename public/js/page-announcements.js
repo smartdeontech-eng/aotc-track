@@ -88,7 +88,7 @@
     try { d = await api('/announcements/approvals'); } catch (e) { $('apList').innerHTML = `<p class="sub" style="padding:16px;margin:0;">${esc(e.message)}</p>`; return; }
     const ann = (d.announcements || []).map(a => `
       <div class="an-card ap-item">
-        <span class="an-tag wait">📣 Announcement${a.sms ? ' + SMS' : ''}${a.email ? ' + email' : ''}</span>
+        <span class="an-tag wait">Announcement${a.sms ? ' + SMS' : ''}${a.email ? ' + email' : ''}</span>
         <div class="an-title">${esc(a.title)}</div>
         <div class="an-msg">${esc(a.message)}</div>
         <div class="sub an-meta">From ${esc(a.sentByName)} · ${when(a.requestedAt)} · To: ${esc(a.everyone ? 'Everyone' : (a.audiences.join(', ') || 'Selected people'))}${a.people ? ` (${a.people} people)` : ''}</div>
@@ -96,14 +96,14 @@
       </div>`);
     const sms = (d.sms || []).map(m => `
       <div class="an-card ap-item">
-        <span class="an-tag wait">📱 Text from a chat</span>
+        <span class="an-tag wait">Text from a chat</span>
         <div class="an-msg">${esc(m.text)}</div>
         <div class="sub an-meta">${esc(m.fromName)} in “${esc(m.conversation)}” · ${when(m.requestedAt)} · ${m.phones} ${m.phones === 1 ? 'phone' : 'phones'} · ${m.chars}/${m.limit} characters</div>
         <div class="ap-acts"><button class="btn btn-secondary btn-sm" data-ap="decline" data-kind="sms" data-id="${m.id}">Decline</button><button class="btn btn-primary btn-sm" data-ap="approve" data-kind="sms" data-id="${m.id}">Approve &amp; send</button></div>
       </div>`);
     const mtg = (d.meetings || []).map(m => `
       <div class="an-card ap-item">
-        <span class="an-tag wait">🎓 ${esc(m.specialType)} invitations</span>
+        <span class="an-tag wait">${esc(m.specialType)} invitations</span>
         <div class="an-title">${esc(m.title)}</div>
         <div class="sub an-meta">${esc(m.date)} at ${esc(m.time)} · ${esc(m.mode === 'online' ? 'Online' : (m.venueName || 'venue TBA'))} · scheduled by ${esc(m.createdBy)}${m.kpi ? ` · counts toward ${esc(m.kpi)}` : ''}</div>
         <details class="sub" style="margin-top:4px;"><summary style="cursor:pointer;">${m.invited} invited${m.audiences.length ? ` — ${esc(m.audiences.join(', '))}` : ''}</summary><div style="margin-top:4px;">${m.invitees.map(esc).join(', ')}</div></details>

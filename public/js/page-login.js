@@ -58,18 +58,71 @@
     const wa = window.SimpleWebAuthnBrowser;
 
     // ---- Biometric / passkey sign-in ----
-    // Only offer it where the browser can actually do WebAuthn. The button
-    // triggers Face ID / fingerprint via a discoverable passkey — no email
-    // typed. If the user has no passkey on this device the browser just shows
-    // "no passkeys" and we fall back to the password form silently.
+    // Where the device can do it, this comes FIRST, before email and password
+    // (0.5.0): one press and you are in. A computer without Face ID, Touch ID or
+    // Windows Hello gets the email form first and a passkey button under it.
+    const passRow = document.getElementById('biometricRow');
+    const passBtn = document.getElementById('biometricBtn');
+    const passHint = document.getElementById('biometricHint');
+    const passErr = document.getElementById('biometricError');
+    const FACE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V6a3 3 0 0 1 3-3h2M16 3h2a3 3 0 0 1 3 3v2M21 16v2a3 3 0 0 1-3 3h-2M8 21H6a3 3 0 0 1-3-3v-2M8.5 9v1.5M15.5 9v1.5M12 9v4h-1M9 16c1.7 1.3 4.3 1.3 6 0"/></svg>';
+    const FINGER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 11c0 3 0 5-1 7M8 10a4 4 0 0 1 8 0c0 3.5-.4 5.5-1 7M5 12a7 7 0 0 1 12-5M4 9a9 9 0 0 1 16 0v3M15 12c0 3 0 5.5-.7 8"/></svg>';
+    const KEY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3"/></svg>';
+    // What this device calls it. An iPhone with a Home button has Touch ID.
+    const pass = (function () {
+      const ua = navigator.userAgent, touch = navigator.maxTouchPoints > 1;
+      if (/iPhone|iPod/.test(ua)) return Math.max(screen.width, screen.height) <= 736 ? { name: 'Touch ID', icon: FINGER } : { name: 'Face ID', icon: FACE };
+      if (/iPad/.test(ua) || (/Macintosh/.test(ua) && touch)) return { name: 'Face ID or Touch ID', icon: FACE };
+      if (/Macintosh/.test(ua)) return { name: 'Touch ID', icon: FINGER };
+      if (/Android/.test(ua)) return { name: 'fingerprint or face', icon: FINGER };
+      if (/Windows/.test(ua)) return { name: 'Windows Hello', icon: FACE };
+      return { name: 'a passkey', icon: KEY };
+    })();
+    const cap = s => s[0].toUpperCase() + s.slice(1);
+    const remembering = document.getElementById('rememberMe');
+
+    // On a computer the cursor starts in the email box; on a phone that would
+    // throw the keyboard up. Never taken from somebody already typing.
+    function startAtEmail() {
+      if (document.activeElement === document.body && matchMedia('(pointer: fine)').matches) document.getElementById('email').focus();
+    }
+    function placePasskey(first) {
+      // The answer came late and they have started with their email: leave the boxes where they are.
+      if (/^(email|password)$/.test(document.activeElement.id) || document.getElementById('email').value) first = false;
+      const row = document.getElementById('rememberRow'), or = document.getElementById('orDivider');
+      const name = first ? pass.name : 'a passkey';
+      document.getElementById('biometricIcon').innerHTML = first ? pass.icon : KEY;
+      document.getElementById('biometricLabel').textContent = 'Sign in with ' + name;
+      passRow.hidden = false; or.hidden = false;
+      passBtn.classList.toggle('btn-primary', first);
+      passBtn.classList.toggle('lc-pass', first);
+      passBtn.classList.toggle('btn-secondary', !first);
+      const submit = document.getElementById('loginBtn');
+      submit.classList.toggle('btn-primary', !first);
+      submit.classList.toggle('btn-secondary', first);
+      document.getElementById('orText').textContent = first ? 'or use your email' : 'or';
+      if (first) {
+        // "Keep me logged in" belongs to both ways in, so it sits between them.
+        const top = document.getElementById('rememberTop');
+        top.before(passRow); top.after(or); top.appendChild(row); row.classList.remove('in-form');
+      } else {
+        const foot = document.getElementById('passBottom');
+        foot.append(or, passRow);
+        submit.before(row); row.classList.add('in-form');
+        startAtEmail();
+      }
+    }
     if (wa && wa.browserSupportsWebAuthn()) {
-      document.getElementById('biometricRow').style.display = 'block';
+      wa.platformAuthenticatorIsAvailable().then(placePasskey, () => placePasskey(false));
+    } else {
+      startAtEmail();
     }
 
-    document.getElementById('biometricBtn').addEventListener('click', async () => {
-      const errEl = document.getElementById('biometricError');
-      errEl.textContent = '';
-      const remember = document.getElementById('rememberMe').checked;
+    passBtn.addEventListener('click', async () => {
+      passErr.textContent = '';
+      passHint.hidden = true;
+      const remember = remembering.checked;
+      lcBusyOn(passBtn, 'Checking…');
       try {
         const options = await api('/auth/passkey/login/options', { method: 'POST', body: { remember } });
         const authResp = await wa.startAuthentication({ optionsJSON: options });
@@ -83,9 +136,15 @@
         }
         window.location.href = '/index.html';
       } catch (err) {
-        // A user cancelling the Face ID / fingerprint prompt isn't an error.
-        if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) return;
-        errEl.textContent = err.message || 'Biometric sign-in didn\'t work. Use your password.';
+        lcBusyOff(passBtn);
+        // Cancelled, or nothing is set up on this device yet: the browser says
+        // the same for both, so say what to do in either case.
+        if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+          passHint.textContent = `${passBtn.classList.contains('lc-pass') && pass.icon !== KEY ? cap(pass.name) : 'The passkey'} did not finish. Try again, or use your email and password. First time on this device? Sign in with your email, then set it up in My Account.`;
+          passHint.hidden = false;
+          return;
+        }
+        passErr.textContent = err.message || 'That did not work. Use your email and password.';
       }
     });
 
@@ -101,7 +160,7 @@
       const resend = document.getElementById('resendOtpLink');
       document.getElementById('twoFaCode').focus();
       if (twoFaMethod === 'email' || twoFaMethod === 'sms') {
-        resend.style.display = 'inline';
+        resend.style.display = '';
         prompt.textContent = 'Sending your code…';
         await sendLoginOtp(prompt);
       } else {

@@ -63,7 +63,7 @@
           <span class="sub">${e.voted} of ${e.voters} voted</span>${badge(e.status)}
         </div>
       </div>`).join('')
-      : `<div class="card"><p class="sub" style="margin:0;">No elections yet.${canManage() ? ' Start one with <b>+ New election</b>.' : ''}</p></div>`;
+      : `<div class="card">${emptyState({ icon: 'people', title: 'No elections yet', text: 'Group elections are set up here, voted on by phone or at a booth, and confirmed by the Session Clerk.', action: canManage() ? 'New election' : '', click: 'elNew' })}</div>`;
   }
 
   // ------------------------------------------------------------ detail

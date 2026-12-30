@@ -309,7 +309,7 @@ function render() {
       ytd = cumulative(g, i);
     }
     return `<tr>
-    <td class="mono kpi-code${i === 0 ? '' : ' kpi-code-cont'}" style="vertical-align:top;">${i === 0 ? esc(g.code) : ''}</td>
+    <td class="mono kpi-code${i === 0 ? '' : ' kpi-code-cont'}">${i === 0 ? esc(g.code) : ''}</td>
     <td>${esc(k.description)}</td><td>${esc(k.unit || '')}</td>
     ${valueCell}
     <td class="mono" data-ytd="${derived ? '' : `${g.id}:${i}`}">${esc(String(ytd))}</td>
@@ -317,7 +317,7 @@ function render() {
   }).join('')).join('');
   parts.push(`<div class="card" style="margin-bottom:18px;">
     <div class="section-title"><h3>1 · KPI actuals for Q${quarter} ${year}</h3></div>
-    <table><thead><tr><th>Code</th><th>Key Performance Indicator</th><th>Unit</th><th>Q${quarter} actual</th><th>Year to date</th></tr></thead>
+    <table class="lead-name"><thead><tr><th>Code</th><th>Key Performance Indicator</th><th>Unit</th><th>Q${quarter} actual</th><th>Year to date</th></tr></thead>
     <tbody>${kpiRows || '<tr><td colspan="5" class="sub">No goals with KPIs.</td></tr>'}</tbody></table>
     ${attendanceFootnote()}
   </div>`);
@@ -577,7 +577,7 @@ function financePanel() {
 
   const alm = (f.almanac && f.almanac.length ? f.almanac : ["Children's Week","Youth and Students' Week","YAF Week","Women's Week","Men's Week","JY Week","NOP Week"].map(nm => ({ name: nm, date: '', amount: null })));
   const head = `<thead><tr><th style="width:44%;">Head</th><th>Q${quarter} (GHS)</th><th style="text-align:left;">From weekly</th><th></th></tr></thead>`;
-  return `<div class="card" style="margin-bottom:18px; border-top:3px solid var(--pcg-green);">
+  return `<div class="card" style="margin-bottom:18px;">
     <div class="section-title"><h3>4 \u00b7 Finance \u2014 Q${quarter} ${data.year} figures (GHS)</h3></div>
     ${banner}
     <div class="section-title" style="margin-bottom:6px;"><h3 style="font-size:13.5px;">Receipts</h3></div>
@@ -621,7 +621,7 @@ function membershipPanel() {
   const c = m.categories || {};
   const cats = [['children', 'Children (up to 12)'], ['juniorYouth', 'Junior Youth (12–18)'], ['youth', 'Youth (18–30)'], ['youngAdults', 'Young Adults (30–40)'], ['adults', 'Adults (40+)']];
   const total = cats.reduce((n, [k]) => n + (Number(c[k]) || 0), 0);
-  return `<div class="card" style="margin-bottom:18px; border-top:3px solid var(--pcg-green);">
+  return `<div class="card" style="margin-bottom:18px;">
     <div class="section-title"><h3>4 · AHRM — membership on roll at end of Q${quarter} ${year}</h3></div>
     <table><thead><tr><th>Category</th><th>Members on roll</th></tr></thead><tbody>
     ${cats.map(([k, label]) => `<tr><td>${label}</td>
@@ -636,7 +636,7 @@ function pdbpPanel() {
   const p = (data.special && data.special.pdbp) || {};
   const lands = p.lands || (data.special.lands || []).map(l => ({ landId: l.id, name: l.name, status: '' }));
   const props = p.properties || (data.special.properties || []).map(x => ({ propertyId: x.id, name: x.name, insured: '' }));
-  return `<div class="card" style="margin-bottom:18px; border-top:3px solid var(--pcg-green);">
+  return `<div class="card" style="margin-bottom:18px;">
     <div class="section-title"><h3>4 · PDBP — land ownership status (Q${quarter} ${year})</h3></div>
     <table><thead><tr><th>Land</th><th>Status</th></tr></thead><tbody>
     ${lands.map((l, i) => `<tr><td>${esc(l.name)}</td>

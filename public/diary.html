@@ -14,6 +14,7 @@
 <title>Church Diary &mdash; AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <style>
   /* Each kind has its own colour AND its own word, so nothing depends on colour alone. */
   :root{--k-session:#1D3F94;--k-meeting:#55657F;--k-programme:#7B3FA0;--k-preaching:#00734A;--k-funeral:#3A3A3A;--k-wedding:#C2185B;--k-traditional:#A86A12;--k-thanksgiving:#0E7C86;--k-other:#8A8F9C;}
@@ -28,7 +29,7 @@
   .dy-kind{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);border-radius:999px;padding:4px 10px;font:inherit;font-size:12.5px;cursor:pointer;}
   .dy-kind i{width:10px;height:10px;border-radius:3px;background:var(--k);display:inline-block;}
   .dy-kind.off{opacity:.45;text-decoration:line-through;}
-  .dy-confirm{border:1px solid #c98a00;border-radius:12px;padding:12px 14px;margin:0 0 14px;background:rgba(201,138,0,.07);}
+  .dy-confirm{border:1px solid var(--rule);border-radius:12px;padding:12px 14px;margin:0 0 14px;background:var(--panel);}
   .dy-confirm h3{margin:0 0 4px;font-size:15px;}
   .dy-sug{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;border-top:1px dashed var(--rule);padding:10px 0 2px;}
   .dy-sug .w{flex:1 1 260px;min-width:0;}
@@ -36,10 +37,10 @@
   .dy-sug .f a, .dy-item a, #itemBody a{color:var(--primary-light);}
   .dy-sug .b{display:flex;gap:6px;flex-wrap:wrap;}
   .dy-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--rule);border-radius:12px;overflow:hidden;background:var(--panel);}
-  .dy-grid .hd{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--rule);background:var(--hover-surface);}
+  .dy-grid .hd{font-size:11.5px;font-weight:700;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--rule);background:var(--hover-surface);}
   .dy-day{min-height:104px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:4px 5px;cursor:pointer;overflow:hidden;}
   .dy-day:nth-child(7n+7){border-right:none;}
-  .dy-day.out{opacity:.45;}
+  .dy-day.out{opacity:.72;background:var(--paper);}
   .dy-day.today .n{background:var(--primary);color:#fff;border-radius:999px;padding:0 6px;}
   .dy-day.sel{outline:2px solid var(--primary-light);outline-offset:-2px;}
   .dy-day .n{font-size:12px;font-weight:700;display:inline-block;margin-bottom:2px;}
@@ -52,7 +53,7 @@
   .dy-item time{flex:none;width:64px;font-size:12.5px;font-weight:700;}
   .dy-item .t{font-weight:600;font-size:14px;}
   .dy-item .m{font-size:12.5px;color:var(--muted);margin-top:2px;}
-  .dy-tag{display:inline-block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--k);margin-right:6px;}
+  .dy-tag{display:inline-block;font-size:10.5px;font-weight:700;color:var(--k);margin-right:6px;}
   .dy-empty{color:var(--muted);font-size:13px;padding:6px 0;}
   .pp-table{width:100%;border-collapse:collapse;font-size:13px;}
   .pp-table td,.pp-table th{border-bottom:1px solid var(--rule);padding:4px;vertical-align:top;text-align:left;}

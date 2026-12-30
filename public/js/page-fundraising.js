@@ -331,7 +331,7 @@ async function load() {
 
   document.getElementById('expRows').innerHTML = data.expenses.slice().reverse().map(x => `<tr>
     <td>${esc(x.eventName)}</td><td>${esc(x.description)}<div class="sub">${esc(x.date || '')}</div></td><td class="mono">${gh(x.amount)}</td>
-    <td style="white-space:nowrap;">${canManage() ? `<button class="btn btn-secondary btn-sm" onclick="editExp(${x.id})">Edit</button> <button class="btn btn-danger btn-sm" onclick="delExp(${x.id})">Del</button>` : ''}</td>
+    <td style="white-space:nowrap;">${canManage() ? `<button class="btn btn-secondary btn-sm" onclick="editExp(${x.id})">Edit</button> <button class="btn btn-danger btn-sm" onclick="delExp(${x.id})">Delete</button>` : ''}</td>
   </tr>`).join('') || '<tr><td colspan="4" class="sub">No expenses yet.</td></tr>';
 
   const evOpts = data.events.map(ev => `<option value="${ev.id}">${esc(ev.name)}</option>`).join('');

@@ -352,7 +352,7 @@ async function loadBoard(forYear) {
     ? `<b>The Q${b.quarter} deadline passed ${Math.abs(b.daysLeft)} day${Math.abs(b.daysLeft) === 1 ? '' : 's'} ago.</b>`
     : `${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} to the Q${b.quarter} deadline.`;
 
-  host.innerHTML = `<div class="card" style="margin-bottom:20px; border-top:3px solid ${b.outstanding ? 'var(--pcg-red)' : 'var(--pcg-green)'};">
+  host.innerHTML = `<div class="card" style="margin-bottom:20px;">
     <div class="section-title" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
       <h3>Q${b.quarter} ${b.year} submissions \u2014 ${b.submitted} of ${b.total} in</h3>
       <button class="btn btn-secondary btn-sm" id="boardImgBtn" onclick="downloadBoardImage()">\u2b07 Download image</button>

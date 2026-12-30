@@ -14,6 +14,7 @@
 <title>Reports — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <script src="/js/theme-init.js"></script>
 </head>
 <body>
@@ -39,8 +40,8 @@
         <div class="section-title"><h3 id="genTitle">Generate report</h3></div>
         <p class="sub" id="genStatus"></p>
         <div class="quick-actions">
-          <button class="btn btn-primary" id="pdfBtn">📄 View PDF</button>
-          <button class="btn btn-secondary" id="wordBtn">⬇ Download Word (.docx)</button>
+          <button class="btn btn-primary" id="pdfBtn">View PDF</button>
+          <button class="btn btn-secondary" id="wordBtn">Download Word (.docx)</button>
           
         </div>
         <p class="sub" id="genNote" style="margin-top:10px;">“View PDF” opens the finished A4 report in the browser — print or save it straight from the PDF viewer. The Word file is the editable copy in the same format.</p>
@@ -48,19 +49,19 @@
 
       <div id="boardCard"></div>
 
-      <div class="card" id="congCard" style="display:none; margin-bottom:20px; border-top:3px solid var(--pcg-green);">
+      <div class="card" id="congCard" style="display:none; margin-bottom:20px;">
         <div class="section-title"><h3 id="congTitle">Congregational report &amp; District submission</h3></div>
         <p class="sub">Consolidates every committee's figures for the quarter. The District Excel is the official PCG template with this quarter's inputs filled in — the template's own report sheets recalculate automatically.</p>
         <div class="quick-actions">
-          <button class="btn btn-primary" id="congPdfBtn">📄 View congregational PDF</button>
-          <button class="btn btn-secondary" id="congWordBtn">⬇ Word</button>
-          <button class="btn btn-secondary" id="congExcelBtn">⬇ District Excel</button>
+          <button class="btn btn-primary" id="congPdfBtn">View congregational PDF</button>
+          <button class="btn btn-secondary" id="congWordBtn">Word</button>
+          <button class="btn btn-secondary" id="congExcelBtn">District Excel</button>
         </div>
       </div>
 
-      <div class="card" id="confCard" style="margin-bottom:20px; border-top:3px solid var(--pcg-red);">
+      <div class="card" id="confCard" style="margin-bottom:20px;">
         <div class="section-title"><h3 id="confTitle">Congregational Conference report (annual)</h3>
-          <button class="btn btn-primary btn-sm" id="confPdfBtn">📄 View Conference PDF</button>
+          <button class="btn btn-primary btn-sm" id="confPdfBtn">View Conference PDF</button>
         </div>
         <p class="sub">Consolidates all four quarters, plus the annual narratives below. The "Meeting Reporting Deadlines" section fills itself from your actual submission dates.</p>
         <div id="cfUnplaced"></div>

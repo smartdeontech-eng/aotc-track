@@ -15,10 +15,14 @@ This file is what is to be done. Read both before starting; update both after ea
       `node scripts/check-version.js`; `git add -A && git commit -m "0.4.56: harvest schedule and analysis"`; `git push`; `deploy/push.sh`.
 - [ ] 8. After release: the Harvest Committee enters the real dates and targets, 2026 and 2027.
 
-## Done, waiting for the user to release: 0.4.58 (29 Dec 2026)
+## Done, waiting for the user to release: 0.5.0 (30 Dec 2026)
+- [x] New look on every page, Face ID first on the sign-in page (HANDOVER §6).
+- [ ] The user releases it.
+
+## Released: 0.4.58 (29 Dec 2026)
 
 - [x] The other chat's separate 0.4.57 compared with the released one, what was new brought in, tested, saved to this folder.
-- [ ] The user releases it. The redesign (0.5.0) then builds on 0.4.58.
+- [x] The user released it (said on 30 Dec 2026). The redesign (0.5.0) builds on it.
 
 ## Testing and fixing the whole app (testing thread, started 29 Dec 2026)
 

@@ -79,7 +79,7 @@ async function loadList() {
       <button class="btn btn-secondary btn-sm" onclick="openCase(${k.id})">Open</button>
       <a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${k.id}/form.pdf" target="_blank">Form PDF</a>
       ${k.signedAt ? `<a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${k.id}/signed.pdf" target="_blank">Signed PDF</a>` : ''}
-      ${isElevated(me) ? `<button class="btn btn-danger btn-sm" onclick="delCase(${k.id})">Del</button>` : ''}
+      ${isElevated(me) ? `<button class="btn btn-danger btn-sm" onclick="delCase(${k.id})">Delete</button>` : ''}
     </td>
   </tr>`).join('') || '<tr><td colspan="6" class="sub">No cases yet — open one with “+ New case”.</td></tr>';
 }
@@ -112,10 +112,10 @@ function consentBox(side) {
     ${c ? `<p class="sub" style="margin:4px 0;">✓ On file (${c.pages ? c.pages + ' page photo(s)' : 'PDF'}, uploaded by ${esc(c.uploadedBy)})
         <a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${current.id}/consent/${side}.pdf" target="_blank">View</a></p>` : ''}
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-      <label class="btn btn-secondary btn-sm" style="margin:0;">📷 Scan with camera
+      <label class="btn btn-secondary btn-sm" style="margin:0;">Scan with camera
         <input type="file" accept="image/*" capture="environment" multiple style="display:none;" onchange="uploadConsent('${side}', this.files, true)">
       </label>
-      <label class="btn btn-secondary btn-sm" style="margin:0;">📄 Attach PDF/photos
+      <label class="btn btn-secondary btn-sm" style="margin:0;">Attach PDF/photos
         <input type="file" accept="image/*,application/pdf" multiple style="display:none;" onchange="uploadConsent('${side}', this.files, false)">
       </label>
       <span class="sub" id="consentStatus-${side}"></span>
@@ -353,8 +353,8 @@ async function getCounsellors() {
 
 // Blank FR02 questionnaires — printed for the couple to fill privately.
 function qBtns() {
-  return `<a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${current.id}/questionnaire.pdf?who=husband" target="_blank">🖨 Questionnaire — Husband</a>
-    <a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${current.id}/questionnaire.pdf?who=wife" target="_blank">🖨 Questionnaire — Wife</a>`;
+  return `<a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${current.id}/questionnaire.pdf?who=husband" target="_blank">Questionnaire — Husband</a>
+    <a class="btn btn-secondary btn-sm" href="/api/marriage/cases/${current.id}/questionnaire.pdf?who=wife" target="_blank">Questionnaire — Wife</a>`;
 }
 
 async function recordFinal() {
@@ -613,7 +613,7 @@ async function drawPhase2() {
       <div class="section-title"><h3>Married ✓</h3></div>
       <p style="margin:0 0 4px;">Solemnised <b>${so.date ? fmtDate(so.date) : '—'}</b> by <b>${esc(so.officiant || '—')}</b>${so.venue ? ` at ${esc(so.venue)}` : ''}.</p>
       ${current.limited ? '' : `<p class="sub" style="margin:0;">${so.certificateNo ? `Certificate no. ${esc(so.certificateNo)} · ` : ''}customary marriage ${so.customaryDone ? 'performed' : 'not recorded'} · counsellor ${esc(sa.counsellorName || '—')} · recorded by ${esc(so.recordedBy || '')}</p>
-      <div style="margin-top:10px;"><a class="btn btn-secondary btn-sm" href="/api/marriage/register.pdf?year=${(so.date || '').slice(0, 4)}" target="_blank">📖 Marriage Register ${esc((so.date || '').slice(0, 4))}</a></div>`}
+      <div style="margin-top:10px;"><a class="btn btn-secondary btn-sm" href="/api/marriage/register.pdf?year=${(so.date || '').slice(0, 4)}" target="_blank">Marriage Register ${esc((so.date || '').slice(0, 4))}</a></div>`}
     </div>`;
     return;
   }
@@ -728,7 +728,7 @@ let scanPdfFile = null;
 function renderPages() {
   const box = document.getElementById('pageList');
   if (scanPdfFile) {
-    box.innerHTML = `<div class="sub">📄 ${esc(scanPdfFile.name)} (${(scanPdfFile.size / 1048576).toFixed(1)} MB)
+    box.innerHTML = `<div class="sub">${esc(scanPdfFile.name)} (${(scanPdfFile.size / 1048576).toFixed(1)} MB)
       <button class="btn btn-danger btn-sm" onclick="clearScan()">✕</button></div>`;
   } else {
     box.innerHTML = scanPages.map((p, i) => `

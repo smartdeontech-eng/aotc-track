@@ -179,7 +179,7 @@
           <td>${esc(d.title || 'Session Meeting')}</td>
           <td>${esc(d.venue) || '<span class="sub">—</span>'}</td>
           <td>${d.present}</td>
-          <td><span class="badge ${d.status === 'final' ? 'badge-done' : ''}">${d.status === 'final' ? 'Final' : 'Draft'}</span></td>
+          <td><span class="badge ${d.status === 'final' ? 'badge-done' : 'badge-idle'}">${d.status === 'final' ? 'Final' : 'Draft'}</span></td>
           <td style="text-align:right;"><button class="btn btn-secondary btn-sm" onclick="openDoc(${d.id})">Open</button></td>
         </tr>`).join('')
         : `<tr><td colspan="6">${emptyState({ icon: 'doc', title: 'No Session minutes yet', text: 'Each Session meeting gets its own minutes: agenda, roll, items, correspondence and finance.', action: '+ New minutes', click: 'newBtn' })}</td></tr>`;
@@ -346,9 +346,9 @@
         return `<div class="roll-row ${st === 'present' ? 'is-present' : st === 'apology' ? 'is-apology' : ''}">
           <div class="who"><b>${esc(m.name)}</b><span>${esc(m.position || 'Member')}</span></div>
           <div class="roll-seg">
-            <button class="${st === 'present' ? 'on' : ''}" onclick="setRoll(${m.id},'present')" ${mayEdit ? '' : 'disabled'}>P</button>
-            <button class="${st === 'apology' ? 'on apo' : ''}" onclick="setRoll(${m.id},'apology')" ${mayEdit ? '' : 'disabled'}>Apol</button>
-            <button class="${st === 'absent' ? 'on abs' : ''}" onclick="setRoll(${m.id},'absent')" ${mayEdit ? '' : 'disabled'}>Abs</button>
+            <button class="${st === 'present' ? 'on' : ''}" onclick="setRoll(${m.id},'present')" ${mayEdit ? '' : 'disabled'}>Present</button>
+            <button class="${st === 'apology' ? 'on apo' : ''}" onclick="setRoll(${m.id},'apology')" ${mayEdit ? '' : 'disabled'}>Apology</button>
+            <button class="${st === 'absent' ? 'on abs' : ''}" onclick="setRoll(${m.id},'absent')" ${mayEdit ? '' : 'disabled'}>Absent</button>
           </div>
         </div>`;
       }).join('');
@@ -1508,7 +1508,7 @@
                   <input type="text" value="${esc(c.action || '')}" placeholder="Action (optional)"
                     data-k="${esc(s.key)}:${ci}:action" oninput="childType(${si},${ci},'action',this.value)" onchange="childSet(${si},${ci},'action',this.value)" ${mayEdit && !m.fromRegister ? '' : 'disabled'}>
                 </div>
-                ${m.fromRegister && corrUnsettled(c) ? `<p class="sub" style="margin:4px 0 6px; font-size:11.5px; color:#8a5d00;">No Action yet — choose it on the Correspondence tab.</p>` : ''}
+                ${m.fromRegister && corrUnsettled(c) ? `<p class="sub" style="margin:4px 0 6px; font-size:12.5px; color:var(--amber);">No Action yet — choose it on the Correspondence tab.</p>` : ''}
                 <textarea placeholder="${s.key === 'reports' ? 'The report… (leave blank and the minutes say “No report was presented.”)' : 'What was said or decided…'}" data-k="${esc(s.key)}:${ci}:body" oninput="childType(${si},${ci},'body',this.value)" onchange="childSet(${si},${ci},'body',this.value)"
                   ${mayEdit && !m.fromRegister ? '' : 'disabled'}>${esc(c.body || '')}</textarea>
                 ${!m.fromRegister ? polishBtn(`childPolish(${si},${ci})`, s.key) + undoBtn(si, ci) + tidyBadge(c, si, ci) : ''}
@@ -1626,7 +1626,7 @@
     }
     function polishBtn(call, key) {
       if (!mayEdit || !aiEnabled || AUTO_NOTE[key]) return '';
-      return `<button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="${call}">✨ Tidy into minute style</button>`;
+      return `<button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="${call}">Tidy into minute style</button>`;
     }
     // Each section saves on its own, so working on Correspondence can never
     // overwrite what was typed under Other Matters.
@@ -1822,7 +1822,7 @@
       const list = untidiedItems();
       const slips = proofSlips();
       const slipHtml = slips.length ? `
-        <div style="background:#FBF1DE;border-radius:8px;padding:10px 12px;margin:0 0 12px;">
+        <div style="background:var(--warn-tint);color:var(--ink);border-radius:8px;padding:10px 12px;margin:0 0 12px;">
           <b>Before it goes for proofreading \u2014 ${slips.length} slip${slips.length === 1 ? '' : 's'} to fix:</b>
           ${slips.map(esc).join('; ')}.
         </div>` : '';
@@ -1831,11 +1831,11 @@
         return;
       }
       box.innerHTML = slipHtml + `
-        <div style="background:#FBF1DE;border-radius:8px;padding:10px 12px;margin:0 0 12px;">
+        <div style="background:var(--warn-tint);color:var(--ink);border-radius:8px;padding:10px 12px;margin:0 0 12px;">
           <b>${list.length === 1 ? '1 item has' : list.length + ' items have'} not been tidied:</b>
           ${list.map(x => esc(`${x.no} ${x.subject}`)).join('; ')}.
           <div style="margin-top:8px;">
-            ${mayEdit && aiEnabled ? '<button class="btn btn-secondary btn-sm" id="tidyAllBtn" onclick="tidyAllNow()">✨ Tidy them all now</button>' : ''}
+            ${mayEdit && aiEnabled ? '<button class="btn btn-secondary btn-sm" id="tidyAllBtn" onclick="tidyAllNow()">Tidy them all now</button>' : ''}
             <span class="sub" style="font-size:11.5px;margin-left:6px;">Or open the item on the Minutes tab and tick “checked by hand”.</span>
           </div>
         </div>`;
@@ -2049,7 +2049,7 @@
             <textarea rows="3" id="corrDelib${c.id}" placeholder="Anything said when the letter was read — who spoke, what was asked, what was resolved. Leave empty if the Action says it all."
               oninput="corrType(${c.id},'deliberation',this.value)" onchange="corrSet(${c.id},'deliberation',this.value)" ${mayEdit ? '' : 'disabled'}>${esc(c.deliberation || '')}</textarea>
             <p class="sub" style="margin:4px 0 0; font-size:11.5px;">Prints on the end of the summary above, as one paragraph — the way the minutes run them together.</p>
-            ${mayEdit && aiEnabled ? `<button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="corrPolish(${c.id})">✨ Tidy into minute style</button>` : ''}${corrTidyBadge(c)}
+            ${mayEdit && aiEnabled ? `<button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="corrPolish(${c.id})">Tidy into minute style</button>` : ''}${corrTidyBadge(c)}
           </div>
           <div class="field">
             <label>This letter's pages${n ? ` — ${n}` : ''}</label>
@@ -2062,7 +2062,7 @@
           ${mayEdit ? `
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
               <button class="btn btn-primary btn-sm" onclick="draftOne(${c.id})" ${aiEnabled ? '' : 'disabled'}>
-                ✨ Draft from ${n ? `${n} page${n === 1 ? '' : 's'}` : 'pasted text'}
+                Draft from ${n ? `${n} page${n === 1 ? '' : 's'}` : 'pasted text'}
               </button>
               <button class="btn btn-secondary btn-sm" onclick="togglePaste(${c.id})">Paste the text instead</button>
               <span class="muted" id="corrStatus${c.id}"></span>
@@ -2408,8 +2408,8 @@
     $('finFile').addEventListener('change', e => {
       finPending = [...e.target.files];
       $('finDropText').textContent = finPending.length
-        ? `📎 ${finPending.length} page${finPending.length === 1 ? '' : 's'} attached`
-        : '📄 Tap to choose a photo or PDF of the statement';
+        ? `${finPending.length} page${finPending.length === 1 ? '' : 's'} attached`
+        : 'Tap to choose a photo or PDF of the statement';
     });
     $('finReadBtn').addEventListener('click', async () => {
       if (!finPending.length) { toast('Choose a photo or PDF of the statement first.', true); return; }
@@ -2907,7 +2907,7 @@
       const list = doc.versions || [];
       $('verList').innerHTML = list.length ? list.map((v, i) => `
         <div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line,#e6e9f0);">
-          <span class="badge ${v.kind === 'final' ? 'badge-done' : ''}">${v.kind === 'final' ? 'Final adopted' : 'Tabled draft'}</span>
+          <span class="badge ${v.kind === 'final' ? 'badge-done' : 'badge-idle'}">${v.kind === 'final' ? 'Final adopted' : 'Tabled draft'}</span>
           <div style="flex:1;min-width:0;">
             <b style="font-size:13px;">${esc(v.originalName || v.filename)}</b>
             <div class="sub">${new Date(v.uploadedAt).toLocaleString('en-GB')} · ${esc(v.uploadedBy || '')}</div>
@@ -3276,7 +3276,7 @@
       const now = new Date();
       $('podYear').value = rec ? rec.year : now.getFullYear();
       $('podHalf').value = rec ? rec.half : (now.getMonth() >= 6 ? 2 : 1);
-      $('podDropText').textContent = '📄 Tap to choose a photo or PDF of the roster';
+      $('podDropText').textContent = 'Tap to choose a photo or PDF of the roster';
       $('podStatus').textContent = '';
       $('podWarn').innerHTML = '';
       podDraft = rec ? (rec.entries || []).map(e => ({ ...e, names: (e.names || []).slice() })) : [];
@@ -3314,8 +3314,8 @@
     $('podFile').addEventListener('change', e => {
       podFilePending = [...e.target.files];
       $('podDropText').textContent = podFilePending.length
-        ? `📎 ${podFilePending.length} page${podFilePending.length === 1 ? '' : 's'} attached`
-        : '📄 Tap to choose a photo or PDF of the roster';
+        ? `${podFilePending.length} page${podFilePending.length === 1 ? '' : 's'} attached`
+        : 'Tap to choose a photo or PDF of the roster';
     });
     $('podBlankBtn').addEventListener('click', async () => {
       const year = Number($('podYear').value), half = Number($('podHalf').value);

@@ -14,6 +14,7 @@
 <title>Intended Marriages — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <script src="/js/theme-init.js"></script>
 </head>
 <body>
@@ -28,7 +29,7 @@
             <h1>Intended Marriages</h1>
             <div class="sub" id="listSub">CFL — interview → Session → signed copy on file → counselling (confidential)</div>
           </div>
-          <button class="btn btn-secondary" id="registerBtn">📖 Marriage Register</button>
+          <button class="btn btn-secondary" id="registerBtn">Marriage Register</button>
           <button class="btn btn-primary" id="newCaseBtn">+ New case</button>
         </div>
         <div class="card" style="padding:0;">
@@ -54,9 +55,9 @@
         <div id="formSections"></div>
         <div class="card" id="formActions" style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
           <button class="btn btn-primary" id="saveBtn2">Save</button>
-          <button class="btn btn-secondary" id="pdfBtn">📄 Form PDF (print for Session)</button>
+          <button class="btn btn-secondary" id="pdfBtn">Form PDF (print for Session)</button>
           <button class="btn btn-secondary" id="sendBtn">Mark as sent to Session</button>
-          <button class="btn btn-primary" id="uploadBtn">📷 Upload signed copy</button>
+          <button class="btn btn-primary" id="uploadBtn">Upload signed copy</button>
         </div>
       </div>
     </div>
@@ -89,10 +90,10 @@
       <h2>Upload the signed form</h2>
       <p class="sub" style="margin-top:0;">Photograph each signed page with your phone (or attach one PDF). The photos are combined into a single PDF on the server, filed against this case, and the counselling phase unlocks.</p>
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
-        <label class="btn btn-primary" style="cursor:pointer;">📷 Take / add page photos
+        <label class="btn btn-primary" style="cursor:pointer;">Take / add page photos
           <input type="file" id="scanCam" accept="image/*" capture="environment" multiple style="display:none;">
         </label>
-        <label class="btn btn-secondary" style="cursor:pointer;">📎 Attach a PDF instead
+        <label class="btn btn-secondary" style="cursor:pointer;">Attach a PDF instead
           <input type="file" id="scanPdf" accept="application/pdf" style="display:none;">
         </label>
       </div>

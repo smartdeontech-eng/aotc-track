@@ -1,5 +1,9 @@
 [
   [
+    "0.5.0",
+    "A new look for the whole app, on phones and computers, by day and by night. On the sign-in page, Face ID, Touch ID or your fingerprint now comes first, and email and password are underneath; if you have not set it up on this device, sign in with your email once and then set it up in My Account. Home shows the Sundays of the quarter one by one. On Attendance and Weekly Finance you can pick the Sunday from the same row. The menu is lighter and has a search box for finding a page. Lists on phones put the name first, and buttons are easier to tap. Nothing you have recorded has changed, and every page is where it was."
+  ],
+  [
     "0.4.58",
     "Tighter control of who sees what. Backups can be opened, made and downloaded only by administrators, and the kept copy of a deleted record shows only to them. Nobody below an administrator can put the phone number or email of a Session office holder on another person's account. ShareHub documents kept on a phone or computer are cleared when you sign out or when somebody else signs in, so keep them again after this update. In marriage cases, what you are typing stays when a consent form is uploaded or a meeting is logged, the form is saved before the signed copy is filed, and a clearer scan can replace the signed copy until the Session has approved. Somebody on the roll of any minutes is taken off the Session rather than deleted, and deleted minutes keep a copy in the activity log. Conference notes saved earlier without a committee are shown to the Session Clerk, who can copy them to the right one. The District Excel is for 2026: another year is refused with a clear message until the District's template for it is added. Starting a new year takes the harvest amount from the recorded harvests, and leaves alone any harvests already entered for that year."
   ],

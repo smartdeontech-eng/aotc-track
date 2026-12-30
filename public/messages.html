@@ -14,6 +14,7 @@
 <title>Messages — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <script src="/js/theme-init.js"></script>
 </head>
 <body>
@@ -24,21 +25,21 @@
         <div>
           <h1>Messages &amp; Announcements</h1>
           <div class="sub" id="maSub">Chat with other AOTC Track users</div>
-          <div class="sub" id="maPrivacy" style="margin-top:3px; font-size:12px; color:var(--muted);">🔒 Messages are stored on the church server; administrators can access them if needed. Please keep highly sensitive or confidential matters off chat.</div>
+          <div class="sub" id="maPrivacy" style="margin-top:3px; font-size:12px; color:var(--muted);">Messages are stored on the church server; administrators can access them if needed. Please keep highly sensitive or confidential matters off chat.</div>
         </div>
         <div style="display:flex; gap:10px;" id="chatBtns">
           <button class="btn btn-secondary" id="newGroupBtn" type="button">New group</button>
           <button class="btn btn-primary" id="newDmBtn" type="button">New message</button>
         </div>
         <div style="display:none; gap:10px;" id="anBtns">
-          <button class="btn btn-primary" id="newAnBtn" type="button" style="display:none;">📣 New announcement</button>
+          <button class="btn btn-primary" id="newAnBtn" type="button" style="display:none;">New announcement</button>
         </div>
       </div>
 
       <div class="ma-tabs" role="tablist" aria-label="Messages and announcements">
-        <button type="button" role="tab" data-tab="chats" class="on" aria-selected="true">💬 Chats</button>
-        <button type="button" role="tab" data-tab="announcements" aria-selected="false">📣 Announcements<span id="anUnread"></span></button>
-        <button type="button" role="tab" data-tab="approvals" aria-selected="false" id="apTabBtn" style="display:none;">✅ Approvals<span id="apCount"></span></button>
+        <button type="button" role="tab" data-tab="chats" class="on" aria-selected="true">Chats</button>
+        <button type="button" role="tab" data-tab="announcements" aria-selected="false">Announcements<span id="anUnread"></span></button>
+        <button type="button" role="tab" data-tab="approvals" aria-selected="false" id="apTabBtn" style="display:none;">Approvals<span id="apCount"></span></button>
       </div>
 
       <!-- Approvals (Dec 2026): what waits for the Session Clerk or an admin -->
@@ -67,7 +68,7 @@
               <button class="btn btn-primary" type="submit" id="msgSend">Send</button>
             </div>
             <div class="composer-sms" id="smsRow" style="display:none;">
-              <label><input type="checkbox" id="smsToggle"> 📱 Also send by SMS</label>
+              <label><input type="checkbox" id="smsToggle"> Also send by SMS</label>
               <span class="sms-count" id="smsCount"></span>
               <span class="sub" id="smsHint"></span>
             </div>

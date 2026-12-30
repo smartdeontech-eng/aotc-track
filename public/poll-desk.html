@@ -14,21 +14,22 @@
 <title>Polling Desk — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <script src="/js/theme-init.js"></script>
 <style>
   .pd-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
   @media (max-width: 900px) { .pd-grid { grid-template-columns: 1fr; } }
-  .pd-who { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #E9F7F0; border: 1px solid #BFE6D2; margin: 6px 0 14px; }
+  .pd-who { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background:var(--ok-tint); border:1px solid transparent; margin: 6px 0 14px; }
   .pd-who b { font-size: 17px; }
   .pd-method { display: grid; gap: 10px; margin: 8px 0 14px; }
-  .pd-method label.opt { display: flex; gap: 10px; align-items: flex-start; border: 1.5px solid var(--rule); border-radius: 12px; padding: 12px; cursor: pointer; font-weight: 400; }
-  .pd-method label.opt.on { border-color: var(--primary); background: #F3F6FC; }
+  .pd-method label.opt { display: flex; gap: 10px; align-items: flex-start; border:1.5px solid var(--rule); border-radius: 12px; padding: 12px; cursor: pointer; font-weight: 400; }
+  .pd-method label.opt.on { border-color:var(--primary); background:var(--surface-2); }
   .pd-method input[type=radio] { width: auto; margin-top: 3px; }
   .pd-dob { display: grid; grid-template-columns: 1fr 1.6fr 1.2fr; gap: 8px; margin-top: 8px; }
   .pd-booth { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
   .pd-booth:last-child { border-bottom: 0; }
   .pd-big { font-size: 18px !important; padding: 12px 14px !important; }
-  .pd-done { border-left: 3px solid var(--pcg-green); background: #E9F7F0; padding: 12px 14px; border-radius: 8px; margin-bottom: 12px; }
+  .pd-done { border-left:3px solid var(--pcg-green); background:var(--ok-tint); padding: 12px 14px; border-radius: 8px; margin-bottom: 12px; }
 </style>
 </head>
 <body>

@@ -5,7 +5,7 @@
 // the minutes so that nothing quietly lapses — every one of them is worked
 // through, meeting after meeting, until the Session actually clears it.
     let me, matters = [], counts = {}, statuses = [], mayEdit = false;
-    let meetings = [], roster = [], filter = 'open';
+    let meetings = [], roster = [], filter = 'carried';
     let editingId = null, updatingId = null, proposed = [];
     // The heading groups as last drawn — a button click names one by position.
     let shown = [];
@@ -51,7 +51,7 @@
 
     function renderFilters() {
       const opts = [
-        { key: 'open', label: `Still being carried (${matters.filter(m => m.open).length})` },
+        { key: 'carried', label: `Still being carried (${matters.filter(m => m.open).length})` },
         ...statuses.map(s => ({ key: s.key, label: `${s.label} (${counts[s.key] || 0})` })),
         { key: 'all', label: `Everything (${matters.length})` },
       ];
@@ -64,7 +64,7 @@
 
     function visible() {
       if (filter === 'all') return matters;
-      if (filter === 'open') return matters.filter(m => m.open);
+      if (filter === 'carried') return matters.filter(m => m.open);
       return matters.filter(m => (m.status || 'open') === filter);
     }
 

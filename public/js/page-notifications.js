@@ -108,13 +108,13 @@ function render() {
 
   // Chat messages: one line, not one per message (outside the Chat messages filter).
   document.getElementById('nfMsgs').innerHTML = filter !== 'message' && unreadMsg
-    ? `<a class="nf-msgs card" href="/messages.html">💬 <b>${unreadMsg} new chat message${unreadMsg === 1 ? '' : 's'}</b> <span class="sub">— open Messages</span></a>` : '';
+    ? `<a class="nf-msgs card" href="/messages.html"><b>${unreadMsg} new chat message${unreadMsg === 1 ? '' : 's'}</b> <span class="sub">— open Messages</span></a>` : '';
 
   const shown = items.filter(n => inFilter(n, filter));
   document.getElementById('markAllBtn').style.display = shown.some(n => !n.readAt) ? '' : 'none';
   document.getElementById('markAllBtn').textContent = filter === 'all' ? 'Mark all read' : 'Mark these read';
   if (!shown.length) {
-    document.getElementById('notifList').innerHTML = `<div class="sub" style="padding:24px 16px;">${filter === 'unread' ? 'Nothing unread — you’re all caught up.' : filter === 'all' ? 'Nothing here yet — sign-off alerts, reminders and approvals will appear in this inbox.' : 'Nothing here.'}</div>`;
+    document.getElementById('notifList').innerHTML = filter === 'all' ? emptyState({ icon: 'check', title: 'Nothing here yet', text: 'Sign-off alerts, reminders and approvals will appear here.' }) : emptyState({ icon: 'check', title: filter === 'unread' ? 'You’re all caught up' : 'Nothing here' });
     return;
   }
   const groups = [];

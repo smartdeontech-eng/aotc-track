@@ -272,10 +272,18 @@ async function refreshAfterDays(goTo) {
 }
 
 // ---- Day rendering ----
+let dayStates = {};   // date -> 'confirmed' or whatever the day's status is
+function paintSundays() {
+  const v = document.getElementById('sDate').value;
+  paintSundayRow(document.getElementById('sundayRow'), v && !mustChoose() ? v : lastSundayInputValue(),
+    d => !dayStates[d] ? '' : dayStates[d] === 'confirmed' ? 'done' : 'part', openDate,
+    { done: 'Confirmed', part: 'Started', none: 'Not started' });
+}
 function paintDateLabel() {
   const v = document.getElementById('sDate').value;
   const el = document.getElementById('sDateLabel');
   if (!el) return;
+  paintSundays();
   if (!v || mustChoose()) { el.textContent = 'Choose the day'; return; }
   const d = toLocalDate(v);
   const today = lastSundayInputValue();
@@ -560,6 +568,7 @@ async function loadServices() {
   const [list, daysRes] = await Promise.all([api('/attendance/services'), api('/attendance/days')]);
   const dayByDate = {};
   (daysRes.days || []).forEach(d => { dayByDate[d.date] = d; });
+  dayStates = Object.fromEntries((daysRes.days || []).map(d => [d.date, d.status || 'open'])); paintSundays();
   const byDate = {};
   list.forEach(s => { (byDate[s.date] = byDate[s.date] || []).push(s); });
   // Every Sunday, newest first — not just the most recent handful. The summary
@@ -629,7 +638,7 @@ async function loadServices() {
       <td class="mono sub">${x.cs}</td><td class="mono sub">${x.jy}</td><td class="mono sub">${x.adults}</td>
       <td class="mono sub">${x.online}</td><td class="mono sub">${x.total.toLocaleString()}</td>
       <td></td>
-      <td style="white-space:nowrap;">${day && day.status === 'confirmed' ? '' : `<button class="btn btn-danger btn-sm" onclick="delSvc(${x.rec.id})">Del</button>`}</td>
+      <td style="white-space:nowrap;">${day && day.status === 'confirmed' ? '' : `<button class="btn btn-danger btn-sm" onclick="delSvc(${x.rec.id})">Delete</button>`}</td>
     </tr>`).join('') : '';
 
     return main + detail;
@@ -657,6 +666,7 @@ function toggleSvcDetail(rid, btn) {
 async function loadMyRecent() {
   document.getElementById('myRecentWrap').style.display = '';
   const r = await api('/attendance/days');
+  dayStates = Object.fromEntries((r.days || []).map(d => [d.date, d.status || 'open'])); paintSundays();
   const mySec = myAccess.sections[0];
   document.getElementById('myRecentRows').innerHTML = (r.days || []).slice(0, 12).map(d => {
     const st = ((d.sections || {})[mySec] || {}).status || 'pending';
@@ -734,7 +744,7 @@ async function loadGroup() {
     const om = g.onlineMale ?? g.online ?? 0, of = g.onlineFemale ?? 0;
     const total = mm + mf + om + of;
     const actions = g.fromMeeting ? '<a class="sub" href="/meetings.html">From Meetings: change it there</a>' : canRecordGroups
-      ? `<button class="btn btn-secondary btn-sm" onclick="editGrp(${g.id})">Edit</button> <button class="btn btn-danger btn-sm" onclick="delGrp(${g.id})">Del</button>`
+      ? `<button class="btn btn-secondary btn-sm" onclick="editGrp(${g.id})">Edit</button> <button class="btn btn-danger btn-sm" onclick="delGrp(${g.id})">Delete</button>`
       : '<span class="sub">—</span>';
     return `<tr>
     ${all ? `<td>${esc(groupName(g.entityId) || g.ownerCode || '—')}</td>` : ''}
@@ -893,6 +903,12 @@ requireAuthAndRenderShell().then(async u => {
     document.getElementById('gDate').value = todayInputValue();
     applyGroupScopeUI();
     loadGroup();
+  }
+  // A committee account records nothing here: say so rather than show a blank page.
+  if (me.entity && me.entity.type === 'committee' && !canSeeAllGroups(me) && !myAccess.sections.length) {
+    document.getElementById('groupCard').style.display = '';
+    document.getElementById('groupCard').innerHTML = `<div class="section-title"><h3>Nothing to record here</h3></div>
+      <p class="sub">This page is for the groups and the Sunday recorders. Your committee's own meetings are on the <a href="/meetings.html">Meetings page</a>.</p>`;
   }
   // Card visibility is settled by here, so the tab strip can follow it.
   applyTabVisibility();

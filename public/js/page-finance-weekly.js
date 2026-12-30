@@ -122,7 +122,7 @@ function fwProgHtml() {
         <b class="mono" style="padding:8px 0;">GHS ${amt(fwProgTotal(p))}</b>
         ${locked ? '' : `<button type="button" class="btn btn-secondary btn-sm" onclick="fwProgDel(${i})" aria-label="Remove this programme">Remove</button>`}
       </div>
-      <div class="sub" style="font-size:11.5px;margin:8px 0 4px;">Tick each day an offering was taken, and enter it:</div>
+      <div class="sub" style="font-size:12.5px;margin:8px 0 4px;">Tick each day an offering was taken, and enter it:</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px;">
         ${days.map(k => { const d = on.get(k); return `<label style="display:block;border:1px solid var(--rule);border-radius:8px;padding:6px 8px;${d ? 'background:var(--hover-surface);' : ''}">
           <span style="display:flex;gap:6px;align-items:center;font-size:12.5px;"><input type="checkbox" style="width:auto;" ${d ? 'checked' : ''} ${locked ? 'disabled' : ''} onchange="fwProgDay(${i}, '${k}', this.checked)">
@@ -186,8 +186,8 @@ function lineRow(l) {
     <td>${esc(l.label)}${l.isTotal ? ' <span class="sub">(the whole figure, not a head)</span>' : ''}</td>
     <td><input inputmode="decimal" style="max-width:150px;" data-line="${esc(l.key)}" ${locked ? 'disabled' : ''}
       value="${v != null && v !== 0 ? Number(v).toLocaleString() : ''}" oninput="recalc()"></td>
-    <td class="sub" style="font-size:11.5px;">${l.feeds ? esc(feedLabel(l.feeds)) : ''}</td>
-    <td class="sub" style="font-size:11.5px; text-align:center;" title="${isAnnounced(l) ? 'Read out in the announcement' : 'Recorded, but not read out'}">${isAnnounced(l) ? '\u2713' : ''}</td>
+    <td class="sub" style="font-size:12.5px;">${l.feeds ? esc(feedLabel(l.feeds)) : ''}</td>
+    <td class="sub" style="font-size:12.5px; text-align:center;" title="${isAnnounced(l) ? 'Read out in the announcement' : 'Recorded, but not read out'}">${isAnnounced(l) ? '\u2713' : ''}</td>
   </tr>`;
 }
 let FEEDS = {};
@@ -216,7 +216,7 @@ function render(warnings) {
   }
 
   document.getElementById('weekBody').innerHTML = `
-    <div class="card" style="margin-bottom:18px; border-top:3px solid var(--pcg-green);">
+    <div class="card" style="margin-bottom:18px;">
       <div class="section-title" style="display:flex; justify-content:space-between; align-items:center;">
         <h3>Funds received and paid — ${esc(longDay(currentDate))}</h3>
         <span class="badge ${st.cls}">${st.label}</span>
@@ -407,7 +407,7 @@ function perMemberCard(pm) {
     const typed = pm.source[key] === 'typed';
     const comp = pm.computed[key];
     return `<tr>
-      <td>${label}<div class="sub" style="font-size:11.5px;">${kpi}</div></td>
+      <td>${label}<div class="sub" style="font-size:12.5px;">${kpi}</div></td>
       <td class="mono"><b>${gh(value)}</b>
         <div><span class="badge ${typed ? 'badge-info' : 'badge-done'}" style="font-size:10px;">${typed ? 'typed' : 'computed'}</span></div>
         ${typed ? `<div class="sub" style="font-size:11px;">software would say ${comp === null ? 'nothing yet' : gh(comp)}</div>` : ''}</td>
@@ -520,6 +520,9 @@ async function loadList() {
   const year = Number(currentDate.slice(0, 4));
   try {
     const res = await api(`/finance-weekly/weeks?year=${year}`);
+    const byDate = Object.fromEntries((res.weeks || []).map(w => [w.date, w.status || 'draft']));
+    paintSundayRow(document.getElementById('sundayRow'), currentDate, d => !byDate[d] ? '' : byDate[d] === 'confirmed' ? 'done' : 'part', go,
+      { done: 'Confirmed', part: 'Entered', none: 'Nothing yet' });
     const rows = (res.weeks || []).map(w => {
       const st = STATUS[w.status] || STATUS.draft;
       return `<tr>

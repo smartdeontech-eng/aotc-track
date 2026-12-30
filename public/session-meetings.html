@@ -10,13 +10,14 @@
 <title>Session Meetings — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <style>
-  .roll-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:6px;}
+  .roll-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:6px;}
   .roll-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line,#d5dae6);border-radius:9px;}
   .roll-row .who{flex:1;min-width:0;}
   .roll-row .who b{display:block;font-size:13px;font-weight:600;}
   .roll-row .who span{font-size:11px;opacity:.6;}
-  .roll-seg{display:flex;gap:2px;background:rgba(128,140,170,.14);border-radius:8px;padding:2px;}
+  .roll-seg{display:flex;gap:2px;background:var(--surface-2);border-radius:8px;padding:2px;}
   .roll-seg button{border:none;background:transparent;color:inherit;font:inherit;font-size:11px;font-weight:700;
                    padding:4px 8px;border-radius:6px;cursor:pointer;opacity:.65;}
   /* Green for present, amber for an apology, grey for absent — the roll
@@ -36,7 +37,7 @@
   .mtabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line,#d5dae6);margin:0 0 18px;}
   .mtab{padding:9px 14px;border:none;background:transparent;color:inherit;font:inherit;font-weight:600;font-size:13px;
         border-bottom:2px solid transparent;cursor:pointer;opacity:.6;}
-  .mtab.active{opacity:1;border-bottom-color:#1D3F94;}
+  .mtab.active{opacity:1;border-bottom-color:var(--primary);}
   .pane{display:none;} .pane.active{display:block;}
   .muted{opacity:.65;font-size:12.5px;}
 </style>
@@ -238,7 +239,7 @@
         <button type="button" class="btn btn-secondary" id="waClose">Close</button>
         <a class="btn btn-secondary" id="waPdf" href="#" target="_blank">Agenda (PDF)</a>
         <button type="button" class="btn btn-secondary" onclick="openDocViewer(document.getElementById('waPdf').href, 'Agenda', { image: true })">Agenda (image)</button>
-        <button type="button" class="btn btn-primary" id="waCopy">📋 Copy</button>
+        <button type="button" class="btn btn-primary" id="waCopy">Copy</button>
       </div>
     </div>
   </div>

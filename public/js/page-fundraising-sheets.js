@@ -146,7 +146,7 @@
       + b.rows.filter(r => r.service === s).map(r => `<button type="button" class="hs-tile hs-${r.status}${S.sheet && S.sheet.no === r.no ? ' hs-on' : ''}" data-tile="${r.no}"
           title="${esc(r.label)} — ${r.status === 'entered' ? 'entered by ' + esc(r.enteredBy || '') : r.status === 'photo' ? 'photo received, not typed yet' : 'not entered yet'}">
           <span class="hs-no">${pad2(r.no)}</span><span class="hs-lbl">${esc(short(r.label))}</span>
-          <span class="hs-amt mono">${r.status === 'entered' ? gh(r.total) : r.status === 'photo' ? '📷 to type' : '—'}</span></button>`).join('')
+          <span class="hs-amt mono">${r.status === 'entered' ? gh(r.total) : r.status === 'photo' ? 'to type' : '—'}</span></button>`).join('')
       + (canManage() && !b.locked ? `<button type="button" class="hs-tile hs-addtile" data-add-sheet="${esc(s)}" title="Something came up? Add a sheet with its own name for this service"><span class="hs-no">+</span><span class="hs-lbl">Add a sheet</span></button>` : '')
       + '</div></div>').join('');
     $('sBoard').querySelectorAll('[data-add-sheet]').forEach(el => el.onclick = () => addSheet(el.dataset.addSheet));

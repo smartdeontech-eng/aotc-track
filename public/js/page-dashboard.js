@@ -90,19 +90,16 @@
     const x0 = (W - (n * bw + (n - 1) * gap)) / 2;
     const max = Math.max(...points.map(p => p.total), 1) * 1.1;
     const avg = points.reduce((s, p) => s + p.total, 0) / n;
-    const gid = 'hg' + Math.random().toString(36).slice(2, 7);
-    const [c1, c2] = opts.green ? ['#3FC18C', '#00734A'] : ['#5EA3F5', '#1D3F94'];
     const body = points.map((p, i) => {
       const h = Math.max(3, (p.total / max) * H), x = x0 + i * (bw + gap), y = top + H - h, last = i === n - 1;
       const d = toLocalDate(p.date);
-      return `<rect class="b" x="${x}" y="${top + H}" width="${bw}" height="0" rx="6" fill="url(#${gid})" opacity="${last ? 1 : .55}" data-y="${y}" data-h="${h}"><title>${fmtShort(d)}: ${num(p.total)}</title></rect>
+      return `<rect class="b${last ? ' last' : ''}" x="${x}" y="${top + H}" width="${bw}" height="0" rx="6" data-y="${y}" data-h="${h}"><title>${fmtShort(d)}: ${num(p.total)}</title></rect>
         <text x="${x + bw / 2}" y="${y - 5}" text-anchor="middle" font-size="11" font-weight="${last ? 700 : 500}" fill="${last ? 'var(--ink)' : 'var(--muted)'}">${num(p.total)}</text>
         <text x="${x + bw / 2}" y="${top + H + 16}" text-anchor="middle" font-size="10.5" fill="var(--muted)">${fmtDM(d)}</text>`;
     }).join('');
     const avgY = top + H - (avg / max) * H;
     return `<div class="hm-legend ${opts.green ? 'green' : ''}"><span>${esc(opts.label || 'Total present')}</span>${n > 1 ? `<span class="avg">Average ${num(Math.round(avg))}</span>` : ''}</div>
-      <svg viewBox="0 0 ${W} ${top + H + 22}" role="img" aria-label="${esc(opts.aria || 'Attendance')}">
-        <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>
+      <svg class="${opts.green ? 'green' : ''}" viewBox="0 0 ${W} ${top + H + 22}" role="img" aria-label="${esc(opts.aria || 'Attendance')}">
         ${n > 1 ? `<line x1="0" x2="${W}" y1="${avgY}" y2="${avgY}" stroke="var(--amber)" stroke-width="1.5" stroke-dasharray="5 4"/>` : ''}
         ${body}
       </svg>`;
@@ -119,19 +116,43 @@
   const q = Math.floor(today.getMonth() / 3) + 1, year = today.getFullYear();
   const qStart = new Date(year, (q - 1) * 3, 1), qEnd = new Date(year, q * 3, 0);
   const reportDue = new Date(year, q * 3, 5), districtDue = new Date(year, q * 3, 7);
-  const pct = Math.min(100, Math.max(0, Math.round(((today - qStart) / (qEnd - qStart)) * 100)));
   const daysTo = d => Math.ceil((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
-  const weekOfQ = Math.min(13, Math.floor((today - qStart) / (7 * 86400000)) + 1);
+  // Sundays gone, today's included, out of the quarter's own number (12, 13 or 14).
+  const sundayOfQ = (function () {
+    const d = new Date(qStart); d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
+    let n = 0, gone = 0;
+    for (; d <= qEnd; d.setDate(d.getDate() + 7)) { n += 1; if (d <= today) gone += 1; }
+    return gone ? `Sunday ${gone} of ${n}` : `first of ${n} Sundays still to come`;
+  })();
+
+  // The quarter as its Sundays: gone, the next one, and those to come.
+  function paintSundays() {
+    const t0 = new Date(year, today.getMonth(), today.getDate());
+    const d = new Date(qStart); d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
+    const months = [];
+    let n = 0, gone = 0, next = null;
+    for (; d <= qEnd; d.setDate(d.getDate() + 7)) {
+      n += 1;
+      const past = d < t0;
+      if (past) gone += 1;
+      const isNext = !past && !next;
+      if (isNext) next = new Date(d);
+      const m = d.toLocaleDateString('en-GB', { month: 'long' });
+      if (!months.length || months[months.length - 1].m !== m) months.push({ m, days: [] });
+      months[months.length - 1].days.push(`<li class="${past ? 'past' : isNext ? 'next' : ''}">${d.getDate()}</li>`);
+    }
+    const el = $('hmSundays');
+    el.innerHTML = months.map(x => `<section><h4>${x.m}</h4><ol>${x.days.join('')}</ol></section>`).join('');
+    el.setAttribute('aria-label', `Sundays of the quarter: ${gone} of ${n} gone${next ? `, the next is ${fmtShort(next)}` : ''}`);
+  }
 
   function paintBand() {
     const v = VERSES[dayOfYear() % VERSES.length];
-    $('hmVerse').innerHTML = `“${esc(v.t)}”<span>${esc(v.r)} · verse of the day</span>`;
-    $('hmRingPct').textContent = pct + '%';
-    const ring = $('hmRing');
-    requestAnimationFrame(() => setTimeout(() => { ring.style.strokeDashoffset = String(194.8 * (1 - pct / 100)); }, 60));
+    $('hmVerse').innerHTML = `“${esc(v.t)}”<span>${esc(v.r)}</span>`;
+    paintSundays();
     const dueIn = daysTo(reportDue), endIn = daysTo(qEnd);
     $('hmChips').innerHTML = `
-      <span><i></i>Q${q} ends ${fmtShort(qEnd)} — ${endIn} day${endIn === 1 ? '' : 's'}</span>
+      <span><i></i>Q${q} ends ${fmtShort(qEnd)}${endIn > 0 ? `, in ${endIn} day${endIn === 1 ? '' : 's'}` : ', today'}</span>
       <span class="${dueIn <= 14 ? 'warn' : ''}"><i></i>Q${q} report due ${fmtShort(reportDue)}${dueIn <= 14 && dueIn >= 0 ? ` (${dueIn} day${dueIn === 1 ? '' : 's'})` : ''}</span>
       <span><i></i>District deadline ${fmtShort(districtDue)}</span>`;
   }
@@ -434,7 +455,7 @@
     const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
     const firstName = (me.name || '').split(' ')[0];
     $('hmGreet').textContent = firstName ? `${greeting}, ${firstName}` : greeting;
-    const dateLine = who => { $('hmDate').innerHTML = `${esc(today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} · <b>Q${q}, week ${weekOfQ} of 13</b>${who ? ` · ${esc(who)}` : ''}`; };
+    const dateLine = who => { $('hmDate').innerHTML = `${esc(today.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} · <b>Q${q}, ${sundayOfQ}</b>${who ? ` · ${esc(who)}` : ''}`; };
     dateLine(me.title || '');
     paintBand();
     paintQuick(me);

@@ -22,7 +22,7 @@ async function load() {
     return (now - new Date(last)) / 864e5 > 14;
   });
   document.getElementById('statStalled').textContent = stalled.length;
-  document.getElementById('countLabel').textContent = `${people.length} people on record`;
+  document.getElementById('countLabel').textContent = people.length === 1 ? '1 person on record' : `${people.length} people on record`;
 
   document.getElementById('rows').innerHTML = people.map(p => {
     const steps = p.steps || [];

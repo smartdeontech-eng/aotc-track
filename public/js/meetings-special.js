@@ -103,7 +103,7 @@
     badges(m) {
       const s = m.rsvpSummary || { invited: 0, yes: 0, no: 0, waiting: 0 };
       const tag = m.inviteStatus === 'pending' ? ' <span class="badge badge-attention" title="Nobody has been told yet">⏳ invitations waiting for approval</span>' : '';
-      const kpi = m.kpiLink ? ` <span class="badge" title="Counts toward this KPI once held">📊 ${esc(m.kpiLink.code)}</span>` : '';
+      const kpi = m.kpiLink ? ` <span class="badge" title="Counts toward this KPI once held">${esc(m.kpiLink.code)}</span>` : '';
       let replies = '';
       if (m.status === 'scheduled' && m.inviteStatus === 'approved') {
         if (m.invited) {
@@ -115,7 +115,7 @@
       } else if (m.canManage && m.invitees) {
         replies += `<div class="sub sp-sum">${s.invited} invited <button type="button" class="btn-link-plain" data-replies="${m.id}">See who</button></div>`;
       }
-      return ` <span class="badge badge-info" title="Special meeting">🎓 ${esc(m.specialType || 'Special')}</span>${tag}${kpi}${replies}`;
+      return ` <span class="badge badge-info" title="Special meeting">${esc(m.specialType || 'Special')}</span>${tag}${kpi}${replies}`;
     },
   };
 

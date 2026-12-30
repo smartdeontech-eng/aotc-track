@@ -123,7 +123,7 @@
           <div class="page-strip">${pageStrip(c, true)}</div></div>
         <div class="acts">
           <button class="btn btn-secondary btn-sm" onclick="morePages(${c.id})">+ Add pages</button>
-          <button class="btn btn-secondary btn-sm" onclick="draft(${c.id})" ${aiOn && c.pages ? '' : 'disabled'}>✨ Draft again from the pages</button>
+          <button class="btn btn-secondary btn-sm" onclick="draft(${c.id})" ${aiOn && c.pages ? '' : 'disabled'}>Draft again from the pages</button>
           <span class="muted" id="busy${c.id}"></span>
           <button class="btn btn-danger btn-sm" style="margin-left:auto;" onclick="delLetter(${c.id})">Delete</button>
         </div>

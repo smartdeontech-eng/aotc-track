@@ -10,23 +10,24 @@
 <title>Outstanding Matters — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <style>
-  .st{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  .st{display:inline-block;font-size:12px;font-weight:600;
       border-radius:5px;padding:2px 7px;white-space:nowrap;}
-  .st.open{background:rgba(128,140,170,.18);color:#59617a;}
-  .st.in-progress{background:rgba(29,63,148,.13);color:#1D3F94;}
-  .st.decided{background:rgba(20,140,90,.14);color:#136b47;}
-  .st.closed{background:rgba(128,140,170,.12);color:#8a8f9c;}
-  .flag{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;
+  .st.open{background:var(--surface-2);color:var(--muted);}
+  .st.in-progress{background:var(--tint);color:var(--primary-text);}
+  .st.decided{background:var(--ok-tint);color:var(--ok);}
+  .st.closed{background:var(--surface-2);color:var(--muted);}
+  .flag{display:inline-block;font-size:12px;font-weight:600;
         border-radius:5px;padding:2px 6px;margin-left:6px;}
-  .flag.overdue{background:rgba(200,40,40,.14);color:#b02a2a;}
-  .flag.stale{background:rgba(200,140,20,.16);color:#8a6100;}
+  .flag.overdue{background:var(--bad-tint);color:var(--red);}
+  .flag.stale{background:var(--warn-tint);color:var(--amber);}
   .stat-row{display:flex;gap:20px;flex-wrap:wrap;margin-bottom:14px;}
   .stat-row b{display:block;font-size:19px;}
   .fbar{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 14px;}
   .fbar button{border:1px solid var(--line,#d5dae6);background:transparent;color:inherit;font:inherit;font-size:12.5px;
                font-weight:600;padding:6px 12px;border-radius:8px;cursor:pointer;opacity:.7;}
-  .fbar button.on{background:#1D3F94;border-color:#1D3F94;color:#fff;opacity:1;}
+  .fbar button.on{background:var(--primary);border-color:var(--primary);color:#fff;opacity:1;}
   .mrow{border:1px solid var(--line,#d5dae6);border-radius:11px;padding:12px 14px;margin-bottom:9px;}
   .mrow.done{opacity:.55;}
   /* A heading and the sub-notes gathered beneath it. The heading is the agenda
@@ -37,7 +38,7 @@
   .ghead b{font-size:15px;}
   .gcount{font-size:11.5px;font-weight:600;opacity:.6;margin-left:auto;white-space:nowrap;}
   .gmeta{font-size:11.5px;opacity:.6;margin-top:2px;}
-  .snotes{margin-top:10px;border-left:2px solid #1D3F94;padding-left:12px;}
+  .snotes{margin-top:10px;border-left:2px solid var(--primary);padding-left:12px;}
   .snote{padding:9px 0;}
   .snote + .snote{border-top:1px solid var(--line,#d5dae6);}
   .snote.done{opacity:.55;}

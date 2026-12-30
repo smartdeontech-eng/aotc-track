@@ -432,7 +432,7 @@ function updateThemeToggleLabel() {
   const btn = document.getElementById('themeToggleBtn');
   if (!btn) return;
   const pref = getThemePref();
-  const labels = { auto: `Auto (${effectiveTheme() === 'dark' ? 'dark now' : 'light now'})`, light: 'Light', dark: 'Dark' };
+  const labels = { auto: `Auto: ${effectiveTheme()}`, light: 'Light', dark: 'Dark' };
   btn.querySelector('.theme-toggle-label').textContent = labels[pref];
 }
 
@@ -1218,7 +1218,7 @@ function workspaceNavHtml(ws, activeHref) {
     if (!list.length) return '';
     let out = `<div class="nav-section">${title}${list.length > 1 ? 's' : ''}</div>`;
     out += list.map(w =>
-      `<div class="nav-link ws-nav ${w.active && href === activeHref ? 'active' : ''}" onclick="switchWorkspace(${w.id}, '${href}')">${iconSvg(WS_ICON[w.entity.type])}<span class="label">${esc(w.name)}</span>${w.active ? '<span class="ws-check">✓</span>' : ''}</div>`
+      `<button type="button" class="nav-link ws-nav ${w.active && href === activeHref ? 'active' : ''}" onclick="switchWorkspace(${w.id}, '${href}')">${iconSvg(WS_ICON[w.entity.type])}<span class="label">${esc(w.name)}</span>${w.active ? '<span class="ws-check">✓</span>' : ''}</button>`
     ).join('');
     return out;
   };
@@ -1236,7 +1236,7 @@ function injectWorkspaceStyles() {
     .ws-top-name{font-size:12px;font-weight:600;opacity:.7;margin-bottom:5px;}
     .ws-switcher{width:100%;padding:7px 8px;border-radius:9px;border:1px solid rgba(128,140,170,.35);background:rgba(128,140,170,.12);color:inherit;font-size:12.5px;font-weight:600;cursor:pointer;}
     .ws-switcher:focus{outline:2px solid #4ea1ff;outline-offset:1px;}
-    .nav-link.ws-nav .ws-check{margin-left:auto;color:#4ea1ff;font-weight:800;}
+    .nav-link.ws-nav .ws-check{margin-left:auto;color:var(--primary-text);font-weight:700;}
     .more-ws{padding:12px 16px;}
     .more-ws-label{font-size:12px;opacity:.7;margin-bottom:6px;}
   `;
@@ -1576,6 +1576,33 @@ function showUnreachable() {
   document.body.appendChild(el);
 }
 
+// The quarter as a row of its Sundays, to choose one from (Attendance and
+// Weekly Finance; Home draws its own). state(date) says 'done', 'part' or ''.
+function paintSundayRow(el, chosen, state, pick, words) {
+  if (!el || !chosen) return;
+  const at = toLocalDate(chosen), y = at.getFullYear(), qm = Math.floor(at.getMonth() / 3) * 3;
+  const today = dateInputValue(new Date()), end = new Date(y, qm + 3, 0);
+  const d = new Date(y, qm, 1); d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
+  const months = [];
+  for (; d <= end; d.setDate(d.getDate() + 7)) {
+    const v = dateInputValue(d), m = d.toLocaleDateString('en-GB', { month: 'short' }), st = state(v) || '';
+    if (!months.length || months[months.length - 1].m !== m) months.push({ m, days: [] });
+    const said = v > today ? 'still to come' : st === 'done' ? words.done : st === 'part' ? words.part : words.none;
+    months[months.length - 1].days.push(`<button type="button" class="${st}${v === chosen ? ' on' : ''}" data-sun="${v}" ${v > today ? 'disabled' : ''} ${v === chosen ? 'aria-current="date"' : ''} title="${said}" aria-label="${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}, ${said}">${d.getDate()}</button>`);
+  }
+  el.classList.add('sun-row');
+  el.innerHTML = months.map(x => `<section><h4>${x.m}</h4><div>${x.days.join('')}</div></section>`).join('')
+    + `<p class="sun-key"><span class="done">${words.done}</span><span class="part">${words.part}</span><span>${words.none}</span></p>`;
+  const on = el.querySelector('.on');   // a phone shows part of the row: the chosen Sunday, first
+  if (on && el.scrollWidth > el.clientWidth) el.scrollLeft = on.offsetLeft - el.offsetLeft - el.clientWidth / 2;
+  el.querySelectorAll('[data-sun]').forEach(b => { b.onclick = () => { if (b.dataset.sun !== chosen) pick(b.dataset.sun); }; });
+}
+
+function initialsOf(name) {
+  const w = String(name || '').replace(/^(rev|dr|mr|mrs|ms|miss|prof|elder|pres|presbyter|cat|catechist|very|hon)\.?\s+/gi, '').split(/\s+/).filter(Boolean);
+  return ((w[0] || '')[0] || '').toUpperCase() + (w.length > 1 ? w[w.length - 1][0].toUpperCase() : '');
+}
+
 async function requireAuthAndRenderShell(activeHref) {
   // A page that does not say which it is (the dashboard) is the page it is on,
   // so Home is lit in the sidebar and on the phone's tab bar.
@@ -1620,7 +1647,7 @@ async function requireAuthAndRenderShell(activeHref) {
       if (!g || g.sec !== sec || !sec) { g = { sec, items: [] }; groups.push(g); }
       g.items.push(item);
     });
-    const linkHtml = item => `<div class="nav-link ${item.href === activeHref ? 'active' : ''}" onclick="location.href='${item.href}'">${iconSvg(item.icon)}<span class="label">${item.label}</span></div>`;
+    const linkHtml = item => `<a class="nav-link ${item.href === activeHref ? 'active' : ''}" href="${item.href}"${item.href === activeHref ? ' aria-current="page"' : ''}>${iconSvg(item.icon)}<span class="label">${item.label}</span></a>`;
     const links = groups.map(g => {
       if (!g.sec) return g.items.map(linkHtml).join('');
       const here = g.items.some(i => i.href === activeHref);
@@ -1632,32 +1659,45 @@ async function requireAuthAndRenderShell(activeHref) {
     }).join('');
     void lastSection;
     sidebar.innerHTML = `
-      <img src="/img/logo.png" alt="AOTC Track" class="side-logo">
-      <div class="brand">AOTC Track</div>
-      <div class="brand-sub">PCG — Adabraka Official Town Congregation</div>
-      ${multiWs ? `<div class="ws-top"><div class="ws-top-name">${esc(user.name)}</div>${workspaceSwitcherHtml(ws, 'wsSwitcher')}</div>` : ''}
-      ${multiWs ? workspaceNavHtml(ws, activeHref) : ''}
-      ${links}
-      <button type="button" class="cmdk-kbtn" onclick="openCommandPalette()">🔍 Search… <kbd>⌘K</kbd></button>
-      <div class="spacer"></div>
-      <button class="theme-toggle-btn" id="themeToggleBtn" onclick="cycleTheme()" title="Cycle theme: Auto / Light / Dark">
-        ${iconSvg('M12 3v2M12 19v2M5 5l1.4 1.4M17.6 17.6L19 19M3 12h2M19 12h2M5 19l1.4-1.4M17.6 6.4L19 5M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z')}
-        <span class="theme-toggle-label">Auto</span>
-      </button>
-      <!-- Installed from the browser (the Mac's Dock, a phone's home screen) the
-           app has no browser bar and no pull-to-refresh, so it carries its own. -->
-      <button class="theme-toggle-btn" id="refreshPageBtn" onclick="location.reload()" title="Reload this page (⌘R / Ctrl+R)">
-        ${iconSvg('M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15')}
-        <span class="theme-toggle-label">Refresh page</span>
-      </button>
-      <div class="user-box">
-        <div class="u-name">${esc(user.name)}</div>
-        <div class="role-tag">${esc(roleLabel(user.role))}</div>
-        <div class="entity-tag" id="entityTag"></div>
-        <button class="logout-btn" onclick="logout()">Log out</button>
+      <div class="side-head">
+        <a class="side-id" href="/index.html">
+          <img src="/img/logo.png" alt="" class="side-logo">
+          <span><span class="brand" style="display:block;">AOTC Track</span><span class="brand-sub" style="display:block;">PCG Adabraka Official Town</span></span>
+        </a>
+        <button type="button" class="cmdk-kbtn" onclick="openCommandPalette()">${iconSvg('M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4')}<span>Find a page</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘K' : 'Ctrl K'}</kbd></button>
+        ${multiWs ? `<div class="ws-top">${workspaceSwitcherHtml(ws, 'wsSwitcher')}</div>` : ''}
+      </div>
+      <nav class="side-nav" aria-label="Pages">
+        ${multiWs ? workspaceNavHtml(ws, activeHref) : ''}
+        ${links}
+      </nav>
+      <div class="side-foot">
+        <div class="user-box">
+          <span class="u-face" aria-hidden="true">${esc(initialsOf(user.name))}</span>
+          <div class="u-text">
+            <div class="u-name">${esc(user.name)}</div>
+            <div class="role-tag">${esc(roleLabel(user.role))}</div>
+            <div class="entity-tag" id="entityTag"></div>
+          </div>
+        </div>
+        <!-- Installed from the browser (the Mac's Dock, a phone's home screen) the
+             app has no browser bar and no pull-to-refresh, so it carries its own. -->
+        <div class="side-acts">
+          <button type="button" class="theme-toggle-btn" id="themeToggleBtn" onclick="cycleTheme()" title="Light or dark: tap to change">
+            ${iconSvg('M12 3v2M12 19v2M5 5l1.4 1.4M17.6 17.6L19 19M3 12h2M19 12h2M5 19l1.4-1.4M17.6 6.4L19 5M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z')}
+            <span class="theme-toggle-label">Auto</span>
+          </button>
+          <button type="button" id="refreshPageBtn" onclick="location.reload()" title="Reload this page (⌘R / Ctrl+R)" aria-label="Refresh page">
+            ${iconSvg('M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15')}
+          </button>
+          <button type="button" class="logout-btn" onclick="logout()">Log out</button>
+        </div>
         <a class="side-ver" href="/about.html" title="About, version and What’s new">AOTC Track <span class="app-ver">${window.APP_RUNNING_VERSION ? esc(window.APP_RUNNING_VERSION) : ''}</span> · About</a>
       </div>
     `;
+    // The menu scrolls by itself, so bring the page you are on into view.
+    const here = sidebar.querySelector('.nav-link.active'), nav = sidebar.querySelector('.side-nav');
+    if (here && nav && here.offsetTop + here.offsetHeight > nav.offsetTop + nav.clientHeight - 40) nav.scrollTop = here.offsetTop - nav.offsetTop - nav.clientHeight / 2;
     applyTheme();
   }
 
@@ -2012,7 +2052,7 @@ function passwordChecklistHtml(pw) {
   return `
     <div class="pw-meter">
       <div class="pw-meter-bar"><div class="pw-meter-fill ${strengthClass}" style="width:${pct}%"></div></div>
-      <div class="pw-meter-label ${strengthClass}">${pw ? strengthLabel : 'Enter a password'}</div>
+      <div class="pw-meter-label ${strengthClass}">${pw ? strengthLabel : ''}</div>
       <ul class="pw-rules">
         ${results.map(r => `<li class="${r.ok ? 'ok' : ''}">${r.ok ? '✓' : '○'} ${r.label}</li>`).join('')}
       </ul>
@@ -2758,7 +2798,7 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="docview-bar">
         <button type="button" class="btn btn-secondary btn-sm docview-close" data-dv="close">← Close</button>
         <div class="docview-title" data-dv="title"></div>
-        <button type="button" class="btn btn-secondary btn-sm" data-dv="download">⬇ Download</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-dv="download">Download</button>
         <button type="button" class="btn btn-secondary btn-sm" data-dv="share" style="display:none;">Share</button>
         <button type="button" class="btn btn-secondary btn-sm" data-dv="image" title="Save each page as a picture — for WhatsApp">\u{1F5BC} Image (PNG)</button>
       </div>
@@ -2795,7 +2835,7 @@ document.addEventListener('DOMContentLoaded', () => {
     part('title').textContent = current.title;
     part('pages').innerHTML = '<div class="docview-status">Opening…</div>';
     part('image').style.display = 'none';
-    part('image').textContent = '🖼 Image (PNG)';
+    part('image').textContent = 'Image (PNG)';
     part('image').classList.remove('btn-primary'); part('image').classList.add('btn-secondary');
     part('image').disabled = false;
     part('share').style.display = 'none';
@@ -2877,7 +2917,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.disabled = true; btn.textContent = 'Preparing image…';
         mine.images = await makeImages(mine);
         if (current !== mine) return;
-        btn.disabled = false; btn.textContent = '🖼 Share image';
+        btn.disabled = false; btn.textContent = 'Share image';
         btn.classList.add('btn-primary'); btn.classList.remove('btn-secondary');
       }
     } catch (e) {

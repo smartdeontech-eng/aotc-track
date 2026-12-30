@@ -14,6 +14,7 @@
 <title>Log in — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <script src="/js/theme-init.js"></script>
 </head>
 <body>
@@ -26,12 +27,8 @@
           <div class="la-cong">PCG Adabraka Official Town Congregation</div>
         </div>
       </div>
-      <h1 class="la-head">Plan, record and report<br>&mdash; together.</h1>
-      <ul class="la-list">
-        <li><span>&#9679;</span>The Session &mdash; meetings, minutes and correspondence</li>
-        <li><span>&#9679;</span>Committees and groups &mdash; goals, plans and quarterly reports</li>
-        <li><span>&#9679;</span>Sunday attendance, finance and harvest</li>
-      </ul>
+      <h1 class="la-head">The work of the church, kept in order.</h1>
+      <p class="la-by">Meetings and minutes, Sunday attendance, finance and harvest, and every committee&rsquo;s plan and quarterly report.</p>
       <div class="la-foot">The Presbyterian Church of Ghana</div>
     </aside>
     <div class="login-wrap">
@@ -45,38 +42,38 @@
 
         <!-- Step 1: email/phone + password -->
         <form id="loginForm">
+          <!-- Face ID, Touch ID, fingerprint or Windows Hello. page-login.js puts it
+               first where the device has one, and names it for the device. -->
+          <div id="biometricRow" hidden>
+            <button class="btn btn-primary lc-submit lc-pass" type="button" id="biometricBtn">
+              <span id="biometricIcon" style="display:contents;"></span><span id="biometricLabel">Sign in with a passkey</span>
+            </button>
+            <p class="lc-hint" id="biometricHint" role="status" hidden></p>
+            <div class="login-error" id="biometricError" role="alert"></div>
+          </div>
+          <div id="rememberTop"></div>
+          <div class="or-divider" id="orDivider" hidden><span id="orText">or use your email</span></div>
+
           <div class="field">
-            <label>Email or phone number</label>
-            <input type="text" id="email" required autofocus autocomplete="username" placeholder="name@pcg-aotc.com or 024 400 0000" autocapitalize="off" spellcheck="false">
+            <label for="email">Email or phone number</label>
+            <input type="text" id="email" required autocomplete="username" placeholder="name@pcg-aotc.com or 024 400 0000" autocapitalize="off" spellcheck="false">
           </div>
           <div class="field">
-            <label>Password</label>
+            <label for="password">Password</label>
             <input type="password" id="password" required autocomplete="current-password">
             <div class="caps-note" id="capsNote" hidden>Caps Lock is on</div>
           </div>
-          <label class="lc-remember">
+          <label class="lc-remember in-form" id="rememberRow">
             <input type="checkbox" id="rememberMe"> Keep me logged in on this device
           </label>
-          <button class="btn btn-primary lc-submit" type="submit">Log in</button>
+          <button class="btn btn-primary lc-submit" type="submit" id="loginBtn">Log in</button>
           <div class="login-error" id="error"></div>
 
-          <!-- Biometric sign-in (shown only on devices/browsers that support it) -->
-          <div id="biometricRow" style="display:none;">
-            <div class="or-divider"><span>or</span></div>
-            <button class="btn btn-secondary lc-submit" type="button" id="biometricBtn">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 11c0 3 0 5-1 7"></path><path d="M8 10a4 4 0 0 1 8 0c0 3.5-.4 5.5-1 7"></path>
-                <path d="M5 12a7 7 0 0 1 12-5"></path><path d="M4 9a9 9 0 0 1 16 0v3"></path>
-                <path d="M15 12c0 3 0 5.5-.7 8"></path>
-              </svg>
-              Sign in with Face ID / fingerprint
-            </button>
-            <div class="login-error" id="biometricError"></div>
-          </div>
+          <div id="passBottom"></div>
 
           <div class="login-links">
-            <a id="forgotPasswordLink">Forgot password?</a>
-            <a id="forgotEmailLink">Forgot your login email?</a>
+            <button type="button" id="forgotPasswordLink">Forgot password?</button>
+            <button type="button" id="forgotEmailLink">Forgot your login email?</button>
           </div>
         </form>
 
@@ -90,9 +87,9 @@
           <button class="btn btn-primary lc-submit" type="submit">Verify &amp; log in</button>
           <div class="login-error" id="twoFaError"></div>
           <div class="login-links">
-            <a id="resendOtpLink" style="display:none;">Resend code</a>
-            <a id="useBackupLink">Use a backup code</a>
-            <a id="backToLoginLink">Back to log in</a>
+            <button type="button" id="resendOtpLink" style="display:none;">Resend code</button>
+            <button type="button" id="useBackupLink">Use a backup code</button>
+            <button type="button" id="backToLoginLink">Back to log in</button>
           </div>
         </form>
 
@@ -101,12 +98,12 @@
           <p class="sub" style="margin:0 0 14px;">This account needs a new password before continuing.</p>
           <div class="field">
             <label>New password</label>
-            <input type="password" id="mcNewPassword" required autofocus>
+            <input type="password" id="mcNewPassword" required autocomplete="new-password">
             <div id="mcPwMeter"></div>
           </div>
           <div class="field">
             <label>Confirm new password</label>
-            <input type="password" id="mcConfirmPassword" required>
+            <input type="password" id="mcConfirmPassword" required autocomplete="new-password">
           </div>
           <button class="btn btn-primary lc-submit" type="submit">Set password &amp; continue</button>
           <div class="login-error" id="mcError"></div>

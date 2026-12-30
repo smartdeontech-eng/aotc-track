@@ -121,7 +121,7 @@ function card(title, list, warn, goalId) {
     <td>${esc(a.targets.q3 || '—')}</td><td>${esc(a.targets.q4 || '—')}</td>
     <td class="mono">${a.annualCost != null ? a.annualCost.toLocaleString() : '—'}</td>
     <td>${canPlan() ? `<button class="btn btn-secondary btn-sm" onclick="editAct(${a.id})">Edit</button>
-        <button class="btn btn-danger btn-sm" onclick="delAct(${a.id})">Del</button>` : ''}</td>
+        <button class="btn btn-danger btn-sm" onclick="delAct(${a.id})">Delete</button>` : ''}</td>
   </tr>`).join('') || `<tr><td colspan="7" class="sub">No activities planned yet${canPlan() ? ' — use “+ Add activity”' : ''}.</td></tr>`;
   return `<div class="card" style="margin-bottom:18px; ${warn ? 'border-left:4px solid var(--pcg-red);' : ''}">
     <div class="section-title"><h3 style="font-size:15px;">${esc(title)}</h3></div>

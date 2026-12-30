@@ -81,9 +81,9 @@ async function sendCurrent(e) {
 // What became of a message's texts (Dec 2026: they wait for approval unless
 // the Session Clerk or an admin sent them).
 function smsLine(s) {
-  if (s.status === 'pending') return '📱 SMS waiting for approval';
-  if (s.status === 'declined') return `📱 SMS not approved${s.declineReason ? ` — ${esc(s.declineReason)}` : ''}`;
-  return `📱 By SMS to ${s.sent || 0}${s.noPhone ? ` · ${s.noPhone} with no phone` : ''}${s.failed ? ` · ${s.failed} failed` : ''}${s.decidedByName ? ` · approved by ${esc(s.decidedByName)}` : ''}`;
+  if (s.status === 'pending') return 'SMS waiting for approval';
+  if (s.status === 'declined') return `SMS not approved${s.declineReason ? ` — ${esc(s.declineReason)}` : ''}`;
+  return `By SMS to ${s.sent || 0}${s.noPhone ? ` · ${s.noPhone} with no phone` : ''}${s.failed ? ` · ${s.failed} failed` : ''}${s.decidedByName ? ` · approved by ${esc(s.decidedByName)}` : ''}`;
 }
 
 // ---- New DM / group ----

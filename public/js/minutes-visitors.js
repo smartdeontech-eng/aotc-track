@@ -254,7 +254,7 @@
     return `<div class="field"><label>Letter they brought <span class="sub">(optional — kept in Correspondence, printed here only)</span></label>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
         <select id="vLetter" style="flex:1 1 220px;min-width:0;"><option value="">— no letter —</option>${ls.length ? `<optgroup label="This meeting’s correspondence">${ls.map((c) => `<option value="${esc(c.id)}"${String(c.id) === id ? ' selected' : ''}>${esc(c.heading || 'Untitled letter')}${c.from ? ` · ${esc(c.from)}` : ''}</option>`).join('')}</optgroup>` : ''}${earlier ? `<optgroup label="From an earlier meeting"><option value="${esc(id)}" selected>${esc(draft.letterHeading || 'Letter')}${draft.letterDate ? ` · ${esc(V.longDate(draft.letterDate))}` : ''}</option></optgroup>` : ''}</select>
-        <button type="button" class="btn btn-secondary btn-sm" id="vLetterPhoto">📷 Photograph / upload a letter</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="vLetterPhoto">Photograph / upload a letter</button>
         <button type="button" class="btn btn-secondary btn-sm" id="vLetterFind">Find one from an earlier meeting</button>
       </div>
       <div id="vLetterSearch" style="display:none;margin-top:6px;">
@@ -300,7 +300,7 @@
       readForm(); draft.letterId = String(d.id); redrawLetter(); preview();
       readLetter();
     } catch (err) {
-      btn.disabled = false; btn.textContent = '📷 Photograph / upload a letter';
+      btn.disabled = false; btn.textContent = 'Photograph / upload a letter';
       window.alert(err.message);
     }
   }
@@ -337,7 +337,7 @@
   function tidyButtons(id) {
     if (!opts.tidy) return '';
     return `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
-      <button type="button" class="btn btn-secondary btn-sm" data-tidy="${id}">✨ Tidy</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-tidy="${id}">Tidy</button>
       ${typeof beforeTidy[id] === 'string' ? `<button type="button" class="btn btn-secondary btn-sm" data-untidy="${id}">↶ My notes before tidy-up</button>` : ''}
     </div>`;
   }
@@ -355,7 +355,7 @@
       beforeTidy[id] = text;
       if (id === 'vDetails') draft.details = t(out); else draft.response = t(out);
       drawForm();
-    } else { btn.disabled = false; btn.textContent = '✨ Tidy'; }
+    } else { btn.disabled = false; btn.textContent = 'Tidy'; }
   }
 
   function readForm() {

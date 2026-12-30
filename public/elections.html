@@ -14,31 +14,32 @@
 <title>Elections — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <script src="/js/theme-init.js"></script>
 <style>
   .el-list { display: grid; gap: 12px; }
   .el-row { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; cursor: pointer; }
-  .el-row:hover { background: var(--hover-surface); }
+  .el-row:hover { background:var(--hover-surface); }
   .el-steps { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; }
-  .el-step { font-size: 12px; padding: 4px 10px; border-radius: 100px; background: #EEF1F6; color: #7A8699; }
-  .el-step.done { background: #E3F2EC; color: var(--pcg-green); }
-  .el-step.now { background: var(--primary); color: #fff; }
+  .el-step { font-size: 12px; padding: 4px 10px; border-radius: 100px; background:var(--surface-2); color:var(--muted); }
+  .el-step.done { background:var(--ok-tint); color:var(--ok); }
+  .el-step.now { background:var(--primary); color:#fff; }
   .el-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .el-pos { border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; background: var(--panel); }
+  .el-pos { border:1px solid var(--rule); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; background:var(--panel); }
   .el-pos-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
   .el-cands { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-  .el-cand { display: flex; align-items: center; gap: 10px; border: 1px solid var(--rule); border-radius: 10px; padding: 8px 10px; min-width: 200px; }
-  .el-ph { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: #E9EEF7; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: var(--primary); flex: 0 0 auto; }
-  .el-bar { height: 10px; border-radius: 6px; background: #E9EEF7; overflow: hidden; }
-  .el-bar > span { display: block; height: 100%; background: var(--primary); }
+  .el-cand { display: flex; align-items: center; gap: 10px; border:1px solid var(--rule); border-radius: 10px; padding: 8px 10px; min-width: 200px; }
+  .el-ph { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background:var(--surface-2); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color:var(--primary-text); flex: 0 0 auto; }
+  .el-bar { height: 10px; border-radius: 6px; background:var(--surface-2); overflow: hidden; }
+  .el-bar > span { display: block; height: 100%; background:var(--primary); }
   .el-res-row { display: grid; grid-template-columns: 44px 1fr 90px; gap: 10px; align-items: center; padding: 6px 0; }
   .el-link { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .el-link code { background: #F3F6FC; border: 1px solid var(--rule); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; word-break: break-all; }
-  .el-review td.err { color: var(--red); }
-  .el-review tr.dup td, .el-review tr.error td { background: #FFF7F6; }
-  .el-pin { font-family: 'IBM Plex Mono', monospace; font-size: 34px; letter-spacing: 0.2em; font-weight: 700; text-align: center; padding: 16px; background: #F3F6FC; border-radius: 12px; margin: 10px 0; }
-  .el-sign-tier { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--primary); margin: 14px 0 4px; }
-  .el-note { border-left: 3px solid var(--amber); background: #FBF1DE; padding: 10px 14px; border-radius: 8px; margin: 10px 0; }
+  .el-link code { background:var(--surface-2); border:1px solid var(--rule); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; word-break: break-all; }
+  .el-review td.err { color:var(--red); }
+  .el-review tr.dup td, .el-review tr.error td { background:var(--bad-tint); }
+  .el-pin { font-family: 'IBM Plex Mono', monospace; font-size: 34px; letter-spacing: 0.2em; font-weight: 700; text-align: center; padding: 16px; background:var(--surface-2); border-radius: 12px; margin: 10px 0; }
+  .el-sign-tier { font-size: 12px; font-weight:600;  color:var(--primary-text); margin: 14px 0 4px; }
+  .el-note { border-left:3px solid var(--amber); background:var(--warn-tint); padding: 10px 14px; border-radius: 8px; margin: 10px 0; }
   @media (max-width: 640px) { .el-res-row { grid-template-columns: 36px 1fr 70px; } }
 </style>
 </head>

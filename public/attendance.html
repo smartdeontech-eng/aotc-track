@@ -14,6 +14,7 @@
 <title>Attendance — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <script src="/js/theme-init.js"></script>
 <style>
   /* Sunday services (Oct 2026): a day bar, a progress strip, and section
@@ -28,8 +29,8 @@
   .sv-datebox input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;min-height:0;}
   .sv-shape{display:inline-flex;padding:3px;border-radius:999px;background:var(--rule);gap:2px;}
   .sv-shape button[data-shape]{border:0;background:none;padding:7px 14px;border-radius:999px;font:inherit;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap;}
-  .sv-shape button[data-shape].on{background:var(--panel);color:var(--primary);box-shadow:var(--shadow-sm);}
-  html[data-theme="dark"] .sv-shape button[data-shape].on{color:#5EA3F5;}
+  .sv-shape button[data-shape].on{background:var(--panel);color:var(--primary-text);box-shadow:var(--shadow-sm);}
+  html[data-theme="dark"] .sv-shape button[data-shape].on{color:var(--primary-text);}
   .sv-waiting{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;font-size:13px;}
   .sv-waiting[hidden]{display:none;}
   .sv-daysline{flex-basis:100%;}
@@ -49,7 +50,7 @@
   .sv-progress{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--paper);border:1px solid var(--rule);margin-bottom:14px;}
   .sv-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--panel);border:1px solid var(--rule);color:var(--muted);}
   .sv-pill i{width:8px;height:8px;border-radius:50%;background:var(--rule);}
-  .sv-pill.draft i{background:var(--amber);} .sv-pill.submitted{color:var(--pcg-green);} .sv-pill.submitted i{background:var(--pcg-green);}
+  .sv-pill.draft i{background:var(--amber);} .sv-pill.submitted{color:var(--ok);} .sv-pill.submitted i{background:var(--pcg-green);}
   .sv-progress .sv-grow{flex:1;}
   .sv-sec{border:1px solid var(--rule);border-radius:14px;padding:14px 16px 16px;margin-bottom:14px;background:var(--panel);}
   .sv-sec.dirty{border-color:rgba(224,138,30,.55);box-shadow:0 0 0 3px rgba(224,138,30,.10);}
@@ -58,16 +59,16 @@
   .sv-sectot{margin-left:auto;text-align:right;line-height:1.1;}
   .sv-sectot b{display:block;font-size:24px;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.02em;}
   .sv-sectot span{font-size:11.5px;color:var(--muted);}
-  .sv-unsaved{display:none;font-size:11.5px;font-weight:700;color:#8a5d00;background:rgba(224,138,30,.14);padding:2px 8px;border-radius:999px;}
+  .sv-unsaved{display:none;font-size:11.5px;font-weight:700;color:var(--amber);background:var(--warn-tint);padding:2px 8px;border-radius:999px;}
   .sv-sec.dirty .sv-unsaved{display:inline-block;}
   .sv-svcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;}
   .sv-svcs:has(> .sv-svc:only-child){max-width:640px;}
   .sv-sechead .sub,#serviceCard .section-title .sub{font-size:12.5px;}
   .sv-svc{border-radius:12px;background:var(--paper);padding:10px 12px 12px;}
-  .sv-svctitle{display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;}
+  .sv-svctitle{display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:6px;}
   .sv-svctitle b{color:var(--ink);font-size:14px;letter-spacing:0;text-transform:none;font-variant-numeric:tabular-nums;}
   .sv-grid{display:grid;grid-template-columns:minmax(78px,1.15fr) repeat(3,minmax(52px,1fr)) minmax(38px,.6fr);gap:6px 8px;align-items:center;}
-  .sv-grid .h{font-size:10.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;text-align:center;}
+  .sv-grid .h{font-size:12px;font-weight:600;color:var(--muted);text-align:center;}
   .sv-grid .h:first-child{text-align:left;}
   .sv-grid .rl{font-weight:650;font-size:13.5px;}
   .sv-grid .rl.sub2{font-weight:500;color:var(--muted);padding-left:10px;font-size:13px;}
@@ -78,7 +79,7 @@
   .sv-prevnote{font-size:11.5px;color:var(--muted);margin-top:8px;}
   .sv-bible{display:inline-flex;align-items:center;gap:8px;margin-top:10px;padding:6px 12px;border-radius:999px;border:1px solid var(--rule);background:var(--panel);font-size:13px;font-weight:600;cursor:pointer;}
   .sv-bible input{width:auto;min-height:0;margin:0;accent-color:var(--pcg-green);}
-  .sv-bible:has(input:checked){border-color:var(--pcg-green);color:var(--pcg-green);background:rgba(0,115,74,.07);}
+  .sv-bible:has(input:checked){border-color:var(--pcg-green);color:var(--ok);background:var(--ok-tint);}
   .sv-foot{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px;}
   .sv-foot .sub{font-size:12.5px;}
   /* Recent Sundays: scrolls inside its card when the screen is narrow (a
@@ -167,6 +168,7 @@
           <div id="dayBadge"></div>
           <button type="button" class="btn btn-secondary btn-sm" id="addDayBtn" style="display:none;">+ Add a day</button>
         </div>
+        <div id="sundayRow"></div>
         <div id="daysWaiting" class="sv-waiting" hidden></div>
         <p class="sub sv-intro" id="svcIntro"></p>
         <div id="dayProgress"></div>

@@ -14,6 +14,7 @@
 <link rel="manifest" href="/manifest.json">
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
 <script src="/js/theme-init.js"></script>
 </head>
 <body>
@@ -26,8 +27,8 @@
           <div class="sub" id="countLabel"></div>
         </div>
         <div style="display:flex; gap:10px;">
-          <button class="btn btn-secondary" id="kioskBtn" type="button">🖥️ Kiosk mode</button>
-          <button class="btn btn-secondary" id="cardsBtn" style="display:none;">🪪 Print member cards</button>
+          <button class="btn btn-secondary" id="kioskBtn" type="button">Kiosk mode</button>
+          <button class="btn btn-secondary" id="cardsBtn" style="display:none;">Print member cards</button>
         </div>
       </div>
 
@@ -51,7 +52,7 @@
           <video id="scanVideo" playsinline style="width:100%; max-width:380px; border-radius:10px; background:#000; display:none;"></video>
           <p class="sub" id="scanStatus">Camera not started.</p>
           <div class="quick-actions" style="margin-top:8px;">
-            <button class="btn btn-primary" id="startScanBtn">📷 Start camera</button>
+            <button class="btn btn-primary" id="startScanBtn">Start camera</button>
             <button class="btn btn-secondary" id="stopScanBtn" style="display:none;">Stop</button>
           </div>
           <div class="section-title" style="margin-top:16px;"><h3>Manual (no card)</h3></div>
@@ -120,7 +121,7 @@
       <div class="kiosk-num" id="kioskNum">&nbsp;</div>
       <div class="kiosk-pad" id="kioskPad"></div>
       <button type="button" class="btn btn-primary kiosk-go" id="kioskGo">Check me in</button>
-      <button type="button" class="btn btn-secondary" id="kioskScanBtn">📷 Scan my card instead</button>
+      <button type="button" class="btn btn-secondary" id="kioskScanBtn">Scan my card instead</button>
       <div id="kioskScanArea" style="display:none; margin-top:12px;">
         <video id="kioskVideo" playsinline class="kiosk-video"></video>
         <p class="sub" id="kioskScanStatus"></p>
