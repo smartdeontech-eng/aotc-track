@@ -23,7 +23,7 @@
     })();
     // Busy state: wraps a form's submit handler so its button spins and can't
     // be pressed twice. The handler's own success/redirect code is unchanged.
-    function lcBusyOn(btn, label) { if (!btn || btn.dataset.busy) return; btn.dataset.busy = btn.innerHTML; btn.disabled = true; btn.classList.add('is-busy'); btn.innerHTML = '<span class="lc-spin" aria-hidden="true"></span>' + label; }
+    function lcBusyOn(btn, label) { if (!btn || btn.dataset.busy) return; btn.dataset.busy = btn.innerHTML; btn.disabled = true; btn.classList.add('is-busy'); btn.innerHTML = crestMark() + label; }
     function lcBusyOff(btn) { if (!btn || !btn.dataset.busy) return; btn.innerHTML = btn.dataset.busy; delete btn.dataset.busy; btn.disabled = false; btn.classList.remove('is-busy'); }
     [['loginForm', 'Logging in…'], ['twoFaForm', 'Checking…'], ['mustChangeForm', 'Saving…']].forEach(([id, label]) => {
       const f = document.getElementById(id); if (!f) return;

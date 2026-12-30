@@ -440,34 +440,88 @@ function updateThemeToggleLabel() {
 // across the 7 PM / 6 AM boundary, without needing a page reload.
 setInterval(() => { if (getThemePref() === 'auto') applyTheme(); }, 60000);
 
-// ---- Global loading indicator ----
-// A thin progress bar pinned to the very top of the screen, shown while any
-// api() request is in flight. It only appears after a short delay so quick
-// requests don't cause a distracting flash — matching "show a loader for
-// anything that takes over ~a second".
-const _loader = { count: 0, timer: null, el: null };
+// ---- Loading: the church's crest in a turning ring (0.5.1) ----
+// Anything still going after half a second shows the full PCG crest with a ring
+// in its own blue, red and green turning round it; quick requests show nothing.
+// While a page is opening it sits in the middle of the page. Later it sits small
+// at the edge, and only for something the person just did: a check the page makes
+// by itself in the background gets the thin line alone.
+// Always the real crest (logo.png), never a simplified drawing of it.
+function crestMark() {
+  return '<span class="crest" aria-hidden="true"><svg viewBox="0 0 100 100"><circle class="cr-track" cx="50" cy="50" r="46.5"/><circle class="cr-blue" cx="50" cy="50" r="46.5" pathLength="360"/><circle class="cr-red" cx="50" cy="50" r="46.5" pathLength="360"/><circle class="cr-green" cx="50" cy="50" r="46.5" pathLength="360"/></svg><img src="/img/logo.png" alt=""></span>';
+}
+const _loader = { count: 0, timer: null, off: null, el: null, opening: true, acted: 0, byPerson: false, shownAt: 0 };
+['pointerdown', 'keydown', 'change', 'submit'].forEach(t => document.addEventListener(t, () => { _loader.acted = Date.now(); }, true));
 function _loaderEl() {
   if (_loader.el) return _loader.el;
   const el = document.createElement('div');
-  el.className = 'app-loading-bar';
-  el.innerHTML = '<div class="bar"></div>';
+  el.className = 'app-loading';
+  el.setAttribute('role', 'status');
+  el.innerHTML = `<div class="app-loading-bar"><div class="bar"></div></div><div class="app-loading-crest">${crestMark()}</div><span class="app-loading-say"></span>`;
   document.body.appendChild(el);
   _loader.el = el;
   return el;
 }
+function _loaderShow() {
+  if (!document.body) return;
+  const el = _loaderEl();
+  const main = document.querySelector('.shell > .main');
+  // Centred on the page itself, not on the page plus the side menu.
+  const r = main && main.getBoundingClientRect();
+  el.style.setProperty('--mid', r && r.width ? `${r.left + r.width / 2}px` : '50%');
+  // A busy button (sign-in) already carries the crest: one is enough.
+  const mark = (_loader.opening || _loader.byPerson) && !document.querySelector('.is-busy .crest');
+  el.classList.toggle('big', _loader.opening);
+  el.classList.toggle('mark', mark);
+  el.classList.add('on');
+  el.querySelector('.app-loading-say').textContent = _loader.opening || _loader.byPerson ? 'Loading' : '';
+  _loader.shownAt = Date.now();
+}
+function _loaderHide() {
+  clearTimeout(_loader.timer);
+  _loader.timer = null;
+  _loader.byPerson = false;
+  if (_loader.el) { _loader.el.classList.remove('on'); _loader.el.querySelector('.app-loading-say').textContent = ''; }
+}
 function loaderStart() {
   _loader.count++;
+  clearTimeout(_loader.off);
+  if (Date.now() - _loader.acted < 1500) _loader.byPerson = true;
   if (_loader.timer) return;
-  _loader.timer = setTimeout(() => { _loaderEl().classList.add('on'); }, 500);
+  _loader.timer = setTimeout(_loaderShow, 500);
 }
 function loaderStop() {
   _loader.count = Math.max(0, _loader.count - 1);
   if (_loader.count > 0) return;
   if (typeof skelIdle === 'function') skelIdle();
-  clearTimeout(_loader.timer);
-  _loader.timer = null;
-  if (_loader.el) _loader.el.classList.remove('on');
+  // A page often asks for one thing after another: a gap between two requests
+  // is not the end. And once up, it stays long enough to be seen, not to blink.
+  const on = _loader.el && _loader.el.classList.contains('on');
+  clearTimeout(_loader.off);
+  _loader.off = setTimeout(() => { if (_loader.count === 0) { _loader.opening = false; _loaderHide(); } },
+    on ? Math.max(120, 450 - (Date.now() - _loader.shownAt)) : 120);
 }
+// Going to another page over a slow line: the page you are leaving shows it
+// until the next one arrives. A download, a new tab or a cancelled press does not.
+function loaderLeaving() {
+  if (_loader.timer) return;
+  _loader.timer = setTimeout(() => { _loader.opening = true; _loaderShow(); }, 500);
+  clearTimeout(_loader.off);
+  _loader.off = setTimeout(() => { if (_loader.count === 0) { _loader.opening = false; _loaderHide(); } }, 15000);
+}
+const _isPage = u => u.origin === location.origin && /(\/|\.html)$/.test(u.pathname) && !(u.pathname === location.pathname && u.search === location.search);
+window.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('a[href]');
+  if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.hasAttribute('download') || (a.target && a.target !== '_self')) return;
+  if (_isPage(new URL(a.href, location.href))) loaderLeaving();
+});
+if (window.navigation && navigation.addEventListener) navigation.addEventListener('navigate', e => {
+  if (e.hashChange || e.downloadRequest !== null || e.navigationType === 'traverse' || (e.destination && e.destination.sameDocument)) return;
+  if (_isPage(new URL(e.destination.url))) loaderLeaving();
+});
+// A page that asks for nothing has opened all the same.
+window.addEventListener('load', () => setTimeout(() => { if (_loader.count === 0) _loader.opening = false; }, 600));
+window.addEventListener('pageshow', e => { if (e.persisted) { _loader.opening = false; _loaderHide(); } });
 
 async function api(path, options = {}) {
   loaderStart();
@@ -2833,7 +2887,7 @@ document.addEventListener('DOMContentLoaded', () => {
     build();
     current = { url, title: title || 'Document', blob: null, name: 'document.pdf', pdf: null, images: null, wantImage: !!opts.image, textUrl: opts.textUrl || (opts.image ? captionUrlFor(url) : '') };
     part('title').textContent = current.title;
-    part('pages').innerHTML = '<div class="docview-status">Opening…</div>';
+    part('pages').innerHTML = `<div class="docview-status">${crestMark()}<span>Opening…</span></div>`;
     part('image').style.display = 'none';
     part('image').textContent = 'Image (PNG)';
     part('image').classList.remove('btn-primary'); part('image').classList.add('btn-secondary');

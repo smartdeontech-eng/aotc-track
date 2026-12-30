@@ -1,5 +1,9 @@
 [
   [
+    "0.5.1",
+    "A loading sign of its own. When something takes more than half a second, the church's crest appears with a ring in its blue, red and green turning round it, so you know the app is working. It shows while a page opens, when something you pressed is taking its time, when a document opens, and on the voting pages. Quick things show nothing."
+  ],
+  [
     "0.5.0",
     "A new look for the whole app, on phones and computers, by day and by night. On the sign-in page, Face ID, Touch ID or your fingerprint now comes first, and email and password are underneath; if you have not set it up on this device, sign in with your email once and then set it up in My Account. Home shows the Sundays of the quarter one by one. On Attendance and Weekly Finance you can pick the Sunday from the same row. The menu is lighter and has a search box for finding a page. Lists on phones put the name first, and buttons are easier to tap. Nothing you have recorded has changed, and every page is where it was."
   ],

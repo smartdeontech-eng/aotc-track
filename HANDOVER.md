@@ -49,7 +49,7 @@ others, so any chat must be able to stop at any moment and another carry on from
 6. **No church records** in `aotc-track-work/`, nor in any copy sent off the Mac: no `data/`, `backups/`, uploads,
    minutes, marriage or document files, or `.env`.
 
-Last updated: **30 Dec 2026** (0.5.0: new look, Face ID first on the sign-in page, built, not deployed). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **30 Dec 2026** (0.5.1: loading sign, built, not deployed; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -269,6 +269,13 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 30 Dec 2026 — 0.5.1: the loading sign
+Asked: a loading animation of its own, as RondoQ has one. The full PCG crest (`img/logo.png`) stands still, on white in both themes, and a ring in its blue, red and green turns round it. The user chose this from three. A first version with a simplified shield was refused: **always use the real crest, never a simplified drawing of it**.
+- `crestMark()` in `app.js` makes it; its style is at the end of `look.css`. `vote.html`, `booth.html` and `card.html` carry the same mark in the page, because they do not load `app.js`.
+- `api()` calls `loaderStart()` / `loaderStop()`; nothing shows before 500 ms. **Large in the middle** while a page opens or you go to another page; **small** (top on a computer, above the tab bar on a phone) for something the person just did; **the thin line alone** for a check the page makes by itself.
+- `loaderLeaving()` covers a slow move to another page. Downloads, new tabs and cancelled presses do not start it, and it gives up after 15 seconds.
+- In a busy button there is only the ring, because the crest cannot be read that small. With "less motion" set on the device, the ring turns slowly.
 
 ### Built 30 Dec 2026 — 0.5.0: the new look; Face ID first
 Asked: improve how the whole app looks, as was done for RondoQ but with its own identity, and put Face ID before email on the sign-in page. No route, figure or stored record changed.
@@ -1437,7 +1444,10 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 ## 9. Outstanding
 
-### 0.5.0 new look, Face ID first — built, not deployed (30 Dec 2026)
+### 0.5.1 loading sign — built, not deployed (30 Dec 2026)
+Check after the release: About shows 0.5.1.
+
+### 0.5.0 new look, Face ID first — committed and pushed by the user (30 Dec 2026)
 Check after the release: About shows 0.5.0; on a phone the sign-in page has Face ID or fingerprint above the email box.
 Small points left: Correspondence letters could fold; shorter phone tab labels; figures lined up right in some tables; Home and Reports count the days to the deadline one apart ("6 days" and "7 days").
 
