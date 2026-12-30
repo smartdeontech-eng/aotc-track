@@ -24,6 +24,11 @@ function p(text, opts = {}) {
     children: Array.isArray(text) ? text : [t(text, opts)],
   });
 }
+// Typed text of several lines: a paragraph for each, or Word runs them together.
+function lines(text, opts) {
+  const list = String(text).split(/\r?\n/);
+  return list.map((x, i) => p(x, { ...opts, after: i === list.length - 1 ? opts.after : 60 }));
+}
 function heading(text) { return p(text, { bold: true, after: 80, keepNext: true }); }
 function cell(content, opts = {}) {
   const paras = (Array.isArray(content) ? content : [content]).map(x =>
@@ -73,7 +78,7 @@ function buildReport(data, kind /* 'quarterly' */) {
 
   // ---- Preamble ----
   children.push(heading('Preamble'));
-  children.push(p(data.narrative.preamble || '—', { after: 200 }));
+  children.push(...lines(data.narrative.preamble || '—', { after: 200 }));
 
   // ---- Membership ----
   const sigs = data.entity.signatories || {};
@@ -160,12 +165,12 @@ function buildReport(data, kind /* 'quarterly' */) {
 
   // ---- Narrative sections ----
   children.push(heading('Notable Achievements and Events'));
-  children.push(p(data.narrative.achievements || 'None.', { after: 160 }));
+  children.push(...lines(data.narrative.achievements || 'None.', { after: 160 }));
   children.push(heading(isCom ? 'Major Challenges' : 'Major Challenges:'));
-  children.push(p(data.narrative.challenges || 'There were no challenges in the quarter under review.', { after: 160 }));
+  children.push(...lines(data.narrative.challenges || 'There were no challenges in the quarter under review.', { after: 160 }));
   if (data.narrative.recommendations) {
     children.push(heading('Recommendations'));
-    children.push(p(data.narrative.recommendations, { after: 160 }));
+    children.push(...lines(data.narrative.recommendations, { after: 160 }));
   }
 
   // ---- Signatures ----
@@ -290,7 +295,7 @@ async function buildCongregationDocx(data) {
   children.push(p(`${data.ordinal.toUpperCase()} QUARTER REPORT FOR ${data.year}`, { bold: true, center: true, after: 240 }));
 
   children.push(heading('Preamble'));
-  children.push(p(data.narrative.preamble || '—', { after: 160 }));
+  children.push(...lines(data.narrative.preamble || '—', { after: 160 }));
   if (data.membershipTable && data.membershipTable.rows.length) {
     children.push(heading('Update on Membership Statistics'));
     children.push(table([
@@ -301,16 +306,14 @@ async function buildCongregationDocx(data) {
     ]));
     children.push(p('', { after: 100 }));
   }
-  if (data.narrative.financial) {
-    children.push(heading('Financial Report'));
-    children.push(p(data.narrative.financial, { after: 160 }));
-  }
+  children.push(heading('Financial Report'));
+  children.push(...lines(data.narrative.financial || '—', { after: 160 }));
   children.push(heading('Notable Achievements and Events'));
-  children.push(p(data.narrative.achievements || 'None.', { after: 160 }));
+  children.push(...lines(data.narrative.achievements || 'None.', { after: 160 }));
   children.push(heading('Major Challenges'));
-  children.push(p(data.narrative.challenges || 'None.', { after: 160 }));
+  children.push(...lines(data.narrative.challenges || 'None.', { after: 160 }));
   children.push(heading('Recommendation'));
-  children.push(p(data.narrative.recommendations || 'None.', { after: 240 }));
+  children.push(...lines(data.narrative.recommendations || 'None.', { after: 240 }));
 
   children.push(table([
     new TableRow({ children: [

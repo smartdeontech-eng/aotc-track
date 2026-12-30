@@ -12,6 +12,7 @@ let me, rows = [], scope = [], tab = 'pending', approving = null;
 
 const KIND_LABEL = {
   'quarter': 'Quarterly entry',
+  'conference': 'Annual report',
   'service-day': 'Sunday service attendance',
   'meeting-attendance': 'Meeting attendance',
   'fundraising-day': 'Fundraising day',

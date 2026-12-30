@@ -13,7 +13,7 @@ const { notifyUser, notifyApprovers } = require('../utils/approvalNotify');
 const { sortGroups } = require('../utils/groupOrder');
 const { posterSvg } = require('../utils/submissionPoster');
 const { statsFor, automaticKpi } = require('../utils/derivedKpi');
-const { periodFrom, periodError, pickSubmission, submissionRow } = require('../utils/reportPeriod');
+const { periodFrom, periodError, pickSubmission, submissionRow, conferenceRow, conferenceStatus } = require('../utils/reportPeriod');
 const { resolveWindow } = require('../utils/unlockKinds');
 
 // How long an approved change request keeps a submitted quarter open when the
@@ -275,13 +275,13 @@ router.put('/finance', requireAuth, requirePermission('finance.quarterly'), (req
 
 router.put('/membership', requireAuth, requirePermission('entry.manage'), (req, res) => {
   if (!specialGuard(req, res, 'AHRM')) return;
-  const { year, quarter, categories } = req.body;
+  const { year, quarter, categories, split } = req.body; // split: men and women in each, as the District asks
   const bad = periodError(year, quarter); if (bad) return res.status(400).json({ error: bad });
   const ahrm = db.findOne('committees', c => c.code === 'AHRM');
   if (isLocked(year, quarter, 'committee', ahrm.id)) return lockedError(res);
   const existing = db.findOne('membership_quarterly', m => m.year === Number(year) && m.quarter === Number(quarter));
-  const rec = existing ? db.update('membership_quarterly', existing.id, { categories })
-    : db.insert('membership_quarterly', { year: Number(year), quarter: Number(quarter), categories });
+  const rec = existing ? db.update('membership_quarterly', existing.id, { categories, ...(split !== undefined ? { split } : {}) })
+    : db.insert('membership_quarterly', { year: Number(year), quarter: Number(quarter), categories, ...(split !== undefined ? { split } : {}) });
   logActivity({ ...actor(req), action: `Saved Q${quarter} membership statistics`, entityType: 'membership_quarterly', entityId: rec.id, entityLabel: `Q${quarter} ${year}` });
   res.json(rec);
 });
@@ -384,6 +384,11 @@ function buildBoard(year, quarter) {
   const subs = db.findAll('submissions', s => Number(s.year) === year && Number(s.quarter) === quarter);
   const now = new Date();
 
+  // With the fourth quarter goes the annual report for the Conference.
+  const annualFor = (type, id) => {
+    const a = conferenceRow(year, type, id);
+    return { status: conferenceStatus(a), submittedBy: a ? a.submittedBy : null, submittedAt: a ? a.submittedAt : null };
+  };
   const rowFor = (type, e) => {
     const sub = pickSubmission(subs.filter(s => s.entityType === type && Number(s.entityId) === Number(e.id)));
     // Two ways a submitted quarter can be open again: a timed change window,
@@ -403,6 +408,7 @@ function buildBoard(year, quarter) {
       reopenedUntil: reopened ? sub.reopenedUntil : null,
       reopenedBy: reopened ? sub.reopenedBy : null,
       reopenedMode: reopened ? sub.reopenedMode : null,
+      ...(quarter === 4 ? { annual: annualFor(type, e.id) } : {}),
     };
   };
   // Archived committees and groups are left off. Archiving is how a wound-up
@@ -424,10 +430,14 @@ function buildBoard(year, quarter) {
     submitted: count('submitted'),
     outstanding: count('outstanding'),
     reopened: count('reopened'),
+    ...(quarter === 4 ? {
+      annualSubmitted: rows.filter(r => r.annual.status === 'submitted').length,
+      bothSubmitted: rows.filter(r => r.status === 'submitted' && r.annual.status === 'submitted').length,
+    } : {}),
     dueAt: due.toISOString(),
     // Negative once the deadline has gone, which the page says out loud
     // rather than showing a cheerful "0 days left".
-    daysLeft: Math.ceil((due - now) / 864e5),
+    daysLeft: Math.floor((due - now) / 864e5),
   };
 }
 

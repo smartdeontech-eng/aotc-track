@@ -11,7 +11,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16.png">
 <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.json">
-<title>Reports — AOTC Track</title>
+<title>Quarterly Reports — AOTC Track</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/vendor/glass/glass.css">
 <link rel="stylesheet" href="/css/look.css">
@@ -23,7 +23,7 @@
     <div class="main">
       <div class="page-header">
         <div>
-          <h1>Reports</h1>
+          <h1>Quarterly Reports</h1>
           <div class="sub" id="countLabel"></div>
         </div>
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
@@ -48,31 +48,6 @@
       </div>
 
       <div id="boardCard"></div>
-
-      <div class="card" id="congCard" style="display:none; margin-bottom:20px;">
-        <div class="section-title"><h3 id="congTitle">Congregational report &amp; District submission</h3></div>
-        <p class="sub">Consolidates every committee's figures for the quarter. The District Excel is the official PCG template with this quarter's inputs filled in — the template's own report sheets recalculate automatically.</p>
-        <div class="quick-actions">
-          <button class="btn btn-primary" id="congPdfBtn">View congregational PDF</button>
-          <button class="btn btn-secondary" id="congWordBtn">Word</button>
-          <button class="btn btn-secondary" id="congExcelBtn">District Excel</button>
-        </div>
-      </div>
-
-      <div class="card" id="confCard" style="margin-bottom:20px;">
-        <div class="section-title"><h3 id="confTitle">Congregational Conference report (annual)</h3>
-          <button class="btn btn-primary btn-sm" id="confPdfBtn">View Conference PDF</button>
-        </div>
-        <p class="sub">Consolidates all four quarters, plus the annual narratives below. The "Meeting Reporting Deadlines" section fills itself from your actual submission dates.</p>
-        <div id="cfUnplaced"></div>
-        <div class="field"><label>Preamble (scripture)</label><input type="text" id="cfPreamble"></div>
-        <div class="field"><label>Notable achievements for the YEAR</label><textarea id="cfAchievements" rows="2"></textarea></div>
-        <div class="field"><label>Major challenges for the YEAR</label><textarea id="cfChallenges" rows="2"></textarea></div>
-        <div class="field"><label>Emerging / new strategic focus</label><textarea id="cfFocus" rows="2"></textarea></div>
-        <div class="section-title" style="margin-top:8px;"><h3 style="font-size:14px;">Per-goal: performance &amp; way forward</h3></div>
-        <div id="cfGoals"></div>
-        <button class="btn btn-secondary" id="confSaveBtn">Save conference notes</button>
-      </div>
 
       <div class="card" style="padding:0;">
         <div class="section-title" style="padding:16px 16px 0;"><h3>Previously generated</h3></div>

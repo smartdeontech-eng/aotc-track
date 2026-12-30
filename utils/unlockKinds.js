@@ -49,6 +49,20 @@ const KINDS = {
     }),
   },
 
+  // The annual report for the Congregational Conference (due with Q4).
+  'conference': {
+    label: 'Annual report',
+    approvers: ['approvals.manage'],
+    describe: (t, rec) => `${rec.year} — ${rec.ownerCode || rec.entityType}`,
+    find: t => db.findOne('conference_submissions', s => Number(s.year) === Number(t.year)
+      && s.entityType === t.entityType && Number(s.entityId) === Number(t.entityId)),
+    isLocked: rec => !!rec && rec.status === 'submitted',
+    timed: false, // open until it is submitted again
+    open: (rec, { actorName }) => db.update('conference_submissions', rec.id, {
+      status: 'reopened', reopenedBy: actorName, reopenedAt: new Date().toISOString(),
+    }),
+  },
+
   'service-day': {
     label: 'Sunday attendance',
     approvers: ['approvals.manage'],

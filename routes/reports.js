@@ -15,7 +15,10 @@ const { buildCongregationDocx } = require('../utils/reportDocx');
 const { assembleCongregation } = require('../utils/congregationData');
 const { assembleConference } = require('../utils/conferenceData');
 const { fillDistrictExcel } = require('../utils/districtExcel');
-const { periodFrom, yearError, isIn } = require('../utils/reportPeriod');
+const { notifyUser } = require('../utils/approvalNotify');
+const { activeUsers } = require('../utils/accountStatus');
+const { congregationWords, saveCongregationWords, gatherWords, districtReadiness } = require('../utils/congregationWords');
+const { periodFrom, yearError, isIn, conferenceRow, conferenceStatus } = require('../utils/reportPeriod');
 
 // The annual reports need only a year.
 function yearFrom(src) {
@@ -176,7 +179,8 @@ router.get('/conference-notes', requireAuth, (req, res) => {
   // Before 0.4.57 notes saved by a Session account lost the committee they were
   // for and share one record. Shown to the clerk, who may know whose they are.
   const lost = isClerkOrAdmin(req, db) && db.findOne('conference_notes', n => n.year === year && n.entityType === 'session');
-  res.json(lost ? { ...notes, unplaced: lost } : notes);
+  const submission = conferenceRow(year, ent.type, ent.id) || null;
+  res.json({ ...notes, submission, ...(lost ? { unplaced: lost } : {}) });
 });
 // Whose notes are being SAVED: the committee or group chosen on the page (sent
 // in the body), else the person's own. Seeing every report is not a right to
@@ -201,6 +205,9 @@ router.put('/conference-notes', requireAuth, requirePermission('entry.manage'), 
   if (ent.error) return res.status(ent.status).json({ error: ent.error });
   const { year, error } = yearFrom(req.body);
   if (error) return res.status(400).json({ error });
+  if (conferenceStatus(conferenceRow(year, ent.type, ent.id)) === 'submitted') {
+    return res.status(423).json({ error: 'This annual report has been submitted and is locked. Ask for it to be reopened.', canRequestUnlock: true, kind: 'conference', target: { year, entityType: ent.type, entityId: ent.id } });
+  }
   const patch = {};
   ['preamble', 'achievements', 'challenges', 'emergingFocus'].forEach(k => {
     if (req.body[k] !== undefined) patch[k] = String(req.body[k]).trim();
@@ -211,6 +218,59 @@ router.put('/conference-notes', requireAuth, requirePermission('entry.manage'), 
     : db.insert('conference_notes', { year, entityType: ent.type, entityId: Number(ent.id), ...patch });
   logActivity({ ...actor(req), action: 'Saved conference notes', entityType: 'conference_notes', entityId: rec.id, entityLabel: `${year}` });
   res.json(rec);
+});
+
+// ---- Handing the annual report in, and reopening it ----
+const bodyCode = ent => (db.findById(ent.type === 'committee' ? 'committees' : 'groups', ent.id) || {}).code || null;
+router.post('/conference/submit', requireAuth, requirePermission('entry.manage'), (req, res) => {
+  const ent = notesTarget(req);
+  if (ent.error) return res.status(ent.status).json({ error: ent.error });
+  const { year, error } = yearFrom(req.body);
+  if (error) return res.status(400).json({ error });
+  if (new Date() < new Date(year, 9, 1)) return res.status(400).json({ error: `The ${year} annual report goes in with the fourth quarter's, from 1 October ${year}.` });
+  const notes = db.findOne('conference_notes', n => n.year === year && n.entityType === ent.type && Number(n.entityId) === ent.id) || {};
+  const written = [notes.achievements, notes.challenges, notes.emergingFocus,
+    ...Object.values(notes.goalNotes || {}).flatMap(g => [g && g.performance, g && g.wayForward])];
+  if (!written.some(t => String(t || '').trim())) return res.status(400).json({ error: 'Nothing has been written for the annual report yet. Fill in the year\'s achievements and challenges first.' });
+  const now = new Date().toISOString(), by = actor(req).userName;
+  const row = conferenceRow(year, ent.type, ent.id);
+  if (conferenceStatus(row) === 'submitted') return res.status(400).json({ error: 'Already submitted.' });
+  const rec = row ? db.update('conference_submissions', row.id, { status: 'submitted', resubmittedBy: by, resubmittedAt: now })
+    : db.insert('conference_submissions', { year, entityType: ent.type, entityId: ent.id, ownerCode: bodyCode(ent), status: 'submitted', submittedBy: by, submittedAt: now });
+  logActivity({ ...actor(req), action: `${row ? 'Resubmitted' : 'Submitted'} the ${year} annual report`, entityType: 'conference_submission', entityId: rec.id, entityLabel: rec.ownerCode });
+  res.json(rec);
+});
+router.post('/conference/reopen', requireAuth, (req, res) => {
+  if (!isClerkOrAdmin(req, db)) return res.status(403).json({ error: 'Only the Session Clerk or an administrator can reopen an annual report.' });
+  const { year, entityType, entityId } = req.body;
+  const row = conferenceRow(year, entityType, entityId);
+  if (conferenceStatus(row) !== 'submitted') return res.status(404).json({ error: 'That annual report is not submitted, so there is nothing to reopen.' });
+  const reason = String(req.body.reason || '').trim();
+  if (!reason) return res.status(400).json({ error: 'Say why it is being reopened.' });
+  const by = actor(req).userName;
+  const rec = db.update('conference_submissions', row.id, { status: 'reopened', reopenedBy: by, reopenedAt: new Date().toISOString() });
+  logActivity({ ...actor(req), action: `REOPENED the ${row.year} annual report — ${reason}`, entityType: 'conference_submission', entityId: row.id, entityLabel: row.ownerCode });
+  activeUsers(u => u.entity && u.entity.type === row.entityType && Number(u.entity.id) === Number(row.entityId))
+    .forEach(u => notifyUser(u, 'Your annual report has been reopened', `${by} reopened the ${row.year} annual report for ${row.ownerCode}: ${reason}. Submit it again when it is corrected.`, { url: '/annual-reports.html' }));
+  res.json(rec);
+});
+
+// ---- The congregational and District report: its words, and what feeds it ----
+const CONG_ONLY = 'Only the Session Clerk or an administrator can work on the congregational report.';
+router.get('/congregation/words', requireAuth, (req, res) => {
+  if (!isClerkOrAdmin(req, db)) return res.status(403).json({ error: CONG_ONLY });
+  const { year, quarter, error } = periodFrom(req.query);
+  if (error) return res.status(400).json({ error });
+  res.json({ year, quarter, words: congregationWords(year, quarter), gathered: gatherWords(year, quarter), feeds: districtReadiness(year, quarter) });
+});
+router.put('/congregation/words', requireAuth, (req, res) => {
+  if (!isClerkOrAdmin(req, db)) return res.status(403).json({ error: CONG_ONLY });
+  const { year, quarter, error } = periodFrom(req.body);
+  if (error) return res.status(400).json({ error });
+  const r = saveCongregationWords(year, quarter, req.body.words || {}, req.body.was || {});
+  if (r.error) return res.status(r.status).json({ error: r.error, words: r.words });
+  logActivity({ ...actor(req), action: `Saved the written parts of the congregational Q${quarter} ${year} report`, entityType: 'narrative', entityId: r.rec.id, entityLabel: 'OG' });
+  res.json({ words: congregationWords(year, quarter) });
 });
 
 // ---- Congregational Conference report (annual, committee/group) ----
@@ -231,6 +291,7 @@ router.get('/conference/pdf', requireAuth, requirePermission('reports.generate')
     year, quarter: 0, entityType: ent.type, entityId: Number(ent.id),
     entityName: data.entity.name, filename, version,
     generatedBy: actor(req).userName, generatedAt: new Date().toISOString(),
+    submittedAtGeneration: conferenceStatus(conferenceRow(year, ent.type, ent.id)) === 'submitted',
   });
   logActivity({ ...actor(req), action: `Generated ${year} Conference report (v${version})`, entityType: 'report', entityId: rec.id, entityLabel: data.entity.name });
   res.setHeader('Content-Type', 'application/pdf');

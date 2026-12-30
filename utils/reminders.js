@@ -21,6 +21,7 @@ const { attendanceCoordinators } = require('./attendanceCoordinators');
 const { specialsBetween, attendanceTitle } = require('./serviceDays');
 const { daytime, sameDayHours } = require('./quietHours');
 const { toText } = require('./textLimit');
+const { conferenceRow, conferenceStatus } = require('./reportPeriod');
 
 const STATUTORY = [
   { key: 'form-c', label: 'Membership Form C submission to the District', month: 0, day: 7, code: 'AHRM' },
@@ -187,7 +188,12 @@ async function chaseQuarter({ q, year, qEnd, due }, now) {
   for (const ent of entities) {
     const submitted = db.findOne('submissions', s => s.year === year && s.quarter === q &&
       s.entityType === ent.type && Number(s.entityId) === Number(ent.id) && s.status === 'submitted');
-    if (submitted) continue;
+    // The annual report for the Conference is due with the fourth quarter's.
+    const annualOwed = q === 4 && conferenceStatus(conferenceRow(year, ent.type, ent.id)) !== 'submitted';
+    if (submitted) {
+      if (annualOwed) await chaseAnnual(ent, year, due, bucket, now);
+      continue;
+    }
     const key = `quarter:${year}:${q}:${ent.type}:${ent.id}:${bucket}`;
     if (alreadySent(key)) continue;
 
@@ -202,11 +208,24 @@ async function chaseQuarter({ q, year, qEnd, due }, now) {
     const today = ymd(due) === ymd(now);
     let msg = `PCG-AOTC: Q${q} ${year} ${now > qEnd && ymd(now) !== ymd(qEnd) ? 'has ended' : 'ends soon'} — ${ent.name}'s report is due ${today ? 'today' : `by ${dueStr}`}.`;
     if (missingKpis || missingActs) msg += ` Outstanding: ${missingKpis} goal figure(s), ${missingActs} activity update(s).`;
+    if (annualOwed) msg += ` The ${year} annual report is due the same day.`;
     msg += ' Please complete and submit on AOTC Track.';
     const contacts = entityContacts(ent.type, ent.id, true);
     const results = await deliver(msg, `Q${q} report due ${dueStr} — ${ent.name}`, contacts, '/entry.html');
     logSent(key, 'quarter', `${ent.name} Q${q} (${bucket})`, results);
   }
+}
+
+// A body whose quarter is in and whose annual report is not: on the phone or
+// computer and in Notifications only, so it adds no text messages.
+async function chaseAnnual(ent, year, due, bucket, now) {
+  const key = `annual:${year}:${ent.type}:${ent.id}:${bucket}`;
+  if (alreadySent(key)) return;
+  const dueStr = due.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const { userIds } = entityContacts(ent.type, ent.id, true);
+  const results = await deliver(`${ent.name}'s ${year} annual report for the Congregational Conference is due ${ymd(due) === ymd(now) ? 'today' : `by ${dueStr}`}, with the fourth quarter's. Please submit it on AOTC Track, under Annual Reports.`,
+    `Annual report due ${dueStr}`, { userIds }, '/annual-reports.html');
+  logSent(key, 'annual', `${ent.name} annual ${year} (${bucket})`, results);
 }
 
 // ---- 3. Statutory deadlines ----

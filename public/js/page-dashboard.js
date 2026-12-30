@@ -115,7 +115,6 @@
   const today = new Date();
   const q = Math.floor(today.getMonth() / 3) + 1, year = today.getFullYear();
   const qStart = new Date(year, (q - 1) * 3, 1), qEnd = new Date(year, q * 3, 0);
-  const reportDue = new Date(year, q * 3, 5), districtDue = new Date(year, q * 3, 7);
   const daysTo = d => Math.ceil((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
   // Sundays gone, today's included, out of the quarter's own number (12, 13 or 14).
   const sundayOfQ = (function () {
@@ -150,11 +149,11 @@
     const v = VERSES[dayOfYear() % VERSES.length];
     $('hmVerse').innerHTML = `“${esc(v.t)}”<span>${esc(v.r)}</span>`;
     paintSundays();
-    const dueIn = daysTo(reportDue), endIn = daysTo(qEnd);
+    const dueIn = daysTo(rpDue), endIn = daysTo(qEnd);
     $('hmChips').innerHTML = `
       <span><i></i>Q${q} ends ${fmtShort(qEnd)}${endIn > 0 ? `, in ${endIn} day${endIn === 1 ? '' : 's'}` : ', today'}</span>
-      <span class="${dueIn <= 14 ? 'warn' : ''}"><i></i>Q${q} report due ${fmtShort(reportDue)}${dueIn <= 14 && dueIn >= 0 ? ` (${dueIn} day${dueIn === 1 ? '' : 's'})` : ''}</span>
-      <span><i></i>District deadline ${fmtShort(districtDue)}</span>`;
+      <span class="${dueIn <= 14 ? 'warn' : ''}"><i></i>${rpWhat} due ${fmtShort(rpDue)}${dueIn <= 14 && dueIn >= 0 ? ` (${dueIn} day${dueIn === 1 ? '' : 's'})` : ''}</span>
+      <span><i></i>District deadline ${fmtShort(rpDistrict)}</span>`;
   }
 
   // The quick actions and the New menu offer only pages this account can open.
@@ -169,7 +168,8 @@
     { href: '/finance-weekly.html', label: 'Weekly finance', make: 'This week’s finance' },
     { href: '/poll-desk.html', label: 'Polling desk' },
     { href: '/goals.html', label: 'Goals & KPIs' },
-    { href: '/reports.html', label: 'Reports' },
+    { href: '/reports.html', label: 'Quarterly reports' },
+    { href: '/annual-reports.html', label: 'Annual reports' },
     { href: '/documents.html', label: 'ShareHub', make: 'A document to share' },
   ];
   function paintQuick(me) {
@@ -225,6 +225,10 @@
   const rpDue = new Date(rp.year, rp.quarter * 3, 5), rpDistrict = new Date(rp.year, rp.quarter * 3, 7);
   const rpName = `Q${rp.quarter}${rp.year === year ? '' : ' ' + rp.year}`;
 
+  // With the fourth quarter's report goes the annual one, by the same date.
+  const rpAnnual = rp.quarter === 4;
+  const rpWhat = rpAnnual ? `${rpName} and annual reports` : `${rpName} report`;
+
   async function gatherNeeds(me, s, home) {
     const needs = (home && home.needs ? home.needs : []).slice();
     const foot = [];
@@ -253,14 +257,24 @@
           }
         }
       }).catch(() => {}));
+      if (rpAnnual) {
+        jobs.push(api(`/reports/conference-notes?year=${rp.year}`).then(n => {
+          const a = n.submission;
+          if (a && a.status === 'submitted') { foot.push({ text: `${rp.year} annual report submitted${a.submittedBy ? ` by ${a.submittedBy}` : ''}` }); return; }
+          const begun = [n.achievements, n.challenges, n.emergingFocus, ...Object.values(n.goalNotes || {}).flatMap(g => [g && g.performance, g && g.wayForward])].some(Boolean);
+          needs.push({ rank: dueIn <= 14 ? 1 : 6, tone: dueIn <= 14 ? 'red' : 'amber', icon: 'doc',
+            title: a ? `${rp.year} annual report reopened: submit it again` : `${rp.year} annual report ${begun ? 'begun, not submitted yet' : 'to write and submit'}`,
+            meta: `For the Conference · due ${fmtShort(rpDue)}`, due: dueIn <= 14 && dueIn >= 0 ? `${dueIn} day${dueIn === 1 ? '' : 's'} left` : '', href: '/annual-reports.html', cta: a || begun ? 'Finish it' : 'Write it' });
+        }).catch(() => {}));
+      }
     } else if (hasPermission(me, 'congregation.view') || isElevated(me)) {
-      jobs.push(Promise.all([api('/entry/submissions'), api('/setup/committees'), api('/setup/groups')]).then(([subs, coms, grps]) => {
-        const total = coms.length + grps.length;
-        const done = new Set(subs.filter(x => x.year === rp.year && Number(x.quarter) === rp.quarter && x.status === 'submitted' && !(x.reopenedUntil && new Date(x.reopenedUntil) > new Date())).map(x => `${x.entityType}:${x.entityId}`)).size;
-        if (done < total && dueIn <= 21 && dueIn >= -7) {
-          needs.push({ rank: dueIn <= 7 ? 1 : 4, tone: dueIn <= 7 ? 'red' : 'amber', icon: 'chart', title: `${rpName} reports: ${total - done} of ${total} still to come in`, meta: `Due ${fmtShort(rpDue)} · District ${fmtShort(rpDistrict)}`, href: '/reports.html', cta: 'See who' });
+      jobs.push(api(`/entry/submission-board?year=${rp.year}&quarter=${rp.quarter}`).then(b => {
+        const total = b.total, all = b.submitted >= total && (!rpAnnual || b.annualSubmitted >= total);
+        const counts = rpAnnual ? `Q${rp.quarter}: ${b.submitted} of ${total} in · Annual: ${b.annualSubmitted} of ${total} in` : `${b.submitted} of ${total} in`;
+        if (!all && dueIn <= 21) {
+          needs.push({ rank: dueIn <= 7 ? 1 : 4, tone: dueIn <= 7 ? 'red' : 'amber', icon: 'chart', title: rpAnnual ? `${rpWhat} still to come in` : `${rpName} reports: ${total - b.submitted} of ${total} still to come in`, meta: `${rpAnnual ? `${counts} · ` : ''}Due ${fmtShort(rpDue)} · District ${fmtShort(rpDistrict)}`, href: '/reports.html', cta: 'See who' });
         } else {
-          foot.push({ text: done >= total ? `${rpName} reports: all ${total} in` : `${rpName} reports: ${done} of ${total} in · due ${fmtShort(rpDue)}`, warn: done < total && dueIn <= 21 });
+          foot.push({ text: all ? `${rpWhat}: all in` : `${rpWhat}: ${counts} · due ${fmtShort(rpDue)}` });
         }
       }).catch(() => {}));
     }
@@ -350,6 +364,8 @@
     const prevAvg = prev.length ? prev.reduce((s, p) => s + p.total, 0) / prev.length : 0;
     const delta = prevAvg ? Math.round(((last.total - prevAvg) / prevAvg) * 100) : null;
     const submitted = (an.board || []).filter(b => b.submitted).length, total = (an.board || []).length;
+    const annualIn = (an.board || []).filter(b => b.annual).length;
+    const chips = key => `<div class="hm-board">${(an.board || []).map(b => `<span class="${b[key] ? 'ok' : ''}" title="${esc(b.name)}: ${b[key] ? 'submitted' : 'not yet submitted'}" aria-label="${esc(b.name)}: ${b[key] ? 'submitted' : 'not yet submitted'}">${b[key] ? '✓ ' : ''}${esc(b.code)}</span>`).join('')}</div>`;
     const fund = an.fund || { raised: 0 };
     const fpct = fund.target ? Math.round((fund.raised / fund.target) * 100) : null;
     const nq = an.newThisQuarter || { seen: 0, joined: 0 };
@@ -357,7 +373,7 @@
       tile({ i: 4, label: 'Sunday attendance', href: '/attendance.html', value: last ? `<span data-count="${last.total}">0</span>` : '—',
         detail: !last ? 'No Sunday recorded yet' : delta == null ? `${esc(fmtShort(toLocalDate(last.date)))} · the first Sunday recorded` : `<span class="${delta >= 0 ? 'up' : 'dn'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)}%</span> on the ${prev.length}-week average`,
         spark: spark(trend.map(p => p.total), 'var(--primary-light)') }),
-      tile({ i: 5, label: `Q${an.quarter} reports in`, href: '/reports.html', value: `<span data-count="${submitted}">0</span><small>/ ${total}</small>`, detail: `committees &amp; groups · due ${esc(fmtShort(reportDue))}`, bar: total ? Math.round((submitted / total) * 100) : 0, green: true }),
+      tile({ i: 5, label: `${rpName} reports in`, href: '/reports.html', value: `<span data-count="${submitted}">0</span><small>/ ${total}</small>`, detail: rpAnnual ? `Annual reports in: <b>${annualIn}</b> / ${total} · due ${esc(fmtShort(rpDue))}` : `committees &amp; groups · due ${esc(fmtShort(rpDue))}`, bar: total ? Math.round((submitted / total) * 100) : 0, green: true }),
       tile({ i: 6, label: 'Harvest & fundraising', href: '/fundraising.html', value: `<small style="margin-left:0">GHS</small><span data-count="${Math.round(fund.raised || 0)}">0</span>`, detail: fund.target ? `${fpct}% of GHS ${num(fund.target)} for ${an.year}` : `raised in ${an.year} · no target set`, bar: fpct != null ? fpct : null }),
       tile({ i: 7, label: 'New this quarter', href: '/visitors.html', value: `<span data-count="${nq.seen}">0</span>`, detail: `visitor${nq.seen === 1 ? '' : 's'} · <b>${nq.joined}</b> became member${nq.joined === 1 ? '' : 's'}` }),
     ].join('');
@@ -380,9 +396,10 @@
           </div>
         </section>
         <section class="hm-card rise" style="--i:9">
-          <header><h3>Q${an.quarter} reports</h3><a class="lnk" href="/reports.html">Who is outstanding →</a></header>
-          <div class="hm-board">${(an.board || []).map(b => `<span class="${b.submitted ? 'ok' : ''}" title="${esc(b.name)} — ${b.submitted ? 'submitted' : 'not yet submitted'}">${esc(b.code)}</span>`).join('')}</div>
-          <div class="hm-board-foot"><span>${(an.board || []).filter(b => b.type === 'committee').length} committees · ${(an.board || []).filter(b => b.type === 'group').length} groups</span><span>${submitted} in · ${total - submitted} to come</span></div>
+          <header><h3>${rpAnnual ? esc(rpWhat) : `${esc(rpName)} reports`}</h3><a class="lnk" href="/reports.html">Who is outstanding →</a></header>
+          ${rpAnnual ? `<div class="hm-two"><b>Quarterly report</b><span>${submitted} of ${total} in</span></div>` : ''}${chips('submitted')}
+          ${rpAnnual ? `<div class="hm-two"><b>Annual report</b><span>${annualIn} of ${total} in</span></div>${chips('annual')}` : ''}
+          <div class="hm-board-foot"><span>${(an.board || []).filter(b => b.type === 'committee').length} committees · ${(an.board || []).filter(b => b.type === 'group').length} groups</span><span>${rpAnnual ? `${(an.board || []).filter(b => b.submitted && b.annual).length} have both in` : `${submitted} in · ${total - submitted} to come`}</span></div>
         </section>
       </div>
       <div class="hm-full">
@@ -424,13 +441,13 @@
 
   function paintEntity(an, s, goals) {
     const subs = an.submissions || [];
-    const thisQ = subs.find(x => x.quarter === q);
+    const thisQ = subs.find(x => x.quarter === rp.quarter);
     const trend = an.attendanceTrend || [];
     $('hmPulse').innerHTML = [
       tile({ i: 4, label: 'My goals', href: '/goals.html', value: `<span data-count="${s.goals || 0}">0</span>`, detail: `for ${s.year || year}` }),
       tile({ i: 5, label: 'KPIs to track', href: '/goals.html', value: `<span data-count="${s.kpis || 0}">0</span>`, detail: 'figures entered each quarter' }),
       tile({ i: 6, label: 'Members', href: s.entityType === 'committee' ? '/committees.html' : '/groups.html', value: `<span data-count="${s.roster || 0}">0</span>`, detail: esc(s.entityName || '') }),
-      tile({ i: 7, label: `Q${q} report`, href: '/entry.html', value: thisQ && thisQ.submitted ? 'Submitted' : 'Not yet', detail: subs.map(x => `Q${x.quarter} ${x.submitted ? '✓' : '—'}`).join(' · ') }),
+      tile({ i: 7, label: `${rpName} report`, href: '/entry.html', value: thisQ && thisQ.submitted ? 'Submitted' : 'Not yet', detail: (rpAnnual ? `Annual report: ${an.report && an.report.annual ? 'submitted' : 'not yet'}<br>` : '') + subs.map(x => `Q${x.quarter} ${x.submitted ? '✓' : '—'}`).join(' · ') }),
     ].join('');
     const kp = an.kpiProgress || [];
     $('hmAnalytics').innerHTML = `

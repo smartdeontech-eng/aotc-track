@@ -1,5 +1,13 @@
 [
   [
+    "0.5.4",
+    "Reports have their own part of the menu: Quarterly Reports, Annual Reports and District Report. In the fourth quarter two reports are due from every committee and group on 5 January: the Q4 report and the annual report for the Congregational Conference. The annual report now has its own Submit button, and Home, Reports and the WhatsApp picture show who has sent in each. The District Report page says what is in and what is missing, and lets the Session Clerk bring in what the committees and groups wrote, then edit it. The District Excel now has every quarter so far, men and women on roll, the generational groups' meetings, each committee's activities, court cases on land and TIB insurance."
+  ],
+  [
+    "0.5.3",
+    "Pull down to refresh, and a new loading sign. On a phone or tablet, when a page is at its top, pull down from anywhere on it and let go to refresh. If you have typed something that is not saved, the app asks first, so nothing is lost by accident; if there is no connection, it says so and leaves the page as it is. The loading sign is now a row of five Sundays filling with blue, like the row on Home, and the same row fills as you pull down."
+  ],
+  [
     "0.5.2",
     "The menu at the bottom of the phone is redrawn. The page you are on is marked by a blue pill behind its icon, with the name clear underneath, so no name spills out of its highlight on any phone or text size. The names are one short word each (Home, Goals, Plan, Entry, More); the pages keep their full names. All five now sit on one line, and a red dot on More tells you when you have unread notifications."
   ],

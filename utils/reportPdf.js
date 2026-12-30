@@ -310,10 +310,8 @@ function buildCongregationPdf(data) {
       drawTable(doc, data.membershipTable.header.map((h, i) => ({ label: h, width: mw[i] })),
         data.membershipTable.rows, { size: 9, headSize: 9 });
     }
-    if (data.narrative.financial) {
-      sectionHeading(doc, 'Financial Report');
-      bodyText(doc, data.narrative.financial);
-    }
+    sectionHeading(doc, 'Financial Report');
+    bodyText(doc, data.narrative.financial);
     sectionHeading(doc, 'Notable Achievements and Events');
     bodyText(doc, data.narrative.achievements || 'None.');
     sectionHeading(doc, 'Major Challenges');

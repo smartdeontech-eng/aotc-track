@@ -231,6 +231,8 @@
 
   window.SessionSave = {
     page, begin, queue, setRev, busy, flush, safeToLeave,
+    // The person has been asked (safeToLeave): the page may go without asking again.
+    leave: () => { leaving = true; },
     revOf: (docId, part) => (revs[docId] || {})[part] || '',
     // others(): names of anything open that is saved by its own button.
     init: o => { note = o.note; if (o.others) others = o.others; },

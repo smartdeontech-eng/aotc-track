@@ -3,7 +3,9 @@
 // second half a phone in landscape got the computer layout, and the sidebar
 // left too little room.
 const PHONE_MQ = '(max-width: 820px), (max-height: 520px) and (pointer: coarse) and (orientation: landscape)';
-window.DEONTECH_GLASS = Object.assign({ phone: PHONE_MQ }, window.DEONTECH_GLASS || {});
+// refresh: false because pulling down to refresh is this app's own (see "Pull down
+// to refresh"): the kit's starts only near the top edge and asks nothing first.
+window.DEONTECH_GLASS = Object.assign({ phone: PHONE_MQ, refresh: false }, window.DEONTECH_GLASS || {});
 // Shared helpers used across all pages.
 
 // ---- Keyboard-safe viewport (mobile) ----
@@ -440,16 +442,14 @@ function updateThemeToggleLabel() {
 // across the 7 PM / 6 AM boundary, without needing a page reload.
 setInterval(() => { if (getThemePref() === 'auto') applyTheme(); }, 60000);
 
-// ---- Loading: the church's crest in a turning ring (0.5.1) ----
-// Anything still going after half a second shows the full PCG crest with a ring
-// in its own blue, red and green turning round it; quick requests show nothing.
-// While a page is opening it sits in the middle of the page. Later it sits small
-// at the edge, and only for something the person just did: a check the page makes
-// by itself in the background gets the thin line alone.
-// Always the real crest (logo.png), never a simplified drawing of it.
-function crestMark() {
-  return '<span class="crest" aria-hidden="true"><svg viewBox="0 0 100 100"><circle class="cr-track" cx="50" cy="50" r="46.5"/><circle class="cr-blue" cx="50" cy="50" r="46.5" pathLength="360"/><circle class="cr-red" cx="50" cy="50" r="46.5" pathLength="360"/><circle class="cr-green" cx="50" cy="50" r="46.5" pathLength="360"/></svg><img src="/img/logo.png" alt=""></span>';
-}
+// ---- Loading: the Sundays (0.5.3) ----
+// Anything still going after half a second shows five Sundays, like the row on
+// Home, filling with blue one after another; quick requests show nothing. While
+// a page is opening and still empty, it sits in the middle and the page fades
+// back. Otherwise it sits small at the edge, and only for something the person
+// just did: a check the page makes by itself gets the thin line alone.
+// No logo or church emblem here: the user tried those and decided against them.
+function sundaysMark() { return '<span class="suns" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>'; }
 const _loader = { count: 0, timer: null, off: null, el: null, opening: true, acted: 0, byPerson: false, shownAt: 0 };
 ['pointerdown', 'keydown', 'change', 'submit'].forEach(t => document.addEventListener(t, () => { _loader.acted = Date.now(); }, true));
 function _loaderEl() {
@@ -457,10 +457,15 @@ function _loaderEl() {
   const el = document.createElement('div');
   el.className = 'app-loading';
   el.setAttribute('role', 'status');
-  el.innerHTML = `<div class="app-loading-bar"><div class="bar"></div></div><div class="app-loading-crest">${crestMark()}</div><span class="app-loading-say"></span>`;
+  el.innerHTML = `<div class="app-loading-bar"><div class="bar"></div></div><div class="app-loading-mark">${sundaysMark()}</div><span class="app-loading-say"></span>`;
   document.body.appendChild(el);
   _loader.el = el;
   return el;
+}
+// Is the page still mostly grey shapes? Once it has something to read, it is not
+// covered any longer, even if one slow part is still on its way.
+function _loaderEmpty() {
+  return [...document.querySelectorAll('.skel, .skel-val, .hm-skel')].some(s => { const r = s.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; });
 }
 function _loaderShow() {
   if (!document.body) return;
@@ -469,18 +474,22 @@ function _loaderShow() {
   // Centred on the page itself, not on the page plus the side menu.
   const r = main && main.getBoundingClientRect();
   el.style.setProperty('--mid', r && r.width ? `${r.left + r.width / 2}px` : '50%');
-  // A busy button (sign-in) already carries the crest: one is enough.
-  const mark = (_loader.opening || _loader.byPerson) && !document.querySelector('.is-busy .crest');
-  el.classList.toggle('big', _loader.opening);
+  // A busy button (sign-in) already carries the sign: one is enough.
+  const mark = (_loader.opening || _loader.byPerson) && !document.querySelector('.is-busy .suns');
+  el.classList.toggle('big', _loader.opening && (_loader.leaving || _loaderEmpty()));
+  el.style.setProperty('--from', `${r && r.width ? r.left : 0}px`);
   el.classList.toggle('mark', mark);
   el.classList.add('on');
   el.querySelector('.app-loading-say').textContent = _loader.opening || _loader.byPerson ? 'Loading' : '';
   _loader.shownAt = Date.now();
+  clearInterval(_loader.watch);
+  if (el.classList.contains('big') && !_loader.leaving) _loader.watch = setInterval(() => { if (Date.now() - _loader.shownAt > 450 && !_loaderEmpty()) { el.classList.remove('big'); clearInterval(_loader.watch); } }, 150);
 }
 function _loaderHide() {
   clearTimeout(_loader.timer);
   _loader.timer = null;
-  _loader.byPerson = false;
+  _loader.byPerson = false; _loader.leaving = false;
+  clearInterval(_loader.watch);
   if (_loader.el) { _loader.el.classList.remove('on'); _loader.el.querySelector('.app-loading-say').textContent = ''; }
 }
 function loaderStart() {
@@ -505,7 +514,7 @@ function loaderStop() {
 // until the next one arrives. A download, a new tab or a cancelled press does not.
 function loaderLeaving() {
   if (_loader.timer) return;
-  _loader.timer = setTimeout(() => { _loader.opening = true; _loaderShow(); }, 500);
+  _loader.timer = setTimeout(() => { _loader.opening = true; _loader.leaving = true; _loaderShow(); }, 500);
   clearTimeout(_loader.off);
   _loader.off = setTimeout(() => { if (_loader.count === 0) { _loader.opening = false; _loaderHide(); } }, 15000);
 }
@@ -523,8 +532,129 @@ if (window.navigation && navigation.addEventListener) navigation.addEventListene
 window.addEventListener('load', () => setTimeout(() => { if (_loader.count === 0) _loader.opening = false; }, 600));
 window.addEventListener('pageshow', e => { if (e.persisted) { _loader.opening = false; _loaderHide(); } });
 
+// ---- What has been typed and not sent (0.5.3) ----
+// Used before a refresh, to ask rather than lose it. A box counts from the moment
+// a person types in it until something carrying its words is saved, it goes back
+// to what it was, or it leaves the page. If in doubt it still counts: asking once
+// too often is better than losing something. Pages that know better say so:
+// window.pageUnsaved = () => true while something there is not saved.
+const typedWork = (function () {
+  const boxes = new Map(), first = new WeakMap();
+  const LOOKING = /search|filter|find|query/i;
+  const now = el => (el.isContentEditable ? el.textContent : el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.value) || '';
+  const counts = el => el && el.matches && el.matches('input, textarea, [contenteditable="true"]') && el.closest('.shell > .main')
+    && !['search', 'checkbox', 'radio', 'file', 'button', 'range'].includes(el.type) && !LOOKING.test(`${el.id} ${el.name || ''} ${el.placeholder || ''} ${el.getAttribute('aria-label') || ''}`);
+  document.addEventListener('focusin', e => { if (counts(e.target) && !first.has(e.target)) first.set(e.target, now(e.target)); }, true);
+  document.addEventListener('input', e => { if (e.isTrusted && counts(e.target)) boxes.set(e.target, Date.now()); }, true);
+  return {
+    sent(body, at) {
+      let text; try { text = JSON.stringify(body); } catch (e) { return; }
+      boxes.forEach((t, el) => {
+        const v = now(el).trim();
+        if (t <= at && (!v || text.includes(JSON.stringify(v).slice(1, -1)))) { boxes.delete(el); first.set(el, now(el)); }
+      });
+    },
+    any() {
+      boxes.forEach((t, el) => { if (!el.isConnected || !el.getClientRects().length || now(el) === (first.get(el) || '')) boxes.delete(el); });
+      return boxes.size > 0;
+    },
+  };
+})();
+
+// ---- Refresh, safely (0.5.3) ----
+// Saves what saves itself, asks before anything typed would be lost, and stays
+// where it is when the server cannot be reached. Answers false if it stayed.
+async function refreshPage() {
+  const el = document.activeElement;
+  if (el && el.matches && el.matches('input, textarea, select, [contenteditable]')) el.blur();
+  await new Promise(r => setTimeout(r, 60));
+  for (let i = 0; i < 80 && _loader.count; i++) await new Promise(r => setTimeout(r, 100));
+  if (window.SessionSave && !await window.SessionSave.safeToLeave()) return false;
+  let left = typedWork.any();
+  try { left = left || !!(window.pageUnsaved && window.pageUnsaved()); } catch (e) { left = true; }
+  if (left && !await confirmDialog('You have typed something here that is not saved. If you refresh now, it is lost.',
+    { title: 'Not saved yet', okText: 'Refresh anyway', cancelText: 'Stay here', danger: true })) return false;
+  try {
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 10000);
+    await fetch('/api/version', { cache: 'no-store', signal: stop.signal }); clearTimeout(t);
+  } catch (e) { toast('No connection just now, so nothing was refreshed. Try again in a moment.', true); return false; }
+  window.leaveAsked = true;               // the page's own "leave?" question has been put
+  if (window.SessionSave) window.SessionSave.leave();
+  location.reload();
+  return true;
+}
+
+// ---- Pull down to refresh (0.5.3) ----
+// On a touch screen, from anywhere on the page while it is at its top. Five
+// Sundays come down with the finger and fill; all blue, let go, and it refreshes.
+document.addEventListener('DOMContentLoaded', () => {
+  if (!document.querySelector('.shell > .main') || !(navigator.maxTouchPoints || 'ontouchstart' in window)) return;
+  const FULL = 76, MOST = 118;
+  const pill = document.createElement('div');
+  pill.className = 'pull'; pill.setAttribute('aria-hidden', 'true');
+  pill.innerHTML = sundaysMark();
+  const suns = [...pill.querySelectorAll('i')];
+  document.body.appendChild(pill);
+  let from = null, side = 0, on = false, far = 0, busy = false;
+  const open = () => document.documentElement.classList.contains('dg-lock')
+    || [...document.querySelectorAll('.modal-overlay, .sheet-overlay, .cmdk-overlay, .docview, .pdfviewer, dialog[open]')].some(o => o.getClientRects().length);
+  const barred = t => {
+    if (!t.closest || !t.closest('.shell > .main') || t.closest('canvas, input[type="range"], .no-drag, [draggable="true"]')) return true;
+    if (t === document.activeElement && t.matches('input, textarea, [contenteditable]')) return true;
+    if (window.scrollY > 0) return true;
+    for (let n = t; n && n !== document.body; n = n.parentElement) if (n.scrollTop > 0) return true;
+    return open();
+  };
+  const show = d => {
+    pill.style.transform = `translate(-50%, ${Math.min(d, MOST) - 64}px)`;
+    pill.style.opacity = Math.min(1, d / 34);
+    suns.forEach((s, i) => s.style.setProperty('--fill', Math.max(0, Math.min(1, d / FULL * 5 - i))));
+    pill.classList.toggle('full', d >= FULL);
+  };
+  const away = () => { pill.classList.remove('drag', 'full', 'turn'); pill.style.transform = ''; pill.style.opacity = ''; };
+  window.addEventListener('touchstart', e => {
+    from = null; on = false; far = 0;
+    if (busy || e.touches.length !== 1 || barred(e.target)) return;
+    const r = document.querySelector('.shell > .main').getBoundingClientRect();
+    pill.style.left = `${r.left + r.width / 2}px`;
+    from = e.touches[0].clientY; side = e.touches[0].clientX;
+  }, { passive: true });
+  window.addEventListener('touchmove', e => {
+    if (from === null) return;
+    if (e.touches.length !== 1) { from = null; away(); return; }
+    const down = e.touches[0].clientY - from, across = Math.abs(e.touches[0].clientX - side);
+    if (!on) {
+      if (down < 0 || across > Math.max(8, down)) { from = null; return; }   // scrolling, or a swipe sideways
+      if (down > 0 && e.cancelable) e.preventDefault();                      // the page is held from the start, so an iPhone does not take the move for a scroll
+      if (down < 8) return;
+      on = true; pill.classList.add('drag');
+    }
+    if (e.cancelable) e.preventDefault();
+    const was = far >= FULL;
+    far = Math.max(0, down - 8) * .55;
+    show(far);
+    if (!was && far >= FULL && navigator.vibrate) navigator.vibrate(8);
+  }, { passive: false });
+  const end = async e => {
+    if (from === null) return;
+    from = null;
+    if (!on) return;
+    on = false; pill.classList.remove('drag');
+    if (e.type === 'touchcancel' || far < FULL) { away(); return; }
+    busy = true; show(FULL); pill.classList.add('turn');
+    let going = false;
+    try { going = await refreshPage(); } catch (err) { toast('That did not refresh. Try again.', true); }
+    if (!going) { away(); busy = false; }
+    else setTimeout(() => { away(); busy = false; }, 15000);
+  };
+  window.addEventListener('touchend', end, { passive: true });
+  window.addEventListener('touchcancel', end, { passive: true });
+  window.addEventListener('pageshow', e => { if (e.persisted) { away(); busy = false; } });
+});
+
 async function api(path, options = {}) {
   loaderStart();
+  const sentAt = Date.now();
   try {
     const res = await fetch('/api' + path, {
       headers: { 'Content-Type': 'application/json' },
@@ -545,6 +675,7 @@ async function api(path, options = {}) {
       if (data) err.data = data;
       throw err;
     }
+    if (options.body && options.method && options.method !== 'GET') typedWork.sent(options.body, sentAt);
     return data;
   } finally {
     loaderStop();
@@ -942,6 +1073,7 @@ document.addEventListener('input', e => {
 // with it — which is the part a phone call always lost.
 const UNLOCK_KIND_LABELS = {
   'quarter': 'quarterly entry',
+  'conference': 'annual report',
   'service-day': 'Sunday service attendance',
   'meeting-attendance': 'meeting attendance',
   'fundraising-day': "fundraising day's figures",
@@ -949,6 +1081,7 @@ const UNLOCK_KIND_LABELS = {
 };
 const UNLOCK_DECIDER = {
   'quarter': 'The Session Clerk',
+  'conference': 'The Session Clerk',
   'service-day': 'The Session Clerk',
   'meeting-attendance': 'The Session Clerk',
   'fundraising-day': 'The Treasurer',
@@ -1064,15 +1197,18 @@ function fmtDateLong(d) {
 // (items.slice(0, 4) further down), so the order here is a product decision.
 const NAV_ITEMS = [
   { href: '/index.html', label: 'Home', icon: 'M3 12l9-9 9 9M5 10v10a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V10' },
-  { section: 'Plan & Report', href: '/goals.html', label: 'Goals & KPIs', icon: 'M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4L12 14.01l-3-3' },
-  { section: 'Plan & Report', href: '/planning.html', label: 'Annual Plan', icon: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01' },
+  { section: 'Plan & Entry', href: '/goals.html', label: 'Goals & KPIs', icon: 'M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4L12 14.01l-3-3' },
+  { section: 'Plan & Entry', href: '/planning.html', label: 'Annual Plan', icon: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01' },
   // `when` states the server's own rule where a permission alone does not (Dec 2026).
   // Quarterly Entry opens for an account with a committee or group, or one that
   // may work on any of them (routes/entry.js resolveEntity); Check-in for the
   // Clerk and admins (services), or a group's own account that records attendance
   // (routes/checkin.js canScan). Everyone else was offered a page of refusals.
-  { section: 'Plan & Report', href: '/entry.html', label: 'Quarterly Entry', when: u => isElevated(u) || ['approvals.manage', 'congregation.manage'].some(p => (u.permissions || []).includes(p)) || (!!u.entity && ['committee', 'group'].includes(u.entity.type)), icon: 'M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z' },
-  { section: 'Plan & Report', href: '/reports.html', label: 'Reports', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8' },
+  { section: 'Plan & Entry', href: '/entry.html', label: 'Quarterly Entry', when: u => isElevated(u) || ['approvals.manage', 'congregation.manage'].some(p => (u.permissions || []).includes(p)) || (!!u.entity && ['committee', 'group'].includes(u.entity.type)), icon: 'M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z' },
+  { section: 'Reports', href: '/reports.html', label: 'Quarterly Reports', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8' },
+  { section: 'Reports', href: '/annual-reports.html', label: 'Annual Reports', icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4' },
+  // The congregation's own report and the District return (routes/reports.js isClerkOrAdmin).
+  { section: 'Reports', href: '/district-report.html', label: 'District Report', when: u => isElevated(u) || (u.permissions || []).includes('approvals.manage'), icon: 'M3 21h18M5 21V10l7-6 7 6v11M9 21v-6h6v6M12 8v.01' },
   { section: 'Committees & Groups', href: '/committees.html', label: 'Committees', entityTypes: ['committee'], scopedLabel: 'My Committee', icon: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
   { section: 'Committees & Groups', href: '/groups.html', label: 'Groups', entityTypes: ['group'], scopedLabel: 'My Group', icon: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' },
   // Everyone sees the Church Diary; who may add to it is decided by the server (Nov 2026).
@@ -1127,7 +1263,7 @@ function visibleNavItems(user) {
   // of these pages hides its edit controls when the user lacks the right — so a
   // Minister sees clean, read-only views with no dead buttons.
   if (user.role === 'minister') {
-    const allow = ['/index.html', '/goals.html', '/planning.html', '/reports.html',
+    const allow = ['/index.html', '/goals.html', '/planning.html', '/reports.html', '/annual-reports.html',
       '/committees.html', '/groups.html', '/diary.html', '/meetings.html',
       '/session-meetings.html', '/session-composition.html', '/session-matters.html',
       '/minutes.html', '/fundraising.html', '/documents.html',
@@ -1355,7 +1491,7 @@ function buildMoreSheet(overflowItems, activeHref, user, ws) {
       ${navLinks ? `<div class="more-groups" id="moreGroups">${navLinks}</div>` : ''}
       <p class="sub more-none" id="moreNone" style="display:none; text-align:center; margin:8px 0 12px;">No page by that name.</p>
       <a class="more-item" href="/about.html">${iconSvg('M12 8h.01M11 12h1v4h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z')}<span>About AOTC Track</span><span class="app-ver more-ver">${window.APP_RUNNING_VERSION ? esc(window.APP_RUNNING_VERSION) : ''}</span></a>
-      <button type="button" class="more-item" onclick="location.reload()">${iconSvg('M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15')}<span>Refresh page</span></button>
+      <button type="button" class="more-item" onclick="refreshPage()">${iconSvg('M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15')}<span>Refresh page</span></button>
       <button type="button" class="more-item" id="moreThemeBtn">${iconSvg(THEME_ICON)}<span class="more-theme-label"></span></button>
       <button type="button" class="more-item danger" id="moreLogoutBtn">${iconSvg(LOGOUT_ICON)}<span>Log out</span></button>
     </div>`;
@@ -1741,7 +1877,7 @@ async function requireAuthAndRenderShell(activeHref) {
             ${iconSvg('M12 3v2M12 19v2M5 5l1.4 1.4M17.6 17.6L19 19M3 12h2M19 12h2M5 19l1.4-1.4M17.6 6.4L19 5M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z')}
             <span class="theme-toggle-label">Auto</span>
           </button>
-          <button type="button" id="refreshPageBtn" onclick="location.reload()" title="Reload this page (⌘R / Ctrl+R)" aria-label="Refresh page">
+          <button type="button" id="refreshPageBtn" onclick="refreshPage()" title="Reload this page (⌘R / Ctrl+R)" aria-label="Refresh page">
             ${iconSvg('M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15')}
           </button>
           <button type="button" class="logout-btn" onclick="logout()">Log out</button>
@@ -2644,6 +2780,8 @@ document.addEventListener('DOMContentLoaded', () => {
     { label: 'Open counselling case', href: '/counselling.html?new=1', perm: 'counselling.manage' },
     { label: 'Enter quarterly data', href: '/entry.html', perm: 'entry.manage' },
     { label: 'Generate reports', href: '/reports.html', perm: 'reports.generate' },
+    { label: 'Write the annual report', href: '/annual-reports.html', perm: 'entry.manage' },
+    { label: 'Make the congregational report and District Excel', href: '/district-report.html', perm: 'approvals.manage' },
   ];
 
   function overlay() {
@@ -2890,7 +3028,7 @@ document.addEventListener('DOMContentLoaded', () => {
     build();
     current = { url, title: title || 'Document', blob: null, name: 'document.pdf', pdf: null, images: null, wantImage: !!opts.image, textUrl: opts.textUrl || (opts.image ? captionUrlFor(url) : '') };
     part('title').textContent = current.title;
-    part('pages').innerHTML = `<div class="docview-status">${crestMark()}<span>Opening…</span></div>`;
+    part('pages').innerHTML = `<div class="docview-status">${sundaysMark()}<span>Opening…</span></div>`;
     part('image').style.display = 'none';
     part('image').textContent = 'Image (PNG)';
     part('image').classList.remove('btn-primary'); part('image').classList.add('btn-secondary');

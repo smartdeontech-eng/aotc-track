@@ -95,7 +95,8 @@ function markDirty(sec, on) {
   const card = document.querySelector(`.sv-sec[data-sec="${sec}"]`);
   if (card) card.classList.toggle('dirty', !!on);
 }
-window.addEventListener('beforeunload', e => { if (dirtySecs.size) { e.preventDefault(); e.returnValue = ''; } });
+window.pageUnsaved = () => dirtySecs.size > 0;
+window.addEventListener('beforeunload', e => { if (dirtySecs.size && !window.leaveAsked) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('input', e => { if (e.target.matches('[data-c]')) markDirty(e.target.dataset.c.split('.')[0], true); });
 // Enter moves to the next box, as on a paper form; a box's figure is selected
 // when you arrive in it, so typing replaces it.

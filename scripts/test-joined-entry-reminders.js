@@ -66,8 +66,10 @@ const server = require(path.join(APP, 'server.js')).listen(0, async () => {
     ok((await run('2027-01-02T03:00:00')).length === 0, 'not at night');
     db.insert('submissions', { year: 2026, quarter: 4, entityType: 'committee', entityId: wel.id, ownerCode: 'Wel', status: 'submitted', submittedBy: 'wel', submittedAt: new Date().toISOString() });
     keys = await run('2027-01-03T09:00:00');
-    ok(keys.length === 2 && !keys.some(k => k.includes(`:${wel.id}:`)), 'none for a body that has submitted', keys);
-    ok((await run('2027-01-05T19:00:00')).length === 2, 'the last on the 5th');
+    ok(keys.length === 3 && keys.filter(k => k.includes(`:${wel.id}:`)).join().startsWith('annual:2026:'), 'a body that has submitted Q4 hears only about its annual report', keys);
+    db.insert('conference_submissions', { year: 2026, entityType: 'committee', entityId: wel.id, status: 'submitted', submittedBy: 'wel', submittedAt: new Date().toISOString() });
+    keys = await run('2027-01-05T19:00:00');
+    ok(keys.length === 2 && !keys.some(k => k.includes(`:${wel.id}:`)), 'the last on the 5th; none for a body that has sent in both', keys);
     ok((await run('2027-01-06T09:00:00')).length === 0, 'none on the 6th');
     ok((await run('2027-04-02T09:00:00')).every(k => k.startsWith('quarter:2027:1:')) && db.findAll('reminder_log', r => r.key.startsWith('quarter:2027:1:')).length === 3, '2 April: Q1');
 

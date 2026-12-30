@@ -197,13 +197,14 @@ function cumulative(goal, idx) {
 // Text typed but not yet saved (the narrative, the Finance and PDBP panels have
 // a Save button) must survive the page being drawn again, e.g. after a harvest
 // amount is saved. Boxes are marked when typed in and unmarked when saved.
-const boxKey = el => el.id || ['kpi', 'act', 'fin', 'alm', 'mem', 'land', 'prop', 'f'].filter(k => el.dataset[k] !== undefined).map(k => k + '=' + el.dataset[k]).join('&');
+const boxKey = el => el.id || ['kpi', 'act', 'fin', 'alm', 'mem', 'memg', 'land', 'landCourt', 'prop', 'propTib', 'f'].filter(k => el.dataset[k] !== undefined).map(k => k + '=' + el.dataset[k]).join('&');
 const screenKey = () => (data ? `${data.entity.type}:${data.entity.id}:${data.year}:${data.quarter}` : '');
 let _drawnFor = '';
 function unsavedBoxes() {
   if (_drawnFor !== screenKey()) return [];
   return [...document.querySelectorAll('#entryBody [data-typed]')].map(el => [boxKey(el), el.value]).filter(x => x[0]);
 }
+window.pageUnsaved = () => unsavedBoxes().length > 0;
 function putBack(kept) {
   if (!kept.length) return;
   const boxes = {};
@@ -623,33 +624,36 @@ function membershipPanel() {
   const total = cats.reduce((n, [k]) => n + (Number(c[k]) || 0), 0);
   return `<div class="card" style="margin-bottom:18px;">
     <div class="section-title"><h3>4 · AHRM — membership on roll at end of Q${quarter} ${year}</h3></div>
-    <table><thead><tr><th>Category</th><th>Members on roll</th></tr></thead><tbody>
+    <p class="sub" style="margin:0 0 10px;">The District asks for men and women in each category. Enter both and the total is added up for you.</p>
+    <table><thead><tr><th>Category</th><th>Male</th><th>Female</th><th>Members on roll</th></tr></thead><tbody>
     ${cats.map(([k, label]) => `<tr><td>${label}</td>
+      ${['male', 'female'].map(g => `<td><input inputmode="numeric" data-num style="max-width:110px;" ${dis()} data-memg="${k}:${g}" aria-label="${label}, ${g}" value="${((m.split || {})[k] || {})[g] != null ? ((m.split || {})[k])[g].toLocaleString() : ''}"></td>`).join('')}
       <td><input inputmode="numeric" data-num style="max-width:130px;" ${dis()} data-mem="${k}" value="${c[k] != null ? c[k].toLocaleString() : ''}"></td></tr>`).join('')}
-    <tr><td><b>Total</b></td><td class="mono"><b id="memTotal">${total.toLocaleString()}</b></td></tr>
+    <tr><td><b>Total</b></td><td></td><td></td><td class="mono"><b id="memTotal">${total.toLocaleString()}</b></td></tr>
     </tbody></table>
     ${canEnter() && !locked() ? '<button class="btn btn-secondary" style="margin-top:12px;" onclick="saveMembership()">Save membership</button>' : ''}
   </div>`;
 }
 
+const yesNo = (name, i, v) => `<select ${dis()} data-${name}="${i}"><option value=""></option><option ${v === 'Yes' ? 'selected' : ''}>Yes</option><option ${v === 'No' ? 'selected' : ''}>No</option></select>`;
 function pdbpPanel() {
   const p = (data.special && data.special.pdbp) || {};
   const lands = p.lands || (data.special.lands || []).map(l => ({ landId: l.id, name: l.name, status: '' }));
   const props = p.properties || (data.special.properties || []).map(x => ({ propertyId: x.id, name: x.name, insured: '' }));
   return `<div class="card" style="margin-bottom:18px;">
     <div class="section-title"><h3>4 · PDBP — land ownership status (Q${quarter} ${year})</h3></div>
-    <table><thead><tr><th>Land</th><th>Status</th></tr></thead><tbody>
+    <table><thead><tr><th>Land</th><th>Status</th><th>In court?</th></tr></thead><tbody>
     ${lands.map((l, i) => `<tr><td>${esc(l.name)}</td>
       <td><select ${dis()} data-land="${i}"><option value=""></option>
         ${LAND_STATUSES.map(s => `<option ${l.status === s ? 'selected' : ''}>${s}</option>`).join('')}
-      </select></td></tr>`).join('')}
+      </select></td><td>${yesNo('land-court', i, l.litigation)}</td></tr>`).join('')}
     </tbody></table>
     <div class="section-title" style="margin-top:14px;"><h3>Property insurance</h3></div>
-    <table><thead><tr><th>Property</th><th>Insured?</th></tr></thead><tbody>
+    <table><thead><tr><th>Property</th><th>Insured?</th><th>Through TIB?</th></tr></thead><tbody>
     ${props.map((x, i) => `<tr><td>${esc(x.name)}</td>
       <td><select ${dis()} data-prop="${i}"><option value=""></option>
         <option ${x.insured === 'Yes' ? 'selected' : ''}>Yes</option><option ${x.insured === 'No' ? 'selected' : ''}>No</option>
-      </select></td></tr>`).join('')}
+      </select></td><td>${yesNo('prop-tib', i, x.tib)}</td></tr>`).join('')}
     </tbody></table>
     ${canEnter() && !locked() ? '<button class="btn btn-secondary" style="margin-top:12px;" onclick="savePdbp()">Save land &amp; property status</button>' : ''}
   </div>`;
@@ -741,13 +745,24 @@ async function saveFinance() {
   } catch (err) { toast(err.message, true); }
 }
 
+// Men and women typed: the category's total adds itself up.
+document.getElementById('entryBody').addEventListener('input', e => {
+  const key = e.target.dataset && e.target.dataset.memg;
+  if (!key) return;
+  const k = key.split(':')[0], v = ['male', 'female'].map(g => numVal(document.querySelector(`[data-memg="${k}:${g}"]`).value));
+  const box = document.querySelector(`[data-mem="${k}"]`);
+  if (v.some(x => x !== null)) { box.value = ((v[0] || 0) + (v[1] || 0)).toLocaleString(); box.dataset.typed = '1'; }
+  document.getElementById('memTotal').textContent = [...document.querySelectorAll('[data-mem]')].reduce((n, el) => n + (numVal(el.value) || 0), 0).toLocaleString();
+});
 async function saveMembership() {
   const d = data, categories = {};
   document.querySelectorAll('[data-mem]').forEach(el => { categories[el.dataset.mem] = numVal(el.value); });
+  const split = {};
+  document.querySelectorAll('[data-memg]').forEach(el => { const [k, g] = el.dataset.memg.split(':'); (split[k] = split[k] || {})[g] = numVal(el.value); });
   try {
-    d.special.membership = await api('/entry/membership', { method: 'PUT', body: { year: d.year, quarter, categories } });
+    d.special.membership = await api('/entry/membership', { method: 'PUT', body: { year: d.year, quarter, categories, split } });
     if (data === d) {
-      markSaved('[data-mem]');
+      markSaved('[data-mem], [data-memg]');
       document.getElementById('memTotal').textContent = Object.values(categories).reduce((n, v) => n + (Number(v) || 0), 0).toLocaleString();
     }
     toast('Membership saved');
@@ -760,13 +775,15 @@ async function savePdbp() {
   const propsMaster = data.special.properties || [];
   const lands = [...document.querySelectorAll('[data-land]')].map((el, i) => ({
     landId: landsMaster[i] ? landsMaster[i].id : i + 1, name: landsMaster[i] ? landsMaster[i].name : '', status: el.value,
+    litigation: (document.querySelector(`[data-land-court="${i}"]`) || {}).value || '',
   }));
   const properties = [...document.querySelectorAll('[data-prop]')].map((el, i) => ({
     propertyId: propsMaster[i] ? propsMaster[i].id : i + 1, name: propsMaster[i] ? propsMaster[i].name : '', insured: el.value,
+    tib: (document.querySelector(`[data-prop-tib="${i}"]`) || {}).value || '',
   }));
   try {
     d.special.pdbp = await api('/entry/pdbp', { method: 'PUT', body: { year: d.year, quarter, lands, properties } });
-    if (data === d) markSaved('[data-land], [data-prop]');
+    if (data === d) markSaved('[data-land], [data-prop], [data-land-court], [data-prop-tib]');
     toast('Land & property status saved');
   } catch (err) { toast(err.message, true); }
 }

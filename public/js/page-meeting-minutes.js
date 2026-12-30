@@ -58,6 +58,7 @@
     function unsavedParts() {
       return PARTS.filter(k => !stuck[k] && partText(k) !== saved[k] && (k !== 'roll' || (roll && roll.source === 'draft')));
     }
+    window.pageUnsaved = () => !!mtg && (unsavedParts().length > 0 || Object.keys(stuck).length > 0);
     function renderStuck() {
       let box = $('stuckNote');
       if (!box) { box = document.createElement('div'); box.id = 'stuckNote'; box.style.cssText = 'position:sticky;top:8px;z-index:20;'; $('finalNote').after(box); }

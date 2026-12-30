@@ -480,53 +480,50 @@ html[data-theme="dark"] .login-shell { background-color: #14264F; }
 html[data-theme="dark"] .main .utabs .utab.on { background: #33405A; color: #fff; }
 @media (max-width: 820px) { .main .utabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .main .utabs .utab { flex: none; } }
 
-/* ---- Loading: the church's crest in a turning ring (0.5.1). Markup:
-   crestMark() in app.js; vote, booth and card carry the same in their own page.
-   It stands on white in both themes, so the crest keeps its true colours. ---- */
-.crest { position: relative; display: grid; place-items: center; width: 56px; aspect-ratio: 1; flex: none; border-radius: 50%; background: #fff; }
-.crest svg { position: absolute; inset: 0; width: 100%; height: 100%; animation: cr-turn 1.2s linear infinite; }
-.crest circle { fill: none; stroke-width: 4; stroke-linecap: round; }
-.crest img { width: 53% !important; height: auto; margin: 0 !important; background: none !important; box-shadow: none !important; }
-.cr-track { stroke: #E9EFFB; }
-.cr-blue { stroke: #2A3B9B; stroke-dasharray: 100 260; }
-.cr-red { stroke: #E20004; stroke-dasharray: 44 316; stroke-dashoffset: -122; }
-.cr-green { stroke: #006B3F; stroke-dasharray: 22 338; stroke-dashoffset: -188; }
-@keyframes cr-turn { to { transform: rotate(360deg); } }
+/* ---- Loading: the Sundays (0.5.3). Markup: sundaysMark() in app.js; vote,
+   booth and card carry the same five in their own page. Sized by --s. ---- */
+.suns { --s: 22px; --sun: #1D3F94; display: inline-flex; gap: calc(var(--s) * .27); flex: none; vertical-align: middle; }
+html[data-theme="dark"] .suns { --sun: #8FB0FF; }
+.suns i { position: relative; display: block; width: var(--s); height: var(--s); border-radius: 30%; background: color-mix(in srgb, var(--sun) 16%, transparent); animation: sun-pop 1.9s ease-in-out infinite; }
+.suns i::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--sun); opacity: 0; animation: sun-fill 1.9s ease-in-out infinite; }
+.suns i:nth-child(2), .suns i:nth-child(2)::before { animation-delay: .13s; }
+.suns i:nth-child(3), .suns i:nth-child(3)::before { animation-delay: .26s; }
+.suns i:nth-child(4), .suns i:nth-child(4)::before { animation-delay: .39s; }
+.suns i:nth-child(5), .suns i:nth-child(5)::before { animation-delay: .52s; }
+@keyframes sun-fill { 0% { opacity: 0; } 13%, 55% { opacity: 1; } 68%, 100% { opacity: 0; } }
+@keyframes sun-pop { 0%, 13%, 100% { transform: none; } 6.5% { transform: scale(1.12); } }
 
-.app-loading { position: fixed; inset: 0; z-index: 600; pointer-events: none; visibility: hidden; opacity: 0; transition: opacity .18s ease, visibility 0s .18s; }
-.app-loading.on { visibility: visible; opacity: 1; transition: opacity .18s ease; }
+.app-loading { position: fixed; inset: 0; z-index: 600; pointer-events: none; visibility: hidden; opacity: 0; transition: opacity .22s ease, visibility 0s .22s; }
+.app-loading.on { visibility: visible; opacity: 1; transition: opacity .22s ease; }
+/* Over the page, under the menus: those stay clear and in use. */
+.app-loading.big { z-index: 40; }
+.app-loading.big.mark::before { content: ''; position: absolute; inset: 0 0 0 var(--from, 0); background: color-mix(in srgb, var(--paper) 94%, transparent); }
 .app-loading .app-loading-bar { opacity: 1; }
-.app-loading-crest { display: none; position: absolute; left: var(--mid, 50%); top: calc(12px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); padding: 5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px var(--rule), 0 8px 24px rgba(18, 26, 43, .18); }
-.app-loading.mark .app-loading-crest { display: block; }
-.app-loading-crest .crest { width: 58px; }
-.app-loading.big .app-loading-crest { top: 46%; transform: translate(-50%, -50%); padding: 13px; border-radius: 26px; }
-.app-loading.big .app-loading-crest .crest { width: 136px; }
+.app-loading-mark { display: none; position: absolute; left: var(--mid, 50%); top: calc(14px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); line-height: 0; }
+.app-loading.mark .app-loading-mark { display: block; }
+.app-loading:not(.big) .app-loading-mark, .pull { padding: 16px 18px; border-radius: 24px; background: var(--panel); box-shadow: 0 0 0 1px var(--rule), 0 8px 24px rgba(18, 26, 43, .18); }
+.app-loading:not(.big) .suns, .pull .suns { --s: 14px; }
+.app-loading.big .app-loading-mark { top: 45%; transform: translate(-50%, -50%); }
 .app-loading-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@media print { .app-loading { display: none; } }
+@media print { .app-loading, .pull { display: none; } }
 
-/* In a busy button there is no room to read the crest: the ring alone. */
-.is-busy .crest { width: 18px; background: none; }
-.is-busy .crest img, .is-busy :is(.cr-red, .cr-green) { display: none; }
-.is-busy .crest circle { stroke-width: 11; r: 43px; }
-.is-busy .cr-track { stroke: currentColor; opacity: .3; }
-.is-busy .cr-blue { stroke: currentColor; }
+/* In a busy button, and over a document: the colour of the words beside it. */
+.is-busy .suns, html[data-theme="dark"] .is-busy .suns { --s: 7px; --sun: currentColor; }
+.docview-status .suns, html[data-theme="dark"] .docview-status .suns { --sun: #fff; display: flex; justify-content: center; margin: 24px 0 18px; }
+/* The public pages: nothing for the first moment, then the sign and its line. */
+.suns-wait { display: grid; justify-items: center; gap: 16px; padding: 18px 0; animation: suns-in .2s .5s ease both; }
+.suns-wait p { margin: 0; }
+@keyframes suns-in { from { opacity: 0; } }
 
-.docview-status .crest { width: 112px; margin: 0 auto 16px; padding: 0; }
-/* The public pages: nothing for the first moment, then the crest and its line. */
-.crest-wait { display: grid; justify-items: center; gap: 16px; padding: 14px 0; animation: crest-in .2s .5s ease both; }
-.crest-wait .crest { width: 128px; }
-.crest-wait p { margin: 0; }
-@keyframes crest-in { from { opacity: 0; } }
-
-/* Less motion asked for: the ring turns slowly. */
+/* Less motion asked for: the five fade slowly together. */
 @media (prefers-reduced-motion: reduce) {
-  .crest svg { animation-duration: 6s; }
+  .suns i { animation: none; }
+  .suns i::before { animation-duration: 4s; animation-delay: 0s !important; }
   .app-loading-bar .bar { animation: none; width: 100%; }
 }
-
-/* Phones: small crest above the tab bar, clear of the page title. */
+/* Phones: the small one above the tab bar, clear of the page title. */
 @media (max-width: 820px), (max-height: 520px) and (pointer: coarse) and (orientation: landscape) {
-  .app-loading:not(.big) .app-loading-crest { top: auto; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .app-loading:not(.big) .app-loading-mark { top: auto; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 }
 
 /* ---- The phone's bottom menu (0.5.2) ----
@@ -577,3 +574,9 @@ html[data-theme="dark"] .main .utabs .utab.on { background: #33405A; color: #fff
   .tabbar.dg-bar .dg-bubble, .tabbar.dg-bar .dg-bubble.dg-lift { top: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .tabbar.dg-bar .dg-bubble::before { transition: none; } }
+
+/* ---- Pull down to refresh (0.5.3): the Sundays fill as the page is pulled ---- */
+.pull { position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 6px); z-index: 48; line-height: 0; pointer-events: none; opacity: 0; transform: translate(-50%, -64px); transition: transform .32s cubic-bezier(.2, .8, .2, 1), opacity .24s ease; }
+.pull.drag { transition: none; }
+.pull:not(.turn) .suns i, .pull:not(.turn) .suns i::before { animation: none; }
+.pull:not(.turn) .suns i::before { opacity: var(--fill, 0); }

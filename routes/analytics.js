@@ -8,13 +8,18 @@ const { userEntity, canViewAll } = require('../utils/scope');
 const { sortGroups } = require('../utils/groupOrder');
 const serviceDays = require('../utils/serviceDays');
 const { figuresFor } = require('../utils/goalRollup');
-const { submissionRow, isIn } = require('../utils/reportPeriod');
+const { submissionRow, isIn, periodFrom, conferenceRow, conferenceStatus } = require('../utils/reportPeriod');
 const RF = require('../public/js/report-figures');
 
 router.get('/dashboard', requireAuth, (req, res) => {
   const now = new Date();
   const year = now.getFullYear();
   const quarter = Math.floor(now.getMonth() / 3) + 1;
+
+  // The quarter people are reporting on: on the first days of a new quarter,
+  // until the 5th, that is still the one before (with Q4, the annual report).
+  const report = periodFrom({});
+  const annualIn = ent => conferenceStatus(conferenceRow(report.year, ent.type, ent.id)) === 'submitted';
 
   // ---- Sunday attendance trend (last 8 service days, combined totals) ----
   const services = db.findAll('service_attendance').sort((a, b) => a.date.localeCompare(b.date));
@@ -54,7 +59,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
     }));
     const submissions = [1, 2, 3, 4].map(q => ({
       quarter: q,
-      submitted: isIn(submissionRow(year, q, ent.type, ent.id)),
+      submitted: isIn(submissionRow(report.year, q, ent.type, ent.id)),
     }));
     // group's own attendance trend
     let groupTrend = [];
@@ -63,7 +68,8 @@ router.get('/dashboard', requireAuth, (req, res) => {
         .sort((a, b) => a.date.localeCompare(b.date)).slice(-8)
         .map(g => ({ date: g.date, total: (g.membersMale || 0) + (g.membersFemale || 0) + (g.onlineMale || 0) + (g.onlineFemale || 0) }));
     }
-    return res.json({ scope: 'entity', kpiProgress: kpiProgress.slice(0, 6), submissions, attendanceTrend: ent.type === 'group' ? groupTrend : [] });
+    return res.json({ scope: 'entity', kpiProgress: kpiProgress.slice(0, 6), submissions,
+      report: { year: report.year, quarter: report.quarter, ...(report.quarter === 4 ? { annual: annualIn(ent) } : {}) }, attendanceTrend: ent.type === 'group' ? groupTrend : [] });
   }
 
   // ---- congregation view ----
@@ -74,7 +80,8 @@ router.get('/dashboard', requireAuth, (req, res) => {
   const board = entities.map(ent => ({
     name: ent.name, code: ent.code, type: ent.type,
     // Reopened for changes is not in: same as the submission board.
-    submitted: isIn(submissionRow(year, quarter, ent.type, ent.id)),
+    submitted: isIn(submissionRow(report.year, report.quarter, ent.type, ent.id)),
+    ...(report.quarter === 4 ? { annual: annualIn(ent) } : {}),
   }));
   const fund = (() => {
     const meta = db.findOne('fundraising_meta', m => m.year === year) || {};
@@ -174,7 +181,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
     .reverse();
 
   res.json({
-    scope: 'congregation', year, quarter,
+    scope: 'congregation', year, quarter, report: { year: report.year, quarter: report.quarter },
     attendanceTrend, attendanceRecent,
     meetingAttendanceTrend, meetingAttendanceRecent,
     meetingAttendanceByGroup, meetingAttendanceQuiet,

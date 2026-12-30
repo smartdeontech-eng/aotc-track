@@ -39,4 +39,12 @@ function submissionRow(year, quarter, type, id) {
 // Submitted and not open for changes just now.
 const isIn = s => !!s && s.status === 'submitted' && !(s.reopenedUntil && new Date(s.reopenedUntil) > new Date());
 
-module.exports = { activeYear, yearError, periodError, periodFrom, pickSubmission, submissionRow, isIn };
+
+// The annual report for the Congregational Conference goes in with the fourth
+// quarter's, by the same date, but is handed in on its own. One row for each
+// body and year; status 'submitted', or 'reopened' until it is handed in again.
+const conferenceRow = (year, type, id) => db.findOne('conference_submissions', s => Number(s.year) === Number(year)
+  && s.entityType === type && Number(s.entityId) === Number(id));
+const conferenceStatus = row => (!row ? 'outstanding' : row.status === 'submitted' ? 'submitted' : 'reopened');
+
+module.exports = { activeYear, yearError, periodError, periodFrom, pickSubmission, submissionRow, isIn, conferenceRow, conferenceStatus };

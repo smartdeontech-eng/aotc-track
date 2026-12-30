@@ -221,8 +221,10 @@ function seed() {
 
   head('15 · report buttons only for those the server allows');
   const shown = (p, id) => p.$(id).style.display !== 'none';
-  w = await page('reports', 9); ok(!['pdfBtn', 'wordBtn', 'confPdfBtn', 'confSaveBtn'].some(id => shown(w, id)), 'a viewer sees none');
-  w = await page('reports', 6); ok(['pdfBtn', 'wordBtn', 'confPdfBtn', 'confSaveBtn'].every(id => shown(w, id)), 'a secretary sees them');
+  w = await page('reports', 9); ok(!['pdfBtn', 'wordBtn'].some(id => shown(w, id)), 'a viewer sees none');
+  w = await page('reports', 6); ok(['pdfBtn', 'wordBtn'].every(id => shown(w, id)), 'a secretary sees them');
+  w = await page('annual-reports', 9); ok(!['confPdfBtn', 'confSaveBtn', 'confSubmitBtn'].some(id => shown(w, id)), 'nor on Annual Reports');
+  w = await page('annual-reports', 6); ok(['confPdfBtn', 'confSaveBtn', 'confSubmitBtn'].every(id => shown(w, id)), 'where the secretary has them');
   type(w, w.$('yearFilter'), '2025'); await tick(); w.$('cfAchievements').value = 'Year 2025'; w.$('confSaveBtn').click(); await tick();
   ok(db.findOne('conference_notes', x => x.entityId === 1 && x.year === 2025).achievements === 'Year 2025' && notes(1) === 'mine', 'notes are saved to the year chosen');
 

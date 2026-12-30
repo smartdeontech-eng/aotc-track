@@ -49,7 +49,7 @@ others, so any chat must be able to stop at any moment and another carry on from
 6. **No church records** in `aotc-track-work/`, nor in any copy sent off the Mac: no `data/`, `backups/`, uploads,
    minutes, marriage or document files, or `.env`.
 
-Last updated: **30 Dec 2026** (0.5.2: the phone's bottom menu, built, not deployed; 0.5.1: loading sign, live; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **30 Dec 2026** (0.5.4: Reports section, annual report handed in, District report, built, not deployed; 0.5.3: pull down to refresh, built, not deployed; 0.5.2: the phone's bottom menu, committed and pushed by the user; 0.5.1: loading sign, live; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -270,6 +270,26 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
 
+### Built 30 Dec 2026 — 0.5.4: Reports section; both Q4 reports; the District report
+
+Asked: in Q4 two reports are due with one deadline, the quarter's and the annual report for the Congregational Conference, and Home must show both; the District report hard to find, to have its own place; its output compared with the District's templates.
+- **Menu**: "Plan & Entry" and "Reports" (Quarterly Reports, `/annual-reports.html`, `/district-report.html`). The last two were cards at the foot of Reports. District Report shows to administrators and whoever has `approvals.manage`.
+- **Annual report handed in**: collection `conference_submissions` (year, entityType, entityId, status submitted/reopened). `POST /reports/conference/submit` (from 1 October; refused when nothing is written), `/conference/reopen` (Clerk or administrator, with a reason). Submitted = notes locked (423). It is also a kind in `utils/unlockKinds.js` ("conference"), so a body can ask for it back. `utils/reportPeriod.js` has `conferenceRow` and `conferenceStatus`.
+- **Both together**: the submission board has `annual` on each row in Q4 only; Home, Quarterly Reports, Annual Reports and the poster all read it. Home stays on Q4 until 5 January. `daysLeft` counts whole days, the same as Home.
+- **Reminders**: the Q4 message also names the annual report. A body whose Q4 is in but whose annual report is not gets an app notification only (no text, no email); keys start `annual:`.
+- **District Report page**: what the report is made from and how much is in; the written parts, with "Bring in what N wrote" (`utils/congregationWords.js`). Nothing is brought in by itself and nothing typed is replaced; an older page cannot save over a newer one (409). The Session Clerk may now write these parts; before, only administrators could, on Quarterly Entry.
+- **District Excel** (`utils/districtExcel.js`): fills Q1 up to the quarter asked for; earlier quarters only where the cell is blank, so the figures typed for Q1 and Q2 2026 stay. Before, a Q4 return had an empty Q3 and the workbook's own Annual Report added up short. New in it: men and women on roll, generational group meetings by week, land in court, cover through TIB, AQT and QAR sheets (20 activities a committee), days of training and Bible clubs in the side tables the workbook reads. A leftover link to another workbook in `QAR-CLN` C11 is pointed at this one.
+- **Quarterly Entry**: AHRM can enter men and women (the total adds itself), PDBP whether a land is in court and whether cover is through TIB.
+- Tests: `scripts/test-annual-district.js` (invented data, its own folder). `KEEP_XLSX=/tmp/x.xlsx` keeps the workbook; LibreOffice works it out only with "recalculate on load" set to always.
+
+### Built 30 Dec 2026 — 0.5.3: pull down to refresh; the loading sign is a row of Sundays
+**The loading sign** replaces the crest of 0.5.1. The user found the crest did not sit well and asked for something without the logo that matches the app, then chose this from three: five Sundays, as on Home, filling with blue. `sundaysMark()` in `app.js`, `.suns` in `look.css`. **No logo or church emblem in the loading sign.** While a page opens and is still grey shapes, the page fades back and the sign is in the middle, under the menus; as soon as there is something to read the page is clear again (`_loaderEmpty()`). When it shows is as in 0.5.1. Pull to refresh uses the same sign.
+
+Asked: the pull to refresh that RondoQ and the school system have, in every app without it. The glass kit's own only started near the top edge, only in the installed app, and asked nothing first; it is switched off here (`DEONTECH_GLASS.refresh = false`), the kit itself is not changed.
+- "Pull down to refresh" in `app.js`, style at the end of `look.css`. Touch screens, pages with the app frame, from anywhere while the page (and any list under the finger) is at its top. Not over an open dialog, a drawing area, or the box being typed in.
+- `refreshPage()` is the one way to refresh; the two Refresh buttons use it too. It leaves the current box (so boxes that save themselves do), waits for what is being sent, asks `SessionSave.safeToLeave()`, then asks if anything typed is unsaved, then checks the server answers, then reloads.
+- What counts as unsaved: `window.pageUnsaved()` where a page knows (Attendance, Quarterly Entry, committee minutes), and `typedWork` everywhere else: a box typed in counts until a save carrying its words succeeds. A new page with its own way of saving (not `api()`) should set `window.pageUnsaved`, or people are asked when they need not be.
+
 ### Built 30 Dec 2026 — 0.5.2: the phone's bottom menu
 Asked with a picture: the highlight behind "Quarterly Entry" was too small for the name, which spilled out of it.
 - The highlight (a blue pill) now holds **the icon only**; the name is under it. Style: end of `look.css`. `vendor/glass` is not touched: its `.dg-bubble` still slides and follows a finger, but is invisible, and the pill is its `::before`.
@@ -278,8 +298,8 @@ Asked with a picture: the highlight behind "Quarterly Entry" was too small for t
 - On tablets and wide phones the bar is at most 500px, in the middle.
 
 ### Built 30 Dec 2026 — 0.5.1: the loading sign
-Asked: a loading animation of its own, as RondoQ has one. The full PCG crest (`img/logo.png`) stands still, on white in both themes, and a ring in its blue, red and green turns round it. The user chose this from three. A first version with a simplified shield was refused: **always use the real crest, never a simplified drawing of it**.
-- `crestMark()` in `app.js` makes it; its style is at the end of `look.css`. `vote.html`, `booth.html` and `card.html` carry the same mark in the page, because they do not load `app.js`.
+Asked: a loading animation of its own, as RondoQ has one. The full PCG crest (`img/logo.png`) stands still, on white in both themes, and a ring in its blue, red and green turns round it. The user chose this from three. A first version with a simplified shield was refused: since 0.5.3 there is no emblem in it at all.
+- (Replaced in 0.5.3 by the Sundays.) `crestMark()` in `app.js` made it; its style is at the end of `look.css`. `vote.html`, `booth.html` and `card.html` carry the same mark in the page, because they do not load `app.js`.
 - `api()` calls `loaderStart()` / `loaderStop()`; nothing shows before 500 ms. **Large in the middle** while a page opens or you go to another page; **small** (top on a computer, above the tab bar on a phone) for something the person just did; **the thin line alone** for a check the page makes by itself.
 - `loaderLeaving()` covers a slow move to another page. Downloads, new tabs and cancelled presses do not start it, and it gives up after 15 seconds.
 - In a busy button there is only the ring, because the crest cannot be read that small. With "less motion" set on the device, the ring turns slowly.
@@ -1447,16 +1467,22 @@ must never be disturbed; "I didn't mean to write" is not evidence.
     Recovery: `deploy/bluegreen/recover-2026-10-09.sh` (copies db + WAL out of `/proc/<pid>/fd`,
     rehearsed: all rows back, integrity ok).
 
+26. **The District's workbook does not read every goal from its own row.** Days of training (AHRM-01, AHRM-02, CLN-05), Bible clubs (CLN-04), attendance, lands and properties come from tables lower down or at the side. A figure written in the goal's row alone is not counted in its Quarterly and Annual Report sheets. Follow the formula before adding one.
+
 ---
 
 ## 9. Outstanding
 
-### 0.5.2 the phone's bottom menu — built, not deployed (30 Dec 2026)
-Check after the release: About shows 0.5.2.
+### 0.5.4 Reports section, annual report, District report — built, not deployed (30 Dec 2026)
+After the release: About shows 0.5.4; every committee and group presses Submit under Reports, Annual Reports (none counts as in until then, even if handed in on paper).
+Still wanted: the District's 2027 Excel template. **Next, asked 30 Dec 2026**: the Session Clerk's annual report of the whole congregation for the District (January to December 2026, due to the District Session Clerk Monday 11 January 2027; the Secretariat part only, not the financial one), written from the data in the app as a document that can be edited, with a place under Reports. The user is sending past reports; layout waits for them. Private records (Session minutes, counselling) stay out unless the user says so.
+
+### 0.5.3 pull down to refresh — built, not deployed (30 Dec 2026)
+Check after the release: About shows 0.5.3; on a phone, pull down on Home.
 
 ### 0.5.0 new look, Face ID first — committed and pushed by the user (30 Dec 2026)
 Check after the release: About shows 0.5.0; on a phone the sign-in page has Face ID or fingerprint above the email box.
-Small points left: Correspondence letters could fold; shorter phone tab labels; figures lined up right in some tables; Home and Reports count the days to the deadline one apart ("6 days" and "7 days").
+Small points left: Correspondence letters could fold; shorter phone tab labels; figures lined up right in some tables.
 
 ### 0.4.58 the other chat's 0.4.57 joined to the released one — built, not deployed (29 Dec 2026)
 
