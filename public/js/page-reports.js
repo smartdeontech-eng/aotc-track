@@ -87,7 +87,7 @@ requireAuthAndRenderShell().then(async u => {
   if (seesAll()) {
     filter.style.display = '';
     filter.innerHTML = committees.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`)
-      .concat(groups.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`)).join('');
+      .concat(groups.map(g => `<option value="group:${g.id}">${bodyKind(g)} — ${esc(g.name)}</option>`)).join('');
     currentEntity = committees[0] ? { type: 'committee', id: committees[0].id } : null;
     if (currentEntity) filter.value = `${currentEntity.type}:${currentEntity.id}`;
     filter.onchange = e => { const [t, i] = e.target.value.split(':'); currentEntity = { type: t, id: Number(i) }; load(); };
@@ -226,7 +226,7 @@ async function loadBoard(forYear) {
   // With the fourth quarter goes the annual report, by the same date.
   const q4 = b.annualSubmitted !== undefined;
   const row = r => `<tr>
-      <td>${esc(r.name)}<div class="sub" style="font-size:11.5px;">${r.entityType === 'committee' ? 'Committee' : 'Group'}</div></td>
+      <td>${esc(r.name)}<div class="sub" style="font-size:11.5px;">${r.entityType === 'committee' ? 'Committee' : r.fellowship ? 'Fellowship' : 'Group'}</div></td>
       <td><span class="badge ${BOARD_STATUS[r.status].cls}">${BOARD_STATUS[r.status].label}</span></td>
       ${q4 ? `<td><span class="badge ${BOARD_STATUS[r.annual.status].cls}">${BOARD_STATUS[r.annual.status].label}</span></td>` : ''}
       <td class="sub">${r.submittedBy ? esc(r.submittedBy) : '\u2014'}</td>

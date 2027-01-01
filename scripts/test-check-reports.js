@@ -69,6 +69,7 @@ function seed() {
     const me = { ...db.findById('users', who) };
     w.api = async (p, o = {}) => { const r = await call(who, o.method || 'GET', p, o.body && JSON.parse(JSON.stringify(o.body))); if (r.s >= 400) throw Object.assign(new Error((r.b && r.b.error) || 'x'), { status: r.s }); return r.b; };
     w.esc = v => (v === null || v === undefined ? '' : String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+    w.bodyKind = g => (g && g.type === 'fellowship' ? 'Fellowship' : 'Group');
     w.toasts = []; w.toast = (m, bad) => w.toasts.push((bad ? '!' : '') + m); w.asked = []; w.confirmDialog = async m => { w.asked.push(m); return true; };
     w.isElevated = u => ['admin', 'localadmin'].includes(u.role); w.hasPermission = (u, p) => w.isElevated(u) || (u.permissions || []).includes(p);
     w.numVal = v => { const c = String(v || '').replace(/,/g, '').trim(); return c === '' ? null : Number(c); };

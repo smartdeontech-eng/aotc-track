@@ -48,7 +48,7 @@ async function loadAll() {
     filter.style.display = '';
     const opts = [`<option value="congregation:0">Congregation (Overarching)</option>`]
       .concat(committees.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`))
-      .concat(groups.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`));
+      .concat(groups.map(g => `<option value="group:${g.id}">${bodyKind(g)} — ${esc(g.name)}</option>`));
     filter.innerHTML = opts.join('');
     if (!currentEntity) {
       const first = committees[0];

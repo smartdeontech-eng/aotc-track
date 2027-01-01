@@ -31,7 +31,7 @@ async function load() {
   if (window.myEntity && window.myEntity.type === 'group') {
     const h1 = document.querySelector('.page-header h1');
     if (h1) h1.textContent = window.myEntity.name;
-    document.getElementById('countLabel').textContent = 'Group workspace';
+    document.getElementById('countLabel').textContent = window.myEntity.fellowship ? 'Fellowship workspace' : 'Group workspace';
   } else {
     document.getElementById('countLabel').textContent = `${committees.length} groups`;
   }
@@ -41,7 +41,7 @@ async function load() {
     return `<tr>
       <td>${esc(c.name)}</td>
       <td class="mono">${esc(c.code)}</td>
-      <td>${c.type === 'generational' ? 'Generational' : 'Non-generational'}</td>
+      <td>${c.type === 'fellowship' ? 'Fellowship' : c.type === 'generational' ? 'Generational' : 'Non-generational'}</td>
       <td>${esc(c.meetingDay || '—')}</td>
       <td>${esc(head)}</td><td>${esc(sec)}</td>
       <td><button class="btn btn-secondary btn-sm" onclick="openRoster(${c.id})">Members</button>

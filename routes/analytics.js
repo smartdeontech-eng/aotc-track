@@ -7,6 +7,7 @@ const { requireAuth } = require('../middleware/auth');
 const { userEntity, canViewAll } = require('../utils/scope');
 const { sortGroups } = require('../utils/groupOrder');
 const serviceDays = require('../utils/serviceDays');
+const { sundaySection, sundayRows } = require('../utils/fellowships');
 const { figuresFor } = require('../utils/goalRollup');
 const { submissionRow, isIn, periodFrom, conferenceRow, conferenceStatus } = require('../utils/reportPeriod');
 const RF = require('../public/js/report-figures');
@@ -67,9 +68,11 @@ router.get('/dashboard', requireAuth, (req, res) => {
       groupTrend = db.findAll('group_attendance', g => Number(g.entityId) === Number(ent.id))
         .sort((a, b) => a.date.localeCompare(b.date)).slice(-8)
         .map(g => ({ date: g.date, total: (g.membersMale || 0) + (g.membersFemale || 0) + (g.onlineMale || 0) + (g.onlineFemale || 0) }));
+      // Junior Youth's attendance is its part of the Sunday attendance.
+      if (sundaySection(code)) groupTrend = sundayRows(code).slice(-8).map(({ date, total }) => ({ date, total }));
     }
     return res.json({ scope: 'entity', kpiProgress: kpiProgress.slice(0, 6), submissions,
-      report: { year: report.year, quarter: report.quarter, ...(report.quarter === 4 ? { annual: annualIn(ent) } : {}) }, attendanceTrend: ent.type === 'group' ? groupTrend : [] });
+      report: { year: report.year, quarter: report.quarter, ...(report.quarter === 4 ? { annual: annualIn(ent) } : {}) }, attendanceTrend: ent.type === 'group' ? groupTrend : [], onSundays: ent.type === 'group' && !!sundaySection(code) });
   }
 
   // ---- congregation view ----

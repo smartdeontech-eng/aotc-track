@@ -278,6 +278,11 @@ function render() {
             : 'Auto from Attendance — no group meetings recorded yet' };
       }
       const q = st.groupAttendance.quarter;
+      // Junior Youth: its part of the Sunday attendance.
+      if (st.groupAttendance.source === 'sunday') {
+        return { quarter: q.average, year: st.groupAttendance.year.average,
+          note: q.count ? `Auto from Sunday attendance — ${q.count} Sunday${q.count === 1 ? '' : 's'}, ${q.total.toLocaleString()} in total` : 'Auto from Sunday attendance — no Sundays recorded yet' };
+      }
       return { quarter: q.average, year: st.groupAttendance.year.average,
         note: q.count ? `Auto from Attendance — ${q.count} meeting${q.count === 1 ? '' : 's'}, ${q.total.toLocaleString()} in total` : 'Auto from Attendance — no meetings recorded yet' };
     }
@@ -436,7 +441,7 @@ function attendanceFootnote() {
       <thead><tr><th></th><th>Recorded</th><th style="text-align:left;">Total</th><th style="text-align:left;">Average</th></tr></thead>
       <tbody>
         ${line('Sunday church services', sv && sv.quarter, 'Sunday')}
-        ${line(`Group meetings${ga && ga.scope === 'all groups' ? ' (all groups)' : ''}`, ga && ga.quarter, 'meeting')}
+        ${ga && ga.source === 'sunday' ? line(`${esc(entityName())} on Sundays`, ga.quarter, 'Sunday') : line(`Group meetings${ga && ga.scope === 'all groups' ? ' (all groups)' : ''}`, ga && ga.quarter, 'meeting')}
       </tbody>
     </table>
     <p class="sub" style="margin:8px 0 0;">A Sunday with a 1st and a 2nd service counts once, with both services added together.
@@ -482,7 +487,8 @@ function groupBreakdown() {
     </table>
     <p class="sub" style="margin:8px 0 0;">Combined is each group&rsquo;s own average <b>added together</b> — what the generational
       groups draw between them in one round of meetings. It is the figure in CLN-02 above, and the same figure the
-      roll-up prints in the report; it is shown there but not stored against CLN, so the groups are never counted twice.</p>
+      roll-up prints in the report; it is shown there but not stored against CLN, so the groups are never counted twice.
+      Junior Youth meets in the Sunday service, so its attendance is in the Sunday figure (CLN-01) and in its own reports, not in this total.</p>
   </div>`;
 }
 
@@ -826,7 +832,7 @@ requireAuthAndRenderShell().then(async u => {
     filter.style.display = '';
     filter.innerHTML = [`<option value="congregation:0">Congregation (Overarching)</option>`]
       .concat(committees.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`))
-      .concat(groups.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`)).join('');
+      .concat(groups.map(g => `<option value="group:${g.id}">${bodyKind(g)} — ${esc(g.name)}</option>`)).join('');
     const first = committees[0];
     currentEntity = first ? { type: 'committee', id: first.id } : { type: 'congregation', id: 0 };
     filter.value = `${currentEntity.type}:${currentEntity.id}`;

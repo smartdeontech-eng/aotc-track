@@ -164,6 +164,9 @@ window.pageScrollTop = function (y, smooth) {
 // views that record — including an admin's. Wrap any such field with esc()
 // before interpolating it into innerHTML. Safe values (numbers, ids, dates,
 // enum strings we generated ourselves) don't need it.
+// What a body in the list of groups is called: Junior Youth is a fellowship.
+function bodyKind(g) { return g && g.type === 'fellowship' ? 'Fellowship' : 'Group'; }
+
 function esc(value) {
   if (value === null || value === undefined) return '';
   return String(value).replace(/[&<>"']/g, ch => ({
@@ -1288,7 +1291,8 @@ function visibleNavItems(user) {
     if (item.anyPerm) return false;
     if (!item.perm) return true;
     return user.role === 'admin' || (user.permissions || []).includes(item.perm);
-  }).map(item => (scopedType && item.scopedLabel) ? { ...item, label: item.scopedLabel } : item);
+  }).map(item => (scopedType && item.scopedLabel)
+    ? { ...item, label: item.href === '/groups.html' && user.entity.fellowship ? 'My Fellowship' : item.scopedLabel } : item);
 }
 
 // An empty list, said kindly: an icon, a line saying what is missing, and —
@@ -1388,11 +1392,13 @@ async function switchWorkspace(id, destHref) {
 function workspaceSwitcherHtml(ws, id) {
   const opt = w => `<option value="${w.id}" ${w.active ? 'selected' : ''}>${esc(w.name)}${w.role && WS_ROLE_SHORT[w.role] ? ' · ' + WS_ROLE_SHORT[w.role] : ''}${w.unread ? ` (${w.unread} new)` : ''}</option>`;
   const coms = ws.filter(w => w.entity && w.entity.type === 'committee');
-  const grps = ws.filter(w => w.entity && w.entity.type === 'group');
+  const grps = ws.filter(w => w.entity && w.entity.type === 'group' && !w.entity.fellowship);
+  const fels = ws.filter(w => w.entity && w.entity.type === 'group' && w.entity.fellowship);
   // The Session, congregation-wide, and any kind added later: never left out.
   const other = ws.filter(w => !w.entity || !['committee', 'group'].includes(w.entity.type));
   let inner = '';
   if (coms.length) inner += `<optgroup label="Committees">${coms.map(opt).join('')}</optgroup>`;
+  if (fels.length) inner += `<optgroup label="Fellowship">${fels.map(opt).join('')}</optgroup>`;
   if (grps.length) inner += `<optgroup label="Groups">${grps.map(opt).join('')}</optgroup>`;
   if (other.length) inner += `<optgroup label="Other">${other.map(opt).join('')}</optgroup>`;
   return `<select class="ws-switcher" id="${id}" onchange="switchWorkspace(this.value)" title="Switch committee or group">${inner}</select>`;
@@ -1412,7 +1418,8 @@ function workspaceNavHtml(ws, activeHref) {
   };
   return section(ws.filter(w => w.entity && w.entity.type === 'session'), 'My Session', '/session-meetings.html')
        + section(ws.filter(w => w.entity && w.entity.type === 'committee'), 'My Committee', '/committees.html')
-       + section(ws.filter(w => w.entity && w.entity.type === 'group'), 'My Group', '/groups.html');
+       + section(ws.filter(w => w.entity && w.entity.type === 'group' && w.entity.fellowship), 'My Fellowship', '/groups.html')
+       + section(ws.filter(w => w.entity && w.entity.type === 'group' && !w.entity.fellowship), 'My Group', '/groups.html');
 }
 
 function injectWorkspaceStyles() {

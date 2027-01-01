@@ -23,7 +23,7 @@
 // their owner (AHRM-05 belongs to PDBP, Edu-05 to Sch), so prefix-matching
 // would invent relationships that do not exist.
 const db = require('./db');
-const { ownFigure } = require('./derivedKpi');
+const { ownFigure, keptApart } = require('./derivedKpi');
 
 // Units that can be added up. A count or an amount totals honestly; a
 // percentage or a date never does — four groups at 40% is not 160%.
@@ -58,7 +58,8 @@ function entityName(type, id) {
 //
 //   own          — what the parent itself reported (its own work)
 //   contributions— one row per participating group
-//   total        — own + contributions, for addable units only
+//   total        — own + contributions, for addable units only. A contribution
+//                  marked `apart` is shown but not added (derivedKpi keptApart)
 //   valueFor(q, i) is per-quarter, so reports can show the year to date.
 function rollupForGoal(goal, { year, quarter, allGoals, allEntries, cache } = {}) {
   const fam = familyOf(goal, allGoals);
@@ -94,8 +95,8 @@ function rollupForGoal(goal, { year, quarter, allGoals, allEntries, cache } = {}
     const summable = isSummable(k.unit);
     const per = q => {
       const own = numOf(valueOf(goal.id, q, i));
-      const contributions = participants.map(p => ({ ...p, value: numOf(valueOf(p.goalId, q, i)) }));
-      const given = [own, ...contributions.map(c => c.value)].filter(v => v !== null);
+      const contributions = participants.map(p => ({ ...p, value: numOf(valueOf(p.goalId, q, i)), ...(keptApart(byId[p.goalId], i) ? { apart: true } : {}) }));
+      const given = [own, ...contributions.filter(c => !c.apart).map(c => c.value)].filter(v => v !== null);
       return {
         own,
         contributions,

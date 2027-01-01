@@ -1,6 +1,6 @@
 {
   "name": "aotc-track",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "released": "2027-01-01",
   "description": "AOTC Track — PCG Adabraka Official Town Congregation quarterly planning, attendance and reporting system. Built on the Smart DeonTech mainframe.",
   "main": "server.js",

@@ -245,6 +245,11 @@ if (require.main === module) {
     if (changed && changed.length) console.log(`SMS senders: messages.sms removed from ${changed.length} account(s).`);
   } catch (e) { console.error('messages-sms removal failed (non-fatal):', e.message); }
 
+  // One-time (Jan 2027): Junior Youth is a fellowship, not a generational group.
+  try {
+    if (require('./utils/migrations/juniorYouthFellowship2027').run()) console.log('Groups: Junior Youth is now a fellowship.');
+  } catch (e) { console.error('junior-youth migration failed (non-fatal):', e.message); }
+
   app.listen(PORT, () => {
     const { zone } = require('./utils/dates').assertTimezone(() => {});
     console.log(`AOTC Track running on http://localhost:${PORT} (timezone ${zone})`);

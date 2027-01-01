@@ -368,7 +368,7 @@ async function openShared(goalId) {
     <div style="border:1px solid var(--rule); border-radius:8px; padding:10px 12px; margin-bottom:8px;">
       <div style="display:flex; gap:8px; align-items:baseline; flex-wrap:wrap;">
         <b>${esc(p.name)}</b>
-        ${p.values.map((v, i) => v === null ? '' : `<span class="badge badge-info">${esc(r.kpis[i].description)}: ${esc(sharedVal(v, r.kpis[i]))}</span>`).join('')}
+        ${p.values.map((v, i) => v === null ? '' : `<span class="badge badge-info">${esc(r.kpis[i].description)}: ${esc(sharedVal(v, r.kpis[i]))}${(p.apart || [])[i] ? ' (on Sundays, not in the total)' : ''}</span>`).join('')}
         ${p.submitted ? '<span class="badge badge-done">quarter submitted</span>' : '<span class="badge badge-attention">not submitted yet</span>'}
       </div>
       ${p.activities.length ? `<table style="margin-top:8px;">

@@ -61,7 +61,7 @@ function assemble({ year, quarter, entityType, entityId }) {
         shared: rk ? {
           summable: rk.summable,
           own: F.own(g, i, quarter),
-          contributions: (rk.current ? rk.current.contributions : []).filter(c => c.value !== null)
+          contributions: (rk.current ? rk.current.contributions : []).filter(c => c.value !== null && !c.apart)
             .map(c => ({ name: c.name, ownerCode: c.ownerCode, value: c.value })),
         } : null,
       });
@@ -144,7 +144,7 @@ function assemble({ year, quarter, entityType, entityId }) {
   return {
     year, quarter, ordinal: ordinal(quarter), entityType, entityId,
     entity: { code, name: entity.name, type: entityType, signatories: entity.signatories || {} },
-    isCommittee,
+    isCommittee, fellowship: entityType === 'group' && require('./fellowships').isFellowship(entity),
     harvest, narrative, members, kpiTable, goalSections, generalActivities, meetings, meetingSummary, submission,
   };
 }

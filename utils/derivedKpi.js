@@ -21,6 +21,7 @@
 const db = require('./db');
 const { sortGroups } = require('./groupOrder');
 const { averageFilter } = require('./serviceDays');
+const { sundaySection, sundayRows } = require('./fellowships');
 
 // A KPI literally called "Average Attendance" - CLN-01 and CLN-02 both have
 // one, so the goal CODE is what tells them apart. "Bible Study LEADERS" must
@@ -77,6 +78,16 @@ function statsFor(entityType, entityId, year, quarter) {
     year: summarise(gaMap(gaRows)),
     quarter: summarise(gaMap(gaRows.filter(r => Number(r.quarter) === quarter))),
   };
+  const entCode = entityCodeFor(entityType, entityId);
+  // Junior Youth: its attendance is its part of the Sunday attendance.
+  if (entityType === 'group' && sundaySection(entCode)) {
+    const rows = sundayRows(entCode, year);
+    Object.assign(groupAttendance, {
+      source: 'sunday',
+      year: summarise(rows),
+      quarter: summarise(rows.filter(r => r.quarter === quarter)),
+    });
+  }
 
   // The congregation-level CLN-02 figure is NOT the one above.
   //
@@ -103,7 +114,6 @@ function statsFor(entityType, entityId, year, quarter) {
   // A group secretary is excluded for the other reason: one group has no
   // business reading another's numbers. Same line as /attendance/days.
   // The route had the entity's goals to hand; here we ask for them.
-  const entCode = entityCodeFor(entityType, entityId);
   const ownsGroupAttendanceKpi = !!db.findOne('goals',
     g => Number(g.year) === year && g.code === 'CLN-02' && g.ownerCode === entCode);
   if (entityType !== 'group' && ownsGroupAttendanceKpi) {
@@ -111,6 +121,8 @@ function statsFor(entityType, entityId, year, quarter) {
     const shareCodes = new Set(shared.filter(g => g.ownerType === 'group').map(g => g.ownerCode));
     const perGroup = sortGroups(db.findAll('groups'))
       .filter(grp => !shareCodes.size || shareCodes.has(grp.code))
+      // Junior Youth's Sundays are already in CLN-01 (see utils/goalRollup.js).
+      .filter(grp => !sundaySection(grp.code))
       .map(grp => {
         const mine = gaRows.filter(r => Number(r.entityId) === Number(grp.id));
         return {
@@ -215,4 +227,13 @@ function ownerOf(goal) {
   return rec ? { entityType: goal.ownerType, entityId: rec.id } : null;
 }
 
-module.exports = { statsFor, statsCached, derivedKpiValue, automaticKpi, ownFigure, ownerOf, isBibleWorship, isAvgAttendance };
+// A Sunday fellowship's "Average Attendance" is its own figure, for its own
+// reports. It is not added to the groups' total that Church Life and Nurture
+// reports for CLN-02: that goal is YPG, YAF, WF and MF (the District's wording
+// and target), and the same young people are already counted in CLN-01.
+function keptApart(goal, kpiIndex) {
+  return !!goal && goal.ownerType === 'group' && goal.code === 'CLN-02' && !!sundaySection(goal.ownerCode)
+    && isAvgAttendance((goal.kpis || [])[kpiIndex]);
+}
+
+module.exports = { keptApart, statsFor, statsCached, derivedKpiValue, automaticKpi, ownFigure, ownerOf, isBibleWorship, isAvgAttendance };

@@ -129,7 +129,7 @@
       const opts = ['<option value="">None (congregation-wide)</option>',
         '<option value="session:0">The Session (court)</option>']
         .concat(COMS.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`))
-        .concat(GRPS.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`)).join('');
+        .concat(GRPS.map(g => `<option value="group:${g.id}">${bodyKind(g)} — ${esc(g.name)}</option>`)).join('');
       document.querySelectorAll('.entitySelect').forEach(sel => sel.innerHTML = opts);
       fillRoleFilter();
       render();

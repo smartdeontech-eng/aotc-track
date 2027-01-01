@@ -269,7 +269,7 @@ router.post('/groups', ...structureManage, (req, res) => {
   if (c) return res.status(409).json({ error: c });
   const rec = db.insert('groups', {
     code: String(code).trim(), name: String(name).trim(),
-    type: type === 'generational' ? 'generational' : 'non-generational',
+    type: ['generational', 'fellowship'].includes(type) ? type : 'non-generational',
     meetingDay: req.body.meetingDay || '', signatories: req.body.signatories || {}, active: true,
   });
   logActivity({ ...actor(req), action: 'Created group', entityType: 'group', entityId: rec.id, entityLabel: rec.name });
@@ -604,6 +604,7 @@ router.get('/goals/:id/rollup', requireAuth, (req, res) => {
         };
       }),
       values: roll.kpis.map(k => (k.current.contributions.find(c => c.goalId === p.goalId) || {}).value ?? null),
+      apart: roll.kpis.map(k => !!(k.current.contributions.find(c => c.goalId === p.goalId) || {}).apart),
     };
   });
 

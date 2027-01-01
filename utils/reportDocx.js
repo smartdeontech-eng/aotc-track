@@ -210,7 +210,7 @@ function buildReport(data, kind /* 'quarterly' */) {
 
   // ---- Table 2.x per goal ----
   children.push(p('', { after: 160 }));
-  children.push(heading(`Table 2 – ${isCom ? 'Committee' : 'Group'} Quarterly Performance`));
+  children.push(heading(`Table 2 – ${isCom ? 'Committee' : data.fellowship ? 'Fellowship' : 'Group'} Quarterly Performance`));
   let idx = 0;
   const actHeader = () => new TableRow({ children: [
     cell('No', { bold: true, shade: true, width: 5 }),

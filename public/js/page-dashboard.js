@@ -450,6 +450,7 @@
       tile({ i: 7, label: `${rpName} report`, href: '/entry.html', value: thisQ && thisQ.submitted ? 'Submitted' : 'Not yet', detail: (rpAnnual ? `Annual report: ${an.report && an.report.annual ? 'submitted' : 'not yet'}<br>` : '') + subs.map(x => `Q${x.quarter} ${x.submitted ? '✓' : '—'}`).join(' · ') }),
     ].join('');
     const kp = an.kpiProgress || [];
+    const onSundays = !!an.onSundays; // Junior Youth
     $('hmAnalytics').innerHTML = `
       <div class="hm-low">
         <section class="hm-card rise" style="--i:8">
@@ -461,8 +462,8 @@
           <div class="hm-goals"><table><tbody>${(goals || []).slice(0, 6).map(g => `<tr><td class="mono">${esc(g.code)}</td><td>${esc(g.description.length > 70 ? g.description.slice(0, 70) + '…' : g.description)}</td></tr>`).join('') || '<tr><td class="sub">No goals yet.</td></tr>'}</tbody></table></div>
         </section>
       </div>
-      ${trend.length ? `<div class="hm-full"><section class="hm-card rise" style="--i:9"><header><h3>Meeting attendance</h3><span class="sub">last ${trend.length} meeting${trend.length === 1 ? '' : 's'}</span></header><div class="hm-chart"><div id="hmEntChart"></div></div></section></div>` : ''}`;
-    if ($('hmEntChart')) $('hmEntChart').innerHTML = bars(trend, { width: $('hmEntChart').clientWidth, green: true, aria: 'Meeting attendance' });
+      ${trend.length ? `<div class="hm-full"><section class="hm-card rise" style="--i:9"><header><h3>${onSundays ? 'Sunday attendance' : 'Meeting attendance'}</h3><span class="sub">last ${trend.length} ${onSundays ? 'Sunday' : 'meeting'}${trend.length === 1 ? '' : 's'}</span></header><div class="hm-chart"><div id="hmEntChart"></div></div></section></div>` : ''}`;
+    if ($('hmEntChart')) $('hmEntChart').innerHTML = bars(trend, { width: $('hmEntChart').clientWidth, green: true, aria: onSundays ? 'Sunday attendance' : 'Meeting attendance' });
   }
 
   // ---- go ----------------------------------------------------------------------

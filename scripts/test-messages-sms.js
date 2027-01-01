@@ -134,6 +134,7 @@ const MEMBERS = [
     const dom = new JSDOM(html, { url: 'http://localhost/' + file, runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
     w.api = async (p, o) => { if (routes.__post && o && o.method === 'POST') return routes.__post(p, o.body); const k = Object.keys(routes).find(x => p.startsWith(x)); if (!k) throw Object.assign(new Error('no route ' + p), { status: 404 }); return JSON.parse(JSON.stringify(routes[k])); };
+    w.bodyKind = g => (g && g.type === 'fellowship' ? 'Fellowship' : 'Group');
     w.esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     w.toast = (m) => { w.lastToast = m; }; w.confirmDialog = async () => true;
     w.isElevated = u => ['admin', 'localadmin'].includes(u.role);

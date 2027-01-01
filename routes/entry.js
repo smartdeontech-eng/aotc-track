@@ -13,6 +13,7 @@ const { notifyUser, notifyApprovers } = require('../utils/approvalNotify');
 const { sortGroups } = require('../utils/groupOrder');
 const { posterSvg } = require('../utils/submissionPoster');
 const { statsFor, automaticKpi } = require('../utils/derivedKpi');
+const { isFellowship } = require('../utils/fellowships');
 const { periodFrom, periodError, pickSubmission, submissionRow, conferenceRow, conferenceStatus } = require('../utils/reportPeriod');
 const { resolveWindow } = require('../utils/unlockKinds');
 
@@ -399,6 +400,7 @@ function buildBoard(year, quarter) {
     const reopened = unlocked || !!(sub && sub.reopenedUntil && new Date(sub.reopenedUntil) > now);
     return {
       entityType: type, entityId: e.id, code: e.code || null, name: e.name,
+      ...(type === 'group' && isFellowship(e) ? { fellowship: true } : {}),
       status: !sub ? 'outstanding' : (reopened ? 'reopened' : 'submitted'),
       // 'unlocked' has no expiry, so the page says "open" rather than a date.
       openEnded: unlocked,

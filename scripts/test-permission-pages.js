@@ -14,6 +14,7 @@ function page(file, script, user, routes) {
   const dom = new JSDOM(html, { url: 'http://localhost/' + file, runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   w.api = async (p) => { const k = Object.keys(routes).find(r => p.startsWith(r)); if (!k) throw Object.assign(new Error('no route ' + p), { status: 404 }); return JSON.parse(JSON.stringify(routes[k])); };
+  w.bodyKind = g => (g && g.type === 'fellowship' ? 'Fellowship' : 'Group');
   w.esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   w.toast = () => {}; w.confirmDialog = async () => true; w.promptDialog = async () => ''; w.infoDialog = async () => {};
   w.isElevated = u => ['admin', 'localadmin'].includes(u.role);

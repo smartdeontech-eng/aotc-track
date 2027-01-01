@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const QRCode = require('qrcode');
 const db = require('../utils/db');
+const { markEntity } = require('../utils/fellowships');
 const totp = require('../utils/totp');
 const { validatePassword } = require('../utils/passwordPolicy');
 const {
@@ -566,11 +567,11 @@ router.get('/me', requireAuth, (req, res) => {
     && n.kind !== 'message' && !String(n.url || '').startsWith('/messages.html?c='))
     .forEach(n => { unread[Number(n.userId)] = (unread[Number(n.userId)] || 0) + 1; });
   const workspaces = group.length > 1
-    ? group.map(u => ({ id: u.id, role: u.role, entity: u.entity || null, active: u.id === fresh.id, unread: unread[Number(u.id)] || 0 }))
+    ? group.map(u => ({ id: u.id, role: u.role, entity: markEntity(u.entity), active: u.id === fresh.id, unread: unread[Number(u.id)] || 0 }))
     : [];
   res.json({
     id: fresh.id, name: fresh.name, email: login.email, role: fresh.role,
-    entity: fresh.entity || null, // committee/group scope — drives nav + workspace
+    entity: markEntity(fresh.entity), // committee/group scope — drives nav + workspace
     workspaces, // [] unless this person has 2+ linked committee/group workspaces
     // Piggybacked here so the shell can badge the bell without an extra
     // round-trip on every page load.

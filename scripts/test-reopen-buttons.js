@@ -72,6 +72,7 @@ head('The button itself (app.js)');
     };
     const renderAs = async user => {
       mw.me = user;
+      mw.bodyKind = g => (g && g.type === 'fellowship' ? 'Fellowship' : 'Group');
       mw.esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
       mw.isElevated = u => ['admin', 'localadmin'].includes(u.role);
       mw.toast = () => {}; mw.confirmDialog = async () => true;

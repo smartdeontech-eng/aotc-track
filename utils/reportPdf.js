@@ -219,7 +219,7 @@ function buildPdfReport(data) {
       ...r.quarters.map(q => fmtVal(q, r.unit, r.target)),
     ]));
 
-    sectionHeading(doc, `Table 2 – ${isCom ? 'Committee' : 'Group'} Quarterly Performance`);
+    sectionHeading(doc, `Table 2 – ${isCom ? 'Committee' : data.fellowship ? 'Fellowship' : 'Group'} Quarterly Performance`);
     const actCols = [
       { label: 'No', width: 24 }, { label: 'Strategies/Activities', width: 175 },
       { label: 'Targets Performance', width: 101 }, { label: 'Actual Performance', width: 101 }, { label: 'Remarks', width: 102 },

@@ -123,7 +123,7 @@ function populateEntityPicker() {
   const sel = document.getElementById('mEntity');
   if (!sel) return;
   sel.innerHTML = committees.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`)
-    .concat(groups.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`)).join('');
+    .concat(groups.map(g => `<option value="group:${g.id}">${bodyKind(g)} — ${esc(g.name)}</option>`)).join('');
   if (currentEntity) sel.value = `${currentEntity.type}:${currentEntity.id}`;
 }
 function isCongregationScope() {
@@ -401,7 +401,7 @@ async function openAttendance(id) {
   // "Save to Members" entity options: for a committee/group meeting default to
   // that entity; for a congregation meeting the recorder picks the entity.
   const opts = committees.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`)
-    .concat(groups.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`)).join('');
+    .concat(groups.map(g => `<option value="group:${g.id}">${bodyKind(g)} — ${esc(g.name)}</option>`)).join('');
   const gsel = document.getElementById('aGuestEntity');
   if (opts) {
     gsel.innerHTML = opts;
@@ -659,7 +659,7 @@ document.getElementById('mMode').onchange = e => {
 function populateAudienceEntities() {
   const box = document.getElementById('audienceEntitiesList');
   const items = committees.map(c => ({ v: `committee:${c.id}`, label: `Committee — ${c.name}` }))
-    .concat(groups.map(g => ({ v: `group:${g.id}`, label: `Group — ${g.name}` })));
+    .concat(groups.map(g => ({ v: `group:${g.id}`, label: `${bodyKind(g)} — ${g.name}` })));
   box.innerHTML = items.map(it =>
     `<label class="sub" style="display:flex; align-items:center; gap:8px; padding:3px 0; cursor:pointer;">
        <input type="checkbox" value="${it.v}" style="width:auto; margin:0;"> ${esc(it.label)}</label>`).join('')
@@ -894,7 +894,7 @@ requireAuthAndRenderShell().then(async u => {
     // to sort first. Narrowing is then a deliberate choice.
     filter.innerHTML = '<option value="all">All committees &amp; groups</option>' +
       committees.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`)
-        .concat(groups.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`)).join('');
+        .concat(groups.map(g => `<option value="group:${g.id}">${bodyKind(g)} — ${esc(g.name)}</option>`)).join('');
     currentEntity = null;
     filter.value = 'all';
     filter.onchange = e => {

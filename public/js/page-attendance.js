@@ -868,7 +868,7 @@ requireAuthAndRenderShell().then(async u => {
     if (!myAccess.sections.length) {
       document.getElementById('groupCard').style.display = '';
       document.getElementById('groupCard').innerHTML = `<div class="section-title"><h3>${esc(window.myEntity.name)}</h3></div>
-        <p class="sub">Your Sunday attendance is entered by your section recorder on the Sunday grid. If that should be you, ask an admin to add the "${window.myEntity.code === 'CS' ? "Children's Service" : 'JY'} recorder" permission to your account. Executive meetings are still scheduled and recorded on the Meetings page.</p>`;
+        <p class="sub">Your Sunday attendance is entered by your section recorder on the Sunday grid. If that should be you, ask an admin to add the "${window.myEntity.code === 'CS' ? "Children's Service" : 'JY'} recorder" permission to your account.${window.myEntity.code === 'JY' ? ' The Sunday figures go into your quarterly and annual reports by themselves.' : ''} Executive meetings are still scheduled and recorded on the Meetings page.</p>`;
     }
   } else if (isGroup) {
     canRecordGroups = true;

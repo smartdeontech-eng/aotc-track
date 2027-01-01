@@ -49,7 +49,7 @@ others, so any chat must be able to stop at any moment and another carry on from
 6. **No church records** in `aotc-track-work/`, nor in any copy sent off the Mac: no `data/`, `backups/`, uploads,
    minutes, marriage or document files, or `.env`.
 
-Last updated: **1 Jan 2027** (0.5.5: a tapped notification opens after signing in; Back returns to where you were; built, not deployed). Before that, **30 Dec 2026** (0.5.4: Reports section, annual report handed in, District report, committed by the user as `1fac005`, 0.5.3 with it; 0.5.3: pull down to refresh, built, not deployed; 0.5.2: the phone's bottom menu, committed and pushed by the user; 0.5.1: loading sign, live; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **1 Jan 2027** (0.5.6: Junior Youth is a fellowship and its Sunday attendance feeds its reports, built, not deployed; 0.5.5: a tapped notification opens after signing in; Back returns to where you were; committed and pushed by the user, `25b2a8a`). Before that, **30 Dec 2026** (0.5.4: Reports section, annual report handed in, District report, committed by the user as `1fac005`, 0.5.3 with it; 0.5.3: pull down to refresh, built, not deployed; 0.5.2: the phone's bottom menu, committed and pushed by the user; 0.5.1: loading sign, live; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -269,6 +269,23 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 1 Jan 2027 — 0.5.6: Junior Youth is a fellowship
+
+- The user: Junior Youth is a fellowship, not a group; its attendance is the one recorded on Sunday, and it must reach its
+  quarterly and annual reports. Where an attendance goal applies to it, the average comes from the data already in the app.
+- **Cause:** JY's "Average Attendance" (its copy of CLN-02) was worked out from `group_attendance`, which JY may not fill in
+  (it meets within the Sunday service), so it was always blank.
+- `utils/fellowships.js`: for code JY, one row per Sunday from `service_attendance.counts.jy`: members in person and online, both
+  services added together. Leaders are adults, as elsewhere. Days with nobody entered, Christmas Day and the like are left
+  out. `derivedKpi.statsFor` uses it, so Quarterly Entry, the quarterly report, the annual report and Home agree. A quarter
+  with no Sundays recorded keeps what was typed.
+- **Kept apart:** JY is not added to CLN's CLN-02 total (`keptApart`, `goalRollup`, `apart: true` on the contribution): that
+  goal is YPG, YAF, WF and MF by the District's wording and target, and JY is already in CLN-01.
+- It still lives in the `groups` collection with entityType `group`; `type: 'fellowship'` (set once by
+  `migrations/juniorYouthFellowship2027`) and `entity.fellowship` from `/auth/me` only change what it is called.
+  Children's Service is in the same position (its CLN-02 average is blank); not changed, offered to the user.
+- Tests: `test-junior-youth` 13/13; the other suites give the same results as 0.5.5; PDF, Word and the pages read with invented data.
 
 ### Built 1 Jan 2027 — 0.5.5: back to where you were; a tapped notification opens after signing in
 
@@ -1504,7 +1521,10 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 ## 9. Outstanding
 
-### 0.5.5 back to where you were; notifications after signing in — built, not deployed (1 Jan 2027)
+### 0.5.6 Junior Youth is a fellowship — built, not deployed (1 Jan 2027)
+After the release: About shows 0.5.6; open Junior Youth in Quarterly Entry, Q4 2026, and check the average against the Sundays.
+
+### 0.5.5 back to where you were; notifications after signing in — committed and pushed by the user (1 Jan 2027, `25b2a8a`)
 To try on the iPhone after release: tap a notification while signed out; open one from Notifications and go back.
 
 ### 0.5.4 Reports section, annual report, District report — committed by the user (30 Dec 2026, `1fac005`)

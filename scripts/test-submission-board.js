@@ -66,6 +66,7 @@ const server=app.listen(0, async () => {
   const w=dom.window;
   w.api=async p=>{const r=await fetch(base+'/api'+p); const d=await r.json().catch(()=>null);
     if(!r.ok){const e=new Error((d&&d.error)||'err');e.status=r.status;throw e;} return d;};
+  w.bodyKind = g => (g && g.type === 'fellowship' ? 'Fellowship' : 'Group');
   w.esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   w.isElevated=u=>['admin','localadmin'].includes(u.role);
   w.me=CLERK; w.quarter=2;

@@ -61,7 +61,7 @@ function roleOptsHtml() {
 function entityOptsHtml() {
   return '<option value="">None (congregation-wide)</option>'
     + COMS.map(c => `<option value="committee:${c.id}">Committee — ${esc(c.name)}</option>`).join('')
-    + GRPS.map(g => `<option value="group:${g.id}">Group — ${esc(g.name)}</option>`).join('');
+    + GRPS.map(g => `<option value="group:${g.id}">${bodyKind(g)} — ${esc(g.name)}</option>`).join('');
 }
 function positionOptsHtml() {
   return '<option value="">— position —</option>' + POSITION_OPTIONS.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('') + '<option value="__other">Other…</option>';
