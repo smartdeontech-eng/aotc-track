@@ -32,9 +32,22 @@ function assembleConference({ year, entityType, entityId }) {
   if (harvest) HP.addKpiRow(kpiTable, goals, harvest.kpi);
 
   // Auto: reporting deadlines met? (submission by 5th of month after quarter)
+  // The church began using the app around the third quarter of 2026, so the first
+  // two came in afterwards. For those two a report that is here counts as
+  // submitted, with nothing said about on time or late (the user, 1 Jan 2027).
+  // "Here": sent in at some time, or something of it written or entered.
+  const reportIsHere = q => {
+    const mine = r => Number(r.year) === year && Number(r.quarter) === q;
+    const filled = v => v !== null && v !== undefined && String(v).trim() !== '';
+    const ids = new Set(goals.map(g => g.id));
+    return !!db.findOne('submissions', s => mine(s) && s.entityType === entityType && Number(s.entityId) === entityId)
+      || !!db.findOne('narratives', n => mine(n) && n.entityType === entityType && Number(n.entityId) === entityId && ['preamble', 'financial', 'achievements', 'challenges', 'recommendations'].some(k => filled(n[k])))
+      || !!db.findOne('kpi_entries', e => mine(e) && ids.has(e.goalId) && (e.values || []).some(filled));
+  };
   const deadlines = [1, 2, 3, 4].map(q => {
     const sub = db.findOne('submissions', s => s.year === year && s.quarter === q && s.entityType === entityType && Number(s.entityId) === entityId && s.status === 'submitted');
     const due = new Date(year, q * 3, 5);
+    if (year === 2026 && q <= 2) return { quarter: q, submitted: reportIsHere(q), beforeApp: true, onTime: null, submittedAt: sub ? sub.submittedAt : null };
     return {
       quarter: q,
       submitted: !!sub,
@@ -47,6 +60,7 @@ function assembleConference({ year, entityType, entityId }) {
     ? [1, 2, 3, 4].map(q => {
         const d = deadlines[q - 1];
         if (!d.submitted) return `Q${q}: not submitted`;
+        if (d.beforeApp) return `Q${q}: submitted`;
         return `Q${q}: submitted ${d.onTime ? 'on time' : 'late'}`;
       }).join('; ') + '.'
     : 'No quarterly submissions were recorded in the system for the year.';

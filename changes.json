@@ -1,5 +1,9 @@
 [
   [
+    "0.5.7",
+    "In the annual report for the Congregational Conference, Meeting Reporting Deadlines now says \"submitted\" for the first and second quarters of 2026 when the report is in the app, because the church began using the app later in the year. From the third quarter it still says on time or late."
+  ],
+  [
     "0.5.6",
     "Junior Youth is a fellowship. It is shown as a fellowship, not a group, and its attendance is the Junior Youth part of the Sunday attendance. Its Average Attendance now fills in by itself in Quarterly Entry, in its quarterly report and in its annual report, for every quarter whose Sundays are recorded. Nothing has to be typed or recorded twice. Church Life and Nurture's total for the group meetings leaves Junior Youth out, because those young people are already in the Sunday attendance figure."
   ],

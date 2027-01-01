@@ -214,7 +214,8 @@ function seed() {
   const thisYear = new Date().getFullYear() === 2026;
   if (thisYear) ok(home.kpiProgress.find(k => k.kpi === 'Average class size').ytd === 20, 'an average is averaged (20), not added up (40)');
   else ok(RF.yearFigure(kpi('Average class size', 'No.', 20), [10, 30]) === 20, 'an average is averaged (20), not added up (40)');
-  const nowQ = { year: new Date().getFullYear(), quarter: Math.floor(new Date().getMonth() / 3) + 1, entityType: 'committee', entityId: 1, status: 'submitted' };
+  const nowQ = { ...RF.reportPeriod(new Date(), [2025, 2026], 2026), // Home stays on a quarter until its deadline
+    entityType: 'committee', entityId: 1, status: 'submitted' };
   const homeBoard = async extra => { db.writeAll('submissions', [{ id: 1, ...nowQ, ...extra }]); const b = (await call(1, 'GET', '/analytics/dashboard')).b.board.find(x => x.code === 'ME').submitted; db.writeAll('submissions', []); return b; };
   ok(await homeBoard({}) === true && await homeBoard({ reopenedUntil: new Date(Date.now() + 1e6).toISOString() }) === false, 'a reopened quarter is not counted as in');
   const pm = assemble({ year: 2026, quarter: 1, entityType: 'group', entityId: 2 }).meetingSummary.perMember;

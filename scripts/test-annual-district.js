@@ -89,6 +89,22 @@ async function main() {
   b = (await call(3, 'GET', '/entry/submission-board?year=2026&quarter=3')).b;
   ok(b.annualSubmitted === undefined || b.annualSubmitted === null, 'no annual report in the third quarter', b.annualSubmitted);
 
+  head('Meeting reporting deadlines in the Conference report');
+  const line = (id, year = 2026) => require('../utils/conferenceData').assembleConference({ year, entityType: 'committee', entityId: id }).deadlineText;
+  const keptSubs = db.findAll('submissions'), keptKpis = db.findAll('kpi_entries');
+  const sent = (q, at, more) => ({ year: 2026, quarter: q, entityType: 'committee', entityId: 1, status: 'submitted', submittedAt: at, ...more });
+  db.writeAll('kpi_entries', []);
+  db.writeAll('submissions', [sent(1, '2026-09-20T10:00:00Z'), sent(2, '2026-09-20T10:00:00Z', { status: 'reopened' }), sent(3, '2026-10-20T10:00:00Z')].map((x, i) => ({ id: i + 1, ...x })));
+  ok(line(1) === 'Q1: submitted; Q2: submitted; Q3: submitted late; Q4: not submitted.', 'Q1 and Q2 2026 sent in months later are simply submitted; Q3 is still late', line(1));
+  db.writeAll('submissions', [{ id: 1, ...sent(3, '2026-10-04T10:00:00Z') }]);
+  ok(line(1) === 'Q1: not submitted; Q2: not submitted; Q3: submitted on time; Q4: not submitted.', 'one that is not in the app is not submitted', line(1));
+  const mineGoal = db.findOne('goals', g => g.ownerCode === 'ME').id;
+  db.writeAll('kpi_entries', [{ id: 1, year: 2026, quarter: 1, goalId: mineGoal, values: [0] }, { id: 2, year: 2026, quarter: 2, goalId: mineGoal, values: [null, ''] }, { id: 3, year: 2026, quarter: 4, goalId: mineGoal, values: [3] }]);
+  ok(/Q1: submitted; Q2: not submitted;.*Q4: not submitted/.test(line(1)), 'figures entered count for Q1 and Q2 only, empty boxes do not', line(1));
+  db.writeAll('submissions', [{ id: 1, ...sent(1, '2027-09-20T10:00:00Z', { year: 2027 }) }]);
+  ok(line(1, 2027).startsWith('Q1: submitted late'), 'later years keep the deadline', line(1, 2027));
+  db.writeAll('submissions', keptSubs); db.writeAll('kpi_entries', keptKpis);
+
   head('Reopening it');
   ok((await call(6, 'POST', '/reports/conference/reopen', { year: 2026, entityType: 'committee', entityId: 1, reason: 'x' })).s === 403, 'not by the committee itself');
   ok((await call(3, 'POST', '/reports/conference/reopen', { year: 2026, entityType: 'committee', entityId: 1 })).s === 400, 'a reason is asked for');

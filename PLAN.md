@@ -15,9 +15,13 @@ This file is what is to be done. Read both before starting; update both after ea
       `node scripts/check-version.js`; `git add -A && git commit -m "0.4.56: harvest schedule and analysis"`; `git push`; `deploy/push.sh`.
 - [ ] 8. After release: the Harvest Committee enters the real dates and targets, 2026 and 2027.
 
-## Done, waiting for the user to release: 0.5.6 (1 Jan 2027)
+## Done, waiting for the user to release: 0.5.7 (1 Jan 2027)
+- [x] Q1 and Q2 2026 count as submitted in the Conference report's reporting deadlines (HANDOVER §6).
+- [ ] The user releases it.
+
+## Committed by the user: 0.5.6 (1 Jan 2027, `cb8c4f9`)
 - [x] Junior Youth is a fellowship; its Sunday attendance feeds its quarterly and annual reports (HANDOVER §6).
-- [ ] The user releases it and checks the Q4 2026 average, before the 5 January reports.
+- [ ] The user checks the Q4 2026 average, before the 5 January reports.
 
 ## Committed by the user: 0.5.5 (1 Jan 2027, `25b2a8a`)
 - [x] A tapped notification opens after signing in; Back returns to where you were, as you left it (HANDOVER §6).
