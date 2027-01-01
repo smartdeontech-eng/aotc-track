@@ -119,6 +119,7 @@
       doc = d.doc; roster = d.roster; mayEdit = d.canEdit;
       offices = d.offices || [];
       onDuty = d.onDuty || { names: [], label: '', hasRoster: false };
+      pageView.opened(doc.id);
       $('listView').style.display = 'none';
       $('detail').style.display = '';
       $('backBtn').style.display = '';
@@ -141,7 +142,7 @@
       $('headSub').textContent = 'Schedule a meeting, take the roll, then write the minutes';
       load();
     }
-    $('backBtn').addEventListener('click', back);
+    $('backBtn').addEventListener('click', () => pageView.leave());
 
     document.querySelectorAll('.mtab').forEach(b => b.addEventListener('click', () => {
       document.querySelectorAll('.mtab').forEach(x => x.classList.toggle('active', x === b));
@@ -662,5 +663,6 @@
       me = await requireAuthAndRenderShell('/session-meetings.html');
       if (!me) return;
       await Promise.all([loadVenues(), loadNoticeSettings()]);
+      pageView.register({ open: open_, close: back, current: () => (doc ? doc.id : null) });
       load();
     })();

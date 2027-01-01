@@ -15,13 +15,17 @@ This file is what is to be done. Read both before starting; update both after ea
       `node scripts/check-version.js`; `git add -A && git commit -m "0.4.56: harvest schedule and analysis"`; `git push`; `deploy/push.sh`.
 - [ ] 8. After release: the Harvest Committee enters the real dates and targets, 2026 and 2027.
 
-## Done, waiting for the user to release: 0.5.4 (30 Dec 2026)
+## Done, waiting for the user to release: 0.5.5 (1 Jan 2027)
+- [x] A tapped notification opens after signing in; Back returns to where you were, as you left it (HANDOVER §6).
+- [ ] The user releases it and tries it on the iPhone.
+
+## Committed by the user: 0.5.4, with 0.5.3 (30 Dec 2026, `1fac005`)
 - [x] Reports as its own part of the menu; the annual report handed in; both Q4 reports on Home, Reports and the poster; District report page and Excel (HANDOVER §6).
-- [ ] The user releases it. Then the committees and groups submit their annual reports by 5 January.
+- [ ] The committees and groups submit their annual reports by 5 January.
 
 ## Next: the Session Clerk's annual report for the District (due 11 January 2027)
 - [ ] The user sends one or two past reports.
-- [ ] Map what the app holds for 2026 that it can draw on.
+- [x] Map what the app holds for 2026 that it can draw on (`aotc-track-work/annual-reports/clerk-annual-report-map.md`).
 - [ ] Build it under Reports, as a document to edit.
 
 ## Done, waiting for the user to release: 0.5.3 (30 Dec 2026)

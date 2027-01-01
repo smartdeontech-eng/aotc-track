@@ -137,6 +137,7 @@ const USERS = [U(1, 'Admin', 'admin'), U(8, 'Clerk', 'clerk', { permissions: ['a
   w.api = async (pth, o) => { if (o && o.method === 'POST') { posts.push({ pth, body: o.body }); return { people: 30 }; } const k = Object.keys(routes).sort((a, b) => b.length - a.length).find(x => pth.startsWith(x)); return JSON.parse(JSON.stringify(routes[k])); };
   w.esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   w.toast = m => { w.lastToast = m; }; w.confirmDialog = async () => true; w.promptDialog = async () => 'Too long';
+  w.pageView = { register() {}, opened() {}, leave() {} }; w.aotcTrail = { shelf: { get: () => null, set() {} } };
   w.requireAuthAndRenderShell = async () => ({ id: 8, name: 'Clerk', role: 'clerk' });
   ['sms-text.js', 'page-messages.js', 'page-announcements.js'].forEach(f => w.eval(fs.readFileSync(path.join(root, 'public/js', f), 'utf8')));
   await sleep(80);

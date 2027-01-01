@@ -480,6 +480,7 @@
     $('hmKbd').textContent = mac ? '⌘K' : 'Ctrl K';
     $('hmSearch').onclick = () => { if (window.openCommandPalette) window.openCommandPalette(); };
 
+    const fill = async () => {
     const [s, goals, an, home] = await Promise.all([
       api('/setup/summary').catch(() => null), api('/setup/goals').catch(() => []),
       api('/analytics/dashboard').catch(() => null), api('/home').catch(() => null),
@@ -494,5 +495,8 @@
     if (an && an.scope === 'congregation') paintCongregation(an);
     else if (an && s && s.scope === 'entity') paintEntity(an, s, goalsNow);
     countUp($('hmPulse')); fillBars(document); growBars(document);
+    };
+    window.pageCameBack = fill;   // something may have been done since
+    await fill();
   });
 })();

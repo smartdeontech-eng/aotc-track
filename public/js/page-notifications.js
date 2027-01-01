@@ -13,7 +13,7 @@
 //   - "Mark all read" marks what the current filter shows.
 // Announcements are sent from Messages & Announcements → Announcements.
 let me, inbox = { items: [], unread: 0 }, filter = 'all';
-const expanded = new Set();
+const expanded = new Set(aotcTrail.shelf.get('aotc.nfOpen') || []);
 
 const CATS = [
   { key: 'all', label: 'All' },
@@ -132,6 +132,8 @@ async function load() {
   render();
 }
 
+window.pageCameBack = load;   // what was opened is no longer unread
+
 document.getElementById('nfFilters').addEventListener('click', e => {
   const b = e.target.closest('[data-filter]'); if (!b) return;
   filter = b.dataset.filter;
@@ -140,7 +142,7 @@ document.getElementById('nfFilters').addEventListener('click', e => {
 });
 document.getElementById('notifList').addEventListener('click', async e => {
   const ex = e.target.closest('[data-expand]');
-  if (ex) { e.stopPropagation(); const k = ex.dataset.expand; expanded.has(k) ? expanded.delete(k) : expanded.add(k); render(); return; }
+  if (ex) { e.stopPropagation(); const k = ex.dataset.expand; expanded.has(k) ? expanded.delete(k) : expanded.add(k); aotcTrail.shelf.set('aotc.nfOpen', [...expanded]); render(); return; }
   const row = e.target.closest('.nf-row'); if (!row) return;
   const ids = row.dataset.ids.split(',').map(Number);
   try { await api('/inbox/read', { method: 'POST', body: { ids } }); } catch (err) {}

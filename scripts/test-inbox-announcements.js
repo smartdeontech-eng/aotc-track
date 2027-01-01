@@ -104,6 +104,7 @@ const USERS = [U(1, 'Admin', 'admin'), U(8, 'Clerk', 'clerk', { permissions: ['a
     w.esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     w.toast = m => { w.lastToast = m; }; w.confirmDialog = async () => true;
     w.isElevated = u => ['admin', 'localadmin'].includes(u.role);
+    w.pageView = { register() {}, opened() {}, leave() {} }; w.aotcTrail = { shelf: { get: () => null, set() {} } };
     w.requireAuthAndRenderShell = async () => user;
     scripts.forEach(f => w.eval(fs.readFileSync(path.join(root, 'public/js', f), 'utf8')));
     return w;

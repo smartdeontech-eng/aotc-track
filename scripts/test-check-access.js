@@ -198,7 +198,7 @@ const cookie = id => 'token=' + jwt.sign({ id, sv: (db.findById('users', id) || 
   ok(neither(sees('viewer')) && neither(sees('treasurer')), 'those the server turns away do not see them');
 
   head('20  When the server cannot be reached');
-  ok(/if \(e\.status === 401\) window\.location\.href = '\/login\.html'/.test(js) && /Could not reach the server/.test(js) && css.includes('\n.unreachable '), 'only "not signed in" goes to the sign-in page');
+  ok(/if \(e\.status === 401\) goSignIn\(\)/.test(js) && /Could not reach the server/.test(js) && css.includes('\n.unreachable '), 'only "not signed in" goes to the sign-in page');
   ok(/\.main, \.modal \{ overflow-wrap: anywhere; \}/.test(css), 'long words wrap');
 
   console.log(`\n${n - fail}/${n} passed`);

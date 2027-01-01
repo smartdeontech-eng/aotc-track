@@ -669,10 +669,12 @@ async function saveForm(silent) {
   renderEditor();
 }
 
+let caseOpen = false;
 window.openCase = async function (id) {
   current = await api(`/marriage/cases/${id}`);
   document.getElementById('listView').style.display = 'none';
   document.getElementById('editView').style.display = '';
+  caseOpen = true; pageView.opened(id);
   renderEditor();
   window.pageScrollTop(0);
 };
@@ -682,11 +684,15 @@ window.delCase = async function (id) {
   catch (e) { toast(e.message, true); }
 };
 
-document.getElementById('backBtn').onclick = () => {
+async function closeCase() {
+  if (formTouched && !formLocked() && !await confirmDialog('What you typed in this form is not saved. If you leave it now, it is lost.',
+    { title: 'Not saved yet', okText: 'Leave anyway', cancelText: 'Stay here', danger: true })) return;
+  formTouched = false; caseOpen = false;
   document.getElementById('editView').style.display = 'none';
   document.getElementById('listView').style.display = '';
   loadList();
-};
+}
+document.getElementById('backBtn').onclick = () => pageView.leave();
 document.getElementById('saveBtn').onclick = () => saveForm().catch(e => toast(e.message, true));
 document.getElementById('saveBtn2').onclick = () => saveForm().catch(e => toast(e.message, true));
 document.getElementById('pdfBtn').onclick = async () => {
@@ -830,5 +836,6 @@ requireAuthAndRenderShell('/marriage.html').then(u => {
     document.getElementById('listSub').textContent = 'What Session needs: names, dates, approvals and banns';
     document.getElementById('listHead').innerHTML = '<th>Ref</th><th>Couple</th><th>Church wedding</th><th>Traditional marriage</th><th>Stage</th><th></th>';
   }
+  pageView.register({ open: id => window.openCase(id), close: closeCase, current: () => (caseOpen ? current.id : null) });
   loadList().catch(e => { document.getElementById('caseRows').innerHTML = `<tr><td colspan="6" class="sub">${esc(e.message)}</td></tr>`; });
 });

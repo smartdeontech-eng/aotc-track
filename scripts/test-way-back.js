@@ -10,14 +10,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const appSrc = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const user = { id: 1, name: 'Admin', role: 'admin', permissions: [], unreadNotifications: 0 };
 
-async function load(file, referrer) {
+// from: the page before this one, as the app itself keeps it (0.5.5; document.referrer
+// is always empty, because of the security headers, and is not used any more).
+async function load(file, from, search = '') {
   const html = fs.readFileSync(path.join(root, 'public', file), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
-  const opts = { url: 'https://track.pcg-aotc.com/' + file, runScripts: 'outside-only', pretendToBeVisual: true };
-  if (referrer) opts.referrer = referrer;
+  const opts = { url: 'https://track.pcg-aotc.com/' + file + search, runScripts: 'outside-only', pretendToBeVisual: true };
   const dom = new JSDOM(html, opts);
   const w = dom.window;
   // A page reached by tapping a link has the previous page behind it.
-  if (referrer) w.history.pushState(null, '', w.location.href);
+  if (from) { w.history.pushState(null, '', w.location.href); w.sessionStorage.setItem('aotc.trail', JSON.stringify({ pages: [{ url: from, k: 'a' }], cur: 0 })); }
   w.fetch = async (u) => {
     const p = String(u);
     const body = /\/api\/auth\/me/.test(p) ? user : /\/api\/version/.test(p) ? { version: '0.4.45' } : /\/api\/settings/.test(p) ? {} : [];
@@ -36,7 +37,7 @@ async function load(file, referrer) {
   console.log(`${pages.length} pages with the app's menu`);
   const report = [];
   for (const f of pages) {
-    const { w, err } = await load(f, 'https://track.pcg-aotc.com/index.html');
+    const { w, err } = await load(f, '/index.html');
     if (err) { ok(false, `${f}: shell did not render (${err})`); continue; }
     const d = w.document;
     const tab = d.getElementById('tabbar');
@@ -51,14 +52,27 @@ async function load(file, referrer) {
     report.push(`${f.padEnd(26)} tab bar ${hasMore ? '✓' : '✗'}  back ${isHome ? '–' : back ? '✓' : '✗'}  pop-ups ${ovs.length}`);
   }
   // Back goes where you came from; with no app page behind it, Home.
-  let r = await load('diary.html', 'https://track.pcg-aotc.com/index.html');
-  ok(r.w.document.getElementById('pageBackBtn').textContent === '‹ Back', 'opened from Home: says ‹ Back');
+  let r = await load('diary.html', '/index.html');
+  ok(r.w.document.getElementById('pageBackBtn').textContent === '‹ Back to Home', 'opened from Home: says ‹ Back to Home');
+  r = await load('marriage.html', '/notifications.html');
+  ok(r.w.document.getElementById('pageBackBtn').textContent === '‹ Back to Notifications', 'opened from Notifications: says so');
+  ok(r.w.history.state.aotcStep.i === 1 && JSON.parse(r.w.sessionStorage.getItem('aotc.trail')).pages.length === 2, 'the page is a step after it');
+  r.w.history.pushState({ moreSheet: true }, '');
+  ok(r.w.history.state.aotcStep.in === 1 && r.w.eval('pageBackLabel()') === '‹ Back', 'a step inside the page goes back inside the page first');
   r = await load('diary.html', '');
   ok(r.w.document.getElementById('pageBackBtn').textContent === '‹ Home', 'opened from a notification/link: says ‹ Home');
   r.w.document.getElementById('pageBackBtn').click();
   ok(true, 'click does not throw');
-  r = await load('diary.html', 'https://track.pcg-aotc.com/login.html');
-  ok(r.w.document.getElementById('pageBackBtn').textContent === '‹ Home', 'straight after logging in: ‹ Home, never back to the login page');
+  // Signing in (0.5.5): the place asked for is kept, and nothing outside the app is.
+  const at = u => r.w.eval(`pageInApp(${JSON.stringify(u)})`);
+  ok(at('/attendance.html?date=2026-12-27') === '/attendance.html?date=2026-12-27' && at('https://track.pcg-aotc.com/unlocks.html') === '/unlocks.html', 'a page of the app is opened after signing in');
+  ok(['https://evil.example/x.html', '//evil.example/', 'javascript:alert(1)', '/api/auth/logout', '/login.html', '/\\\\evil.example', ''].every(u => at(u) === null || at(u) === '/'), 'anything else is not');
+  const login = fs.readFileSync(path.join(root, 'public/js/page-login.js'), 'utf8');
+  ok((login.match(/afterSignIn\(\)/g) || []).length === 4 && !/location\.href = '\/index/.test(login), 'every way of signing in goes where the person was going');
+  // What is put back when a page is returned to is only ever a box that chooses what is shown.
+  const all = fs.readdirSync(path.join(root, 'public')).filter(f => f.endsWith('.html')).map(f => fs.readFileSync(path.join(root, 'public', f), 'utf8')).join('') + fs.readFileSync(path.join(root, 'public/js/page-attendance.js'), 'utf8');
+  const missing = [...appSrc.match(/const KEPT_BOXES = \[([\s\S]*?)\];/)[1].matchAll(/'(\w+)'/g)].map(m => m[1]).filter(id => !all.includes(`id="${id}"`) && !all.includes(`id = '${id}'`));
+  ok(!missing.length, 'every remembered box exists: ' + missing.join(', '));
   // A page that forgets its tab bar gets one anyway.
   const html = fs.readFileSync(path.join(root, 'public/about.html'), 'utf8');
   fs.writeFileSync('/tmp/no-tabbar.html', html.replace(/<div class="tabbar" id="tabbar"><\/div>/, ''));

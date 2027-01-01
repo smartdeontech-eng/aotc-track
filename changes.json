@@ -1,5 +1,9 @@
 [
   [
+    "0.5.5",
+    "Notifications and Back. If you tap a notification while you are signed out, the app now opens what you tapped as soon as you have signed in with Face ID, your fingerprint or your password. Before, it went to Home. Back now returns you to the page you came from, and its button says which one, such as Back to Notifications. The page is as you left it: the same place in the list, the same tab, the same year and committee, the same minutes, case, election or chat open. Opening a record from a list is also a step, so Back goes to the list first. If you have typed something that is not saved, the app asks before Back or a notification takes you away, and you can stay where you are."
+  ],
+  [
     "0.5.4",
     "Reports have their own part of the menu: Quarterly Reports, Annual Reports and District Report. In the fourth quarter two reports are due from every committee and group on 5 January: the Q4 report and the annual report for the Congregational Conference. The annual report now has its own Submit button, and Home, Reports and the WhatsApp picture show who has sent in each. The District Report page says what is in and what is missing, and lets the Session Clerk bring in what the committees and groups wrote, then edit it. The District Excel now has every quarter so far, men and women on roll, the generational groups' meetings, each committee's activities, court cases on land and TIB insurance."
   ],

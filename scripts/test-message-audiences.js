@@ -102,6 +102,7 @@ const MEMBERS = [
     w.esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     w.toast = () => {}; w.confirmDialog = async () => true;
     w.isElevated = u => ['admin', 'localadmin'].includes(u.role);
+    w.pageView = { register() {}, opened() {}, leave() {} }; w.aotcTrail = { shelf: { get: () => null, set() {} } };
     w.requireAuthAndRenderShell = async () => user;
     w.eval(fs.readFileSync(path.join(root, 'public/js', script), 'utf8'));
     return w;

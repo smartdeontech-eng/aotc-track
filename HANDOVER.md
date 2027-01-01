@@ -49,7 +49,7 @@ others, so any chat must be able to stop at any moment and another carry on from
 6. **No church records** in `aotc-track-work/`, nor in any copy sent off the Mac: no `data/`, `backups/`, uploads,
    minutes, marriage or document files, or `.env`.
 
-Last updated: **30 Dec 2026** (0.5.4: Reports section, annual report handed in, District report, built, not deployed; 0.5.3: pull down to refresh, built, not deployed; 0.5.2: the phone's bottom menu, committed and pushed by the user; 0.5.1: loading sign, live; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **1 Jan 2027** (0.5.5: a tapped notification opens after signing in; Back returns to where you were; built, not deployed). Before that, **30 Dec 2026** (0.5.4: Reports section, annual report handed in, District report, committed by the user as `1fac005`, 0.5.3 with it; 0.5.3: pull down to refresh, built, not deployed; 0.5.2: the phone's bottom menu, committed and pushed by the user; 0.5.1: loading sign, live; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -269,6 +269,35 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 1 Jan 2027 — 0.5.5: back to where you were; a tapped notification opens after signing in
+
+- The user: a notification tapped while the app is locked did not open after the passkey; and "if you are somewhere and
+  it leads you to another place, you should be able to come back to where you were".
+- **Cause of Back going Home:** helmet sends `Referrer-Policy: no-referrer`, so `document.referrer` was always empty and
+  `pageBackTarget()` always said Home (the old test supplied a referrer, so it passed). Nothing uses the referrer now.
+- **The trail** (`aotcTrail` in app.js): each page is a step in `sessionStorage aotc.trail`; `history.state.aotcStep =
+  {i, k, in}`. `history.pushState` is wrapped so a step inside a page (tab, More, viewer) keeps it. The button says
+  "‹ Back to Notifications". Signing in takes the step's place, so Back never lands on the sign-in page. Logging out, or
+  another person signing in, clears it.
+- **Signing in:** a 401 goes to `/login.html?next=<page>` (`goSignIn`); all four ways of signing in end in
+  `afterSignIn()`. `pageInApp()` lets only this app's own pages through.
+- **Tapped notifications:** the service worker also leaves the tap in the device's cache (`aotc-tap`), because an iPhone may
+  have put the app away and the message is then lost. `takeTap()` picks it up when the app starts, comes to the front or is on
+  the sign-in page; used once, good for 10 minutes.
+- **As you left it:** when the phone keeps the page, nothing is done but a check of who is signed in, and
+  `window.pageCameBack` (Home, Notifications) refreshes the list. When it opens afresh, `keptPlace` puts back the boxes in
+  `KEPT_BOXES`, the tabs, the open record and the scroll. **Only boxes that choose what is shown may be added there**: it fires
+  their `change`, so a box that saves would save.
+- **Records are steps:** Session Minutes, Session Meetings, Elections, Intended Marriages and Messages call
+  `pageView.register({open, close, current})`, `.opened(id)` and, from their own "All …" button, `.leave()`.
+- Back and a tapped notification ask before unsaved typing is lost (`mayLeave`); an iPhone never asks by itself.
+- `api()` uses `cache: 'no-cache'`: on Back a browser answered from its own copy, so old figures showed, and a page still
+  opened after signing out.
+- Tests: `test-way-back` 83/83; the other suites give the same results as 0.5.4. In Chromium at iPhone size, with invented
+  records, page kept and page reopened (`aotc-track-work/go-back-0.5.5/browser-test/`): all pass, a passkey sign-in included.
+  **Not tried on a real iPhone.** Boxes open on top of a page (a roster, a document's details) are not reopened when the
+  phone did not keep the page.
 
 ### Built 30 Dec 2026 — 0.5.4: Reports section; both Q4 reports; the District report
 
@@ -1469,13 +1498,18 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 26. **The District's workbook does not read every goal from its own row.** Days of training (AHRM-01, AHRM-02, CLN-05), Bible clubs (CLN-04), attendance, lands and properties come from tables lower down or at the side. A figure written in the goal's row alone is not counted in its Quarterly and Annual Report sheets. Follow the formula before adding one.
 
+27. **A test that supplies what the real browser never sends proves nothing.** `test-way-back.js` gave jsdom a referrer; the live app, with helmet's `no-referrer`, never had one (0.4.45 to 0.5.4).
+
 ---
 
 ## 9. Outstanding
 
-### 0.5.4 Reports section, annual report, District report — built, not deployed (30 Dec 2026)
+### 0.5.5 back to where you were; notifications after signing in — built, not deployed (1 Jan 2027)
+To try on the iPhone after release: tap a notification while signed out; open one from Notifications and go back.
+
+### 0.5.4 Reports section, annual report, District report — committed by the user (30 Dec 2026, `1fac005`)
 After the release: About shows 0.5.4; every committee and group presses Submit under Reports, Annual Reports (none counts as in until then, even if handed in on paper).
-Still wanted: the District's 2027 Excel template. **Next, asked 30 Dec 2026**: the Session Clerk's annual report of the whole congregation for the District (January to December 2026, due to the District Session Clerk Monday 11 January 2027; the Secretariat part only, not the financial one), written from the data in the app as a document that can be edited, with a place under Reports. The user is sending past reports; layout waits for them. Private records (Session minutes, counselling) stay out unless the user says so.
+Still wanted: the District's 2027 Excel template. **Next, asked 30 Dec 2026**: the Session Clerk's annual report of the whole congregation for the District (January to December 2026, due to the District Session Clerk Monday 11 January 2027; the Secretariat part only, not the financial one), written from the data in the app as a document that can be edited, with a place under Reports. The user is sending past reports; layout waits for them. Private records (Session minutes, counselling) stay out unless the user says so. It must work while reports are missing: name who has not submitted, never guess, and keep what the Clerk typed when it is made again. What the app can supply is mapped in `aotc-track-work/annual-reports/clerk-annual-report-map.md`; notes beside it in `NOTES.md`.
 
 ### 0.5.3 pull down to refresh — built, not deployed (30 Dec 2026)
 Check after the release: About shows 0.5.3; on a phone, pull down on Home.

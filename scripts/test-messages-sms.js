@@ -137,6 +137,7 @@ const MEMBERS = [
     w.esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     w.toast = (m) => { w.lastToast = m; }; w.confirmDialog = async () => true;
     w.isElevated = u => ['admin', 'localadmin'].includes(u.role);
+    w.pageView = { register() {}, opened() {}, leave() {} }; w.aotcTrail = { shelf: { get: () => null, set() {} } };
     w.requireAuthAndRenderShell = async () => user;
     extra.forEach(f => w.eval(fs.readFileSync(path.join(root, 'public/js', f), 'utf8')));
     w.eval(fs.readFileSync(path.join(root, 'public/js', script), 'utf8'));

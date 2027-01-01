@@ -569,17 +569,12 @@ async function refreshPage() {
   if (el && el.matches && el.matches('input, textarea, select, [contenteditable]')) el.blur();
   await new Promise(r => setTimeout(r, 60));
   for (let i = 0; i < 80 && _loader.count; i++) await new Promise(r => setTimeout(r, 100));
-  if (window.SessionSave && !await window.SessionSave.safeToLeave()) return false;
-  let left = typedWork.any();
-  try { left = left || !!(window.pageUnsaved && window.pageUnsaved()); } catch (e) { left = true; }
-  if (left && !await confirmDialog('You have typed something here that is not saved. If you refresh now, it is lost.',
-    { title: 'Not saved yet', okText: 'Refresh anyway', cancelText: 'Stay here', danger: true })) return false;
+  if (!await mayLeave('You have typed something here that is not saved. If you refresh now, it is lost.', { okText: 'Refresh anyway' })) return false;
   try {
     const stop = new AbortController(), t = setTimeout(() => stop.abort(), 10000);
     await fetch('/api/version', { cache: 'no-store', signal: stop.signal }); clearTimeout(t);
   } catch (e) { toast('No connection just now, so nothing was refreshed. Try again in a moment.', true); return false; }
-  window.leaveAsked = true;               // the page's own "leave?" question has been put
-  if (window.SessionSave) window.SessionSave.leave();
+  leavingAsked();
   location.reload();
   return true;
 }
@@ -659,6 +654,9 @@ async function api(path, options = {}) {
     const res = await fetch('/api' + path, {
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
+      // Going Back, a browser answers from what it kept without asking: figures from
+      // before, and a page that still opens after signing out. This makes it ask.
+      cache: 'no-cache',
       ...options,
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
@@ -1677,30 +1675,249 @@ function closeMoreSheet(fromPopState) {
 window.addEventListener('popstate', () => closeMoreSheet(true));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMoreSheet(); });
 
-// "‹ Back" at the top of every page but Home (Dec 2026, the user: "there should
-// be back or close so that you can go back … like you're stuck till you quit
-// the app"). The installed app (Mac Dock, home screen) has no browser bar, so
-// this is the way back to where you came from — or to Home when the page was
-// opened straight from a notification or a link.
-function pageBackTarget() {
-  try {
-    const ref = document.referrer ? new URL(document.referrer) : null;
-    const fromApp = ref && ref.origin === location.origin && !/\/(login|reset-password)\.html$/.test(ref.pathname)
-      && (ref.pathname + ref.search) !== (location.pathname + location.search);
-    return fromApp && history.length > 1 ? 'history' : '/index.html';
-  } catch (e) { return '/index.html'; }
+// ---- The way back (0.5.5) ----
+// The user: "if you are somewhere and it leads you to another place, you should be
+// able to come back to where you were". Every page opened in this window is a step;
+// the steps are kept here, because document.referrer is always empty (the security
+// headers say no-referrer), which is why Back used to go Home every time.
+// history.state.aotcStep = { i: which page in the trail, k: this visit's own key,
+// in: how many steps (tab, opened record, menu) have been taken inside the page }.
+window.aotcTrail = (function () {
+  const shelf = {
+    get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } },
+    set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    drop(k) { try { sessionStorage.removeItem(k); } catch (e) {} },
+  };
+  const here = () => location.pathname + location.search + location.hash;
+  const push = history.pushState.bind(history), replace = history.replaceState.bind(history);
+  const inShell = () => !!document.querySelector('.shell > .main');
+  let pages = [], step = null;
+  const save = () => shelf.set('aotc.trail', { pages, cur: step ? step.i : -1 });
+  const clear = () => {
+    try { Object.keys(sessionStorage).filter(k => /^aotc\.(trail|resume|place\.|y:|nfOpen)/.test(k)).forEach(k => sessionStorage.removeItem(k)); } catch (e) {}
+    pages = []; step = null;
+  };
+  // A step inside the page keeps the page's own step and whatever record is open.
+  history.pushState = (state, title, url) => {
+    const now = history.state || {}, next = { ...(state || {}) };
+    if (now.aotcStep && !next.aotcStep) next.aotcStep = { ...now.aotcStep, in: now.aotcStep.in + 1 };
+    if (now.aotcView && !('aotcView' in next)) next.aotcView = { ...now.aotcView, n: now.aotcView.n + 1 };
+    push(next, title || '', url);
+  };
+  function begin() {
+    if (!inShell()) return;
+    const kept = shelf.get('aotc.trail') || { pages: [], cur: -1 };
+    const resume = shelf.get('aotc.resume'); shelf.drop('aotc.resume');
+    pages = kept.pages || [];
+    if (history.length === 1) { pages = []; kept.cur = -1; }   // a new window starts its own trail
+    const st = history.state || {};
+    if (st.aotcStep) step = st.aotcStep;
+    else if (resume && resume.url === here() && resume.state && resume.state.aotcStep) { replace(resume.state, '', here()); step = resume.state.aotcStep; }
+    else {
+      // Signed in on the way here, or the same address opened again: this page takes that step's place.
+      const same = resume || (pages[kept.cur] && pages[kept.cur].url === here());
+      const i = Math.max(0, same ? kept.cur : kept.cur + 1);
+      step = { i, k: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), in: 0 };
+      pages.slice(i).forEach(p => p && shelf.drop('aotc.place.' + p.k));
+      pages.length = Math.min(pages.length, i);
+      replace({ ...st, aotcStep: step }, '', here());
+    }
+    pages[step.i] = { url: here(), k: step.k };
+    save();
+  }
+  window.addEventListener('pageshow', e => {
+    if (!e.persisted || !step) return;
+    const kept = shelf.get('aotc.trail');
+    if (kept) pages = kept.pages;
+    step = (history.state || {}).aotcStep || step; save();
+  });
+  // The address may have changed since the page opened.
+  window.addEventListener('pagehide', () => { if (step && pages[step.i]) { pages[step.i].url = here(); if (shelf.get('aotc.trail')) save(); } });
+  return {
+    shelf, here, clear, begin,
+    key: () => (step ? step.k : null),
+    inside: () => (((history.state || {}).aotcStep || {}).in || 0) > 0,
+    before: () => (step && step.i > 0 ? pages[step.i - 1] || null : null),
+  };
+})();
+aotcTrail.begin();
+
+function pageBackTarget() { return aotcTrail.before() ? 'history' : '/index.html'; }
+// Going to another page or to the sign-in page loses what is typed and not sent.
+// An iPhone never asks by itself, so the app does.
+async function mayLeave(text, words) {
+  if (window.SessionSave && !await window.SessionSave.safeToLeave()) return false;
+  let left = typedWork.any();
+  try { left = left || !!(window.pageUnsaved && window.pageUnsaved()); } catch (e) { left = true; }
+  return !left || confirmDialog(text, { title: 'Not saved yet', cancelText: 'Stay here', danger: true, ...words });
 }
-function goBack() {
-  // Inside the page first: a tab or view switched to is undone before leaving.
-  if (history.state && history.state.aotcTab && history.state.aotcTab.depth > 0) { history.back(); return; }
+function leavingAsked() {
+  window.leaveAsked = true;               // the page's own "leave?" question has been put
+  if (window.SessionSave) window.SessionSave.leave();
+}
+async function goBack() {
+  // Inside the page first: a tab, or a record opened from a list, is undone before leaving.
+  if (aotcTrail.inside()) { history.back(); return; }
+  if (!await mayLeave('You have typed something here that is not saved. If you go back now, it may be lost.', { okText: 'Go back anyway' })) return;
+  leavingAsked();
   const t = pageBackTarget();
   if (t === 'history') history.back(); else location.href = t;
 }
 function pageBackLabel() {
-  if (history.state && history.state.aotcTab && history.state.aotcTab.depth > 0) return '‹ Back';
-  return pageBackTarget() === 'history' ? '‹ Back' : '‹ Home';
+  if (aotcTrail.inside()) return '‹ Back';
+  const p = aotcTrail.before();
+  if (!p) return '‹ Home';
+  const path = p.url.split(/[?#]/)[0], item = NAV_ITEMS.find(x => x.href === (path === '/' ? '/index.html' : path));
+  return item ? `‹ Back to ${item.label}` : '‹ Back';
 }
 function refreshPageBack() { const b = document.getElementById('pageBackBtn'); if (b) b.textContent = pageBackLabel(); }
+
+// ---- A record opened from a list is a step too (0.5.5) ----
+// A page that swaps its list for one record (Session Minutes, an election, a chat…)
+// registers how to open and close it. Back then returns to the list before it
+// leaves the page, and coming back to the page opens the record again.
+//   pageView.register({ open(id), close(), current() })   once the page is ready
+//   pageView.opened(id)                                   when one has been opened
+//   pageView.leave()                                      the page's own "All …" button
+window.pageView = (function () {
+  let reg = null, base = null, replaying = false;
+  const inState = () => { const v = (history.state || {}).aotcView; return v ? v.id : base; };
+  const without = () => { const st = { ...(history.state || {}) }; delete st.aotcView; return st; };
+  return {
+    register(r) { reg = r; if (!(history.state || {}).aotcView) base = r.current() || null; },
+    opened(id) {
+      if (!reg || replaying || inState() === id) return;
+      const st = history.state || {};
+      if (st.aotcView) history.replaceState({ ...st, aotcView: { ...st.aotcView, id } }, '');
+      else if (base !== null) { base = id; }
+      else history.pushState({ aotcView: { id, n: 1 } }, '');
+      refreshPageBack();
+    },
+    async leave() {
+      const v = (history.state || {}).aotcView;
+      if (v) { history.go(-v.n); return; }
+      await reg.close();
+      if (!reg.current()) { base = null; history.replaceState(history.state, '', location.pathname); }
+    },
+    // Put on screen what this step of the history showed.
+    sync() {
+      if (!reg) return null;
+      const want = inState(), have = reg.current() || null;
+      if (want === have) return null;
+      return (async () => {
+        replaying = true;
+        try { if (want === null) await reg.close(); else await reg.open(want); }
+        catch (e) { toast(e.message || 'Could not open that again.', true); }
+        finally { replaying = false; }
+        const now = reg.current() || null;
+        if (now === want) return;
+        // They chose to stay with what is not saved, or the record is gone.
+        if (now !== null) history.pushState({ aotcView: { id: now, n: 1 } }, '');
+        else history.replaceState(without(), '');
+        refreshPageBack();
+      })();
+    },
+  };
+})();
+
+// ---- A page you come back to is as you left it (0.5.5) ----
+// The phone often keeps the whole page and nothing is needed. When it does not,
+// the page opens afresh, and this puts back what was chosen: the year, the
+// committee, the search, the tab, the open record and how far down you were.
+// Only boxes that choose what is SHOWN belong here, never one that saves.
+const KEPT_BOXES = ['entityFilter', 'grpScope', 'yearFilter', 'yearPick', 'ownerFilter', 'catFilter', 'searchInput', 'uSearch', 'uRole', 'uStatus',
+  'whoPerm', 'logSearch', 'logResult', 'allSearch', 'regSearch', 'decQ', 'elVoterSearch', 'sDate', 'weekDate'];
+const KEPT_CHOICES = ['data-tab', 'data-utab', 'data-view', 'data-q', 'data-pane'];
+const keptPlace = (function () {
+  let busy = false, touched = false;
+  const box = id => { const el = document.getElementById(id); return el && el.closest('.shell > .main') && !el.closest('.modal-overlay, .sheet-overlay') ? el : null; };
+  const isOn = b => b.classList.contains('active') || b.classList.contains('on') || b.getAttribute('aria-selected') === 'true';
+  const groups = attr => [...document.querySelectorAll(`.shell > .main button[${attr}]`)].filter(b => !b.closest('.modal-overlay, .sheet-overlay')).map(b => b.parentElement).filter((g, i, a) => a.indexOf(g) === i);
+  function save() {
+    const k = aotcTrail.key();
+    if (!k || busy || !aotcTrail.shelf.get('aotc.trail')) return;   // signed out: keep nothing
+    const p = { y: Math.round(window.pageScrollTop()), boxes: {}, choices: [] };
+    KEPT_BOXES.forEach(id => { const el = box(id); if (el) p.boxes[id] = el.value; });
+    KEPT_CHOICES.forEach(attr => groups(attr).forEach((g, i) => {
+      const b = [...g.querySelectorAll(`[${attr}]`)].find(isOn);
+      if (b && b.getClientRects().length) p.choices.push([attr, i, b.getAttribute(attr)]);
+    }));
+    aotcTrail.shelf.set('aotc.place.' + k, p);
+  }
+  window.addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') save(); });
+  ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach(t => window.addEventListener(t, e => { if (e.isTrusted) touched = true; }, { capture: true, passive: true }));
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  // Until the page has stopped asking the server for things.
+  async function quiet() {
+    for (let calm = 0, n = 0; calm < 3 && n < 160; n++) { await wait(50); calm = _loader.count ? 0 : calm + 1; }
+  }
+  async function restore() {
+    const k = aotcTrail.key(), p = k && aotcTrail.shelf.get('aotc.place.' + k);
+    if (!p) return;
+    busy = true; touched = false;
+    try {
+      await quiet();
+      for (const id of KEPT_BOXES) {
+        const el = box(id);
+        if (touched) return;
+        if (!el || !(id in p.boxes) || el.value === p.boxes[id] || el.disabled) continue;
+        if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === p.boxes[id])) continue;
+        el.value = p.boxes[id];
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        await quiet();
+      }
+      const opening = !touched && pageView.sync();
+      if (opening) { await opening; await quiet(); }
+      for (const [attr, i, val] of p.choices) {
+        if (touched) return;
+        const g = groups(attr)[i], b = g && [...g.querySelectorAll(`[${attr}]`)].find(x => x.getAttribute(attr) === val);
+        if (!b || isOn(b) || b.disabled || !b.getClientRects().length) continue;
+        _tabReplaying = true;
+        try { b.click(); } finally { _tabReplaying = false; }
+        await quiet();
+      }
+      const nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+      if (p.y && nav && nav.type === 'back_forward') for (let n = 0; n < 20 && !touched && window.pageScrollTop() < p.y - 1; n++) { window.pageScrollTop(p.y); await wait(50); }
+    } finally { busy = false; refreshPageBack(); }
+  }
+  return { restore };
+})();
+
+// The phone kept the whole page: see that it is still this person's, and let the
+// page bring its lists up to date (window.pageCameBack).
+window.addEventListener('pageshow', async e => {
+  if (!e.persisted || !document.querySelector('.shell > .main') || !window.currentPaletteUser) return;
+  window.leaveAsked = false;
+  if (window.SessionSave) window.SessionSave.stay();
+  const mine = window.currentPaletteUser.id;
+  let who = null; try { who = localStorage.getItem('aotc.who'); } catch (err) { who = String(mine); }
+  if (who !== String(mine)) { document.documentElement.style.visibility = 'hidden'; location.reload(); return; }
+  refreshPageBack();
+  try { decorateInboxBadges((await api('/auth/me')).unreadNotifications || 0); }
+  catch (err) { if (err.status === 401) { goSignIn(); return; } }
+  try { if (window.pageCameBack) await window.pageCameBack(); } catch (err) { /* it stays as it was */ }
+});
+
+// ---- Signing in, then going where you were going (0.5.5) ----
+const _atSignIn = () => location.pathname === '/login.html';
+// Only a page of this app, never an outside address put into the link.
+function pageInApp(url) {
+  try {
+    const u = new URL(url, location.origin);
+    if (u.origin !== location.origin || !/^\/([\w-]+\.html)?$/.test(u.pathname) || /^\/(login|reset-password)\.html$/.test(u.pathname)) return null;
+    return u.pathname + u.search + u.hash;
+  } catch (e) { return null; }
+}
+function goSignIn() {
+  const to = aotcTrail.here();
+  aotcTrail.shelf.set('aotc.resume', { url: to, state: history.state });
+  location.replace(/^\/(index\.html)?$/.test(to) ? '/login.html' : '/login.html?next=' + encodeURIComponent(to));
+}
+function afterSignIn() {
+  location.replace(pageInApp(new URLSearchParams(location.search).get('next') || '') || '/index.html');
+}
 
 // Tabs and views are steps (Dec 2026, the user: "when I click on Announcements
 // I should be able to go back"). Any tab button in a page — [data-tab],
@@ -1736,7 +1953,9 @@ document.addEventListener('click', e => {
     refreshPageBack();
   }, 0);
 }, true);
-window.addEventListener('popstate', e => {
+window.addEventListener('popstate', async e => {
+  const opening = pageView.sync();
+  if (opening) await opening;
   const st = e.state && e.state.aotcTab;
   if (st) {
     const groups = [...document.querySelectorAll(`.shell .main [${st.attr}]`)].map(b => b.parentElement).filter((g, i, a) => a.indexOf(g) === i);
@@ -1803,11 +2022,13 @@ async function requireAuthAndRenderShell(activeHref) {
   } catch (e) {
     // Only "not signed in" goes to the sign-in page. A server that is restarting
     // or a lost connection used to look like being signed out.
-    if (e.status === 401) window.location.href = '/login.html';
+    if (e.status === 401) goSignIn();
     else showUnreachable();
     return null;
   }
 
+  // Somebody else has signed in: the trail and the choices left here were not theirs.
+  try { if (localStorage.getItem('aotc.who') !== String(user.id)) { const fresh = !localStorage.getItem('aotc.who'); localStorage.setItem('aotc.who', String(user.id)); if (!fresh) { aotcTrail.clear(); aotcTrail.begin(); } } } catch (e) {}
   await claimDeviceDocs(user);
   const items = visibleNavItems(user);
 
@@ -1968,6 +2189,10 @@ async function requireAuthAndRenderShell(activeHref) {
   // Wire the member-photo field if this page's member modal has one.
   initMemberPhotoField();
 
+  // A notification tapped while the app was closed or signed out.
+  takeTap(null, true);
+  setTimeout(() => keptPlace.restore(), 0);
+
   return user;
 }
 
@@ -1995,10 +2220,36 @@ async function initPushQuietly() {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', e => {
     const d = e.data || {};
-    if (d.type === 'aotc-nav' && d.url) gotoNotification(d.url);
+    if (d.type === 'aotc-nav' && d.url) takeTap(d);
     else if (d.type === 'aotc-push' && d.url) showPushBanner(d);
   });
 }
+
+// The place a tapped notification points to is also left in the device's store by
+// the service worker, because an iPhone may have put the app away: it then starts
+// afresh, and a message sent to the old page is never heard. Whoever sees it first,
+// the page or the sign-in page, takes it, once.
+let _tapDone = 0;
+async function takeTap(said, opening) {
+  let tap = said || null;
+  try {
+    const c = await caches.open('aotc-tap'), r = await c.match('/tapped');
+    if (r) { const kept = await r.json(); await c.delete('/tapped'); if (!tap && Date.now() - kept.at < 10 * 60000) tap = kept; }
+  } catch (e) { /* no store on this device: the message alone will do */ }
+  if (!tap || !tap.url || (tap.at && tap.at <= _tapDone)) return;
+  _tapDone = tap.at || 0;
+  if (_atSignIn()) {
+    const to = pageInApp(tap.url);
+    if (to) history.replaceState(history.state, '', '/login.html?next=' + encodeURIComponent(to));
+    return;
+  }
+  if (opening && pageInApp(tap.url) === location.pathname + location.search) return;   // opened there already
+  gotoNotification(tap.url);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (_atSignIn() || window.currentPaletteUser)) takeTap();
+});
+window.addEventListener('pageshow', e => { if (_atSignIn() || (e.persisted && window.currentPaletteUser)) takeTap(); });
 
 // Take the user to a notification's target. If a form modal is open (the one
 // place unsaved work lives — inline fields elsewhere autosave on change), ask
@@ -2014,7 +2265,8 @@ async function gotoNotification(url) {
       title: 'Go to notification?', okText: 'Go now', cancelText: 'Stay here', danger: false,
     });
     if (!go) return;
-  }
+  } else if (!await mayLeave('You have typed something here that is not saved. If you go to the notification now, it may be lost.', { okText: 'Go now' })) return;
+  leavingAsked();
   if (target.pathname + target.search === location.pathname + location.search) location.reload();
   else location.assign(target.href);
 }
@@ -2477,6 +2729,9 @@ async function logout() {
   await api('/auth/logout', { method: 'POST', body: { pushEndpoint: endpoint } });
   try { localStorage.removeItem(DOCS_OWNER_KEY); } catch (e) {}
   await clearDeviceDocs();
+  aotcTrail.clear();
+  try { localStorage.removeItem('aotc.who'); } catch (e) {}
+  try { await caches.delete('aotc-tap'); } catch (e) {}
   window.location.href = '/login.html';
 }
 

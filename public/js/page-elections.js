@@ -68,9 +68,10 @@
 
   // ------------------------------------------------------------ detail
   async function openDetail(id, keepTab) {
-    history.replaceState(history.state, '', `/elections.html?id=${id}`);
     try { detail = await api(`/elections/${id}`); }
     catch (e) { toast(e.message, true); return loadList(); }
+    pageView.opened(detail.election.id);
+    history.replaceState(history.state, '', `/elections.html?id=${id}`);
     if (!keepTab) tab = 'overview';
     show('elListPane', false); show('elDetailPane', true); show('elBack', true); show('elNew', false);
     render();
@@ -407,7 +408,7 @@
           await api(`/elections/${eid()}/display/reset`, { method: 'POST' }); return refresh();
         case 'delElection':
           if (!await confirmDialog('Delete this election and everything in it?', { title: 'Delete election', okText: 'Delete', danger: true })) return;
-          await api(`/elections/${eid()}`, { method: 'DELETE' }); toast('Deleted'); history.replaceState(history.state, '', '/elections.html'); return loadList();
+          await api(`/elections/${eid()}`, { method: 'DELETE' }); toast('Deleted'); return pageView.leave();
         // ballot
         case 'editPos': {
           const p = detail.positions.find(x => x.id === Number(d.pid));
@@ -524,7 +525,7 @@
     setTab(b.dataset.tab);
     if (b.dataset.tab === 'voters') loadVoters();
   });
-  $('elBack').onclick = () => { history.replaceState(history.state, '', '/elections.html'); loadList(); };
+  $('elBack').onclick = () => pageView.leave();
   $('elNew').onclick = () => { $('elNewForm').innerHTML = formHtml(null, true); openModal('elNewOverlay'); };
   $('elAddPos').onclick = () => { posEdit = null; $('elPosTitle').textContent = 'Add position'; $('elPosName').value = ''; $('elPosSeats').value = 1; openModal('elPosOverlay'); };
   $('elAddBooth').onclick = e => act('addBooth', e.target);
@@ -616,6 +617,7 @@
     me = u;
     try { ({ groups, committees } = await api('/elections/entities')); } catch (e) {}
     const id = Number(new URLSearchParams(location.search).get('id'));
-    if (id) openDetail(id); else loadList();
+    if (id) await openDetail(id); else loadList();
+    pageView.register({ open: openDetail, close: loadList, current: () => (detail ? detail.election.id : null) });
   });
 })();

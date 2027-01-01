@@ -134,7 +134,7 @@
           document.getElementById('mustChangeForm').style.display = 'block';
           return;
         }
-        window.location.href = '/index.html';
+        afterSignIn();
       } catch (err) {
         lcBusyOff(passBtn);
         // Cancelled, or nothing is set up on this device yet: the browser says
@@ -204,7 +204,7 @@
           await enterTwoFaStep(result.method);
           return;
         }
-        window.location.href = '/index.html';
+        afterSignIn();
       } catch (err) {
         errEl.textContent = err.message;
       }
@@ -231,7 +231,7 @@
           await enterTwoFaStep(result.method);
           return;
         }
-        window.location.href = '/index.html';
+        afterSignIn();
       } catch (err) {
         errEl.textContent = err.message + (err.failedRules ? ' — ' + err.failedRules.join(', ') : '');
       }
@@ -246,7 +246,7 @@
         const body = { pendingToken };
         if (/^\d{6}$/.test(codeInput)) body.code = codeInput; else body.backupCode = codeInput;
         await api('/auth/login/verify-2fa', { method: 'POST', body });
-        window.location.href = '/index.html';
+        afterSignIn();
       } catch (err) {
         errEl.textContent = err.message;
       }

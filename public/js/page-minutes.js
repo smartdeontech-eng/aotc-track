@@ -240,6 +240,7 @@
       $('editor').style.display = '';
       $('backBtn').style.display = '';
       $('newBtn').style.display = 'none';
+      pageView.opened(doc.id);
       $('headSub').textContent = `${doc.title || 'Session Meeting'} · ${fmtDate(doc.date)}${doc.venue ? ' · ' + doc.venue : ''}`;
       await syncWithAgenda(true);
       if (!aiEnabled) {
@@ -3050,12 +3051,12 @@
       try {
         await api('/minutes/' + doc.id, { method: 'DELETE' });
         SessionSave.forget(doc.id); doc = null;
-        toast('Deleted.'); backToList();
+        toast('Deleted.'); pageView.leave();
       } catch (e) { toast(e.message, true); }
     });
 
     // --------------------------------------------------------------- modals
-    $('backBtn').addEventListener('click', backToList);
+    $('backBtn').addEventListener('click', () => pageView.leave());
     $('newBtn').addEventListener('click', async () => {
       $('newForm').reset(); $('nStart').value = '18:30'; $('nTitle').value = 'Session Meeting';
       if (!SessionVenues.list.length) await SessionVenues.load();
@@ -3372,10 +3373,11 @@
     (async () => {
       me = await requireAuthAndRenderShell('/minutes.html');
       if (!me) return;
+      const ready = () => pageView.register({ open: openDoc, close: backToList, current: () => (doc ? doc.id : null) });
       // Arriving from Session Meetings → open that meeting's minutes directly.
       const wanted = Number(new URLSearchParams(location.search).get('meeting'));
       if (wanted) {
-        try { await loadMeetings(); await openDoc(wanted); return; }
+        try { await loadMeetings(); await openDoc(wanted); ready(); return; }
         catch (e) {
           // Never fail silently here. A swallowed error used to leave the
           // editor open and completely empty, which reads as lost work.
@@ -3385,5 +3387,6 @@
           $('listView').style.display = '';
         }
       }
+      ready();
       loadList();
     })();

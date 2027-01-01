@@ -53,7 +53,7 @@ async function openConv(id, { push: pushState = true } = {}) {
     </div>`).join('') || '<p class="sub" style="padding:16px; text-align:center;">No messages yet — say hello.</p>';
   if (atBottom || pushState) box.scrollTop = box.scrollHeight;
   document.getElementById('chat').classList.add('thread-open');
-  if (pushState) { try { history.replaceState(history.state, '', `/messages.html?c=${id}`); } catch (e) {} }
+  if (pushState) { pageView.opened(id); try { history.replaceState(history.state, '', `/messages.html?c=${id}`); } catch (e) {} }
   loadConvs(); // refresh unread/order
 }
 
@@ -211,7 +211,14 @@ function smsUpdate() {
   hint.textContent = 'Your name goes in front, and it goes to everyone here with a phone on file' + (window.__smsNeedsApproval ? ' — once the Session Clerk or an admin approves it.' : '.');
   send.disabled = !i.fits;
 }
-document.getElementById('chatBack').onclick = () => { document.getElementById('chat').classList.remove('thread-open'); activeId = null; };
+function closeConv() {
+  document.getElementById('chat').classList.remove('thread-open');
+  activeId = null; activeConv = null;
+  ['chatHead', 'chatMsgs', 'chatComposer', 'smsRow'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+  document.getElementById('chatEmpty').style.display = '';
+  return loadConvs();
+}
+document.getElementById('chatBack').onclick = () => pageView.leave();
 
 requireAuthAndRenderShell().then(async u => {
   meUser = u;
@@ -220,10 +227,11 @@ requireAuthAndRenderShell().then(async u => {
   await loadConvs();
   // Deep link: ?c=<conversation> or ?u=<user to DM>
   const p = new URLSearchParams(location.search);
-  if (p.get('c')) openConv(Number(p.get('c')));
+  if (p.get('c')) await openConv(Number(p.get('c')));
   else if (p.get('u')) {
-    try { const c = await api('/messages/conversations', { method: 'POST', body: { type: 'dm', userId: Number(p.get('u')) } }); openConv(c.id); } catch (e) {}
+    try { const c = await api('/messages/conversations', { method: 'POST', body: { type: 'dm', userId: Number(p.get('u')) } }); await openConv(c.id); } catch (e) {}
   }
+  pageView.register({ open: openConv, close: closeConv, current: () => activeId });
   // Poll: refresh the open thread + conversation list.
   poll = setInterval(() => {
     if (activeId) openConv(activeId, { push: false }); else loadConvs();
