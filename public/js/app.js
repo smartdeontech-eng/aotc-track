@@ -5,7 +5,9 @@
 const PHONE_MQ = '(max-width: 820px), (max-height: 520px) and (pointer: coarse) and (orientation: landscape)';
 // refresh: false because pulling down to refresh is this app's own (see "Pull down
 // to refresh"): the kit's starts only near the top edge and asks nothing first.
-window.DEONTECH_GLASS = Object.assign({ phone: PHONE_MQ, refresh: false }, window.DEONTECH_GLASS || {});
+window.DEONTECH_GLASS = Object.assign({ phone: PHONE_MQ, refresh: false,
+  // A form that asks before it closes (o.askClose) is closed its own way, never pulled off the page.
+  close: o => (typeof o.askClose === 'function' ? (o.askClose(), true) : false) }, window.DEONTECH_GLASS || {});
 // Shared helpers used across all pages.
 
 // ---- Keyboard-safe viewport (mobile) ----
@@ -860,7 +862,8 @@ function confirmDialog(message, opts = {}) {
     const done = v => { document.removeEventListener('keydown', onKey); overlay.remove(); if (_prevFocus && _prevFocus.focus) { try { _prevFocus.focus(); } catch (e) {} } resolve(v); };
     const onKey = e => {
       if (e.key === 'Escape') { e.preventDefault(); done(false); }
-      else if (e.key === 'Enter') { e.preventDefault(); done(true); }
+      // Enter on Cancel is Cancel: the button's own click does it.
+      else if (e.key === 'Enter' && !(cancel && document.activeElement === cancel)) { e.preventDefault(); done(true); }
     };
     overlay.addEventListener('mousedown', e => { if (e.target === overlay) done(false); });
     ok.onclick = () => done(true);
@@ -1216,6 +1219,8 @@ const NAV_ITEMS = [
   // Everyone sees the Church Diary; who may add to it is decided by the server (Nov 2026).
   { section: 'Meetings & Attendance', href: '/diary.html', label: 'Church Diary', icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 14h2M14 14h2M8 18h2' },
   { section: 'Meetings & Attendance', href: '/meetings.html', label: 'Meetings', icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z' },
+  // What each person sees on it is decided by the server (routes/congConference.js).
+  { section: 'Meetings & Attendance', href: '/conference.html', label: 'Congregational Conference', icon: 'M4 21V8l8-5 8 5v13M9 21v-5h6v5M8 11h.01M12 11h.01M16 11h.01' },
   { section: 'Meetings & Attendance', href: '/attendance.html', label: 'Attendance', entityTypes: ['group'], anyPerm: ['attendance.cs', 'attendance.jy', 'attendance.main', 'approvals.manage'], icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11' },
   { section: 'Meetings & Attendance', href: '/checkin.html', label: 'Check-in', when: u => isElevated(u) || (u.permissions || []).includes('approvals.manage') || (!!u.entity && u.entity.type === 'group' && (u.permissions || []).includes('attendance.manage')), icon: 'M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10' },
   { section: 'Elections', href: '/elections.html', label: 'Group Elections', anyPerm: ['elections.manage', 'approvals.manage'], icon: 'M9 12l2 2 4-4M5 7h14l-1 13H6L5 7zM8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' },
@@ -1267,7 +1272,7 @@ function visibleNavItems(user) {
   // Minister sees clean, read-only views with no dead buttons.
   if (user.role === 'minister') {
     const allow = ['/index.html', '/goals.html', '/planning.html', '/reports.html', '/annual-reports.html',
-      '/committees.html', '/groups.html', '/diary.html', '/meetings.html',
+      '/committees.html', '/groups.html', '/diary.html', '/meetings.html', '/conference.html',
       '/session-meetings.html', '/session-composition.html', '/session-matters.html',
       '/minutes.html', '/registers.html', '/fundraising.html', '/documents.html',
       '/messages.html', '/notifications.html', '/account.html'];

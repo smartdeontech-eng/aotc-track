@@ -16,7 +16,7 @@ const { sendSms } = require('./sms');
 const { sendMail } = require('./mailer');
 const { esc } = require('./html');
 const push = require('./push');
-const { toLocalDate } = require('./dates');
+const { toLocalDate, toDayKey } = require('./dates');
 const { attendanceCoordinators } = require('./attendanceCoordinators');
 const { specialsBetween, attendanceTitle } = require('./serviceDays');
 const { daytime, sameDayHours } = require('./quietHours');
@@ -676,8 +676,36 @@ const once = fn => { let going = null; return now => going || (going = fn(now).f
 const jobs = Object.fromEntries(Object.entries({
   checkMeetingReminders, checkActionPointReminders, checkQuarterReminders, checkStatutoryReminders,
   checkVisitorFollowups, checkIouReminders, checkBannsReminders, checkServiceAttendanceReminders,
-  checkPendingApprovalReminders, checkFinanceWeeklyReminders,
+  checkPendingApprovalReminders, checkFinanceWeeklyReminders, checkConferenceReminders,
 }).map(([name, fn]) => [name, once(fn)]));
+
+// ---- Workshop groups of the Congregational Conference ----
+// In the app only. Three days and one day before a group's report is due, and on
+// the day it is due, its members with a login hear if it is not in; the Clerk
+// hears on the day which groups are left.
+async function checkConferenceReminders(now = new Date()) {
+  if (!daytime(now)) return;
+  const today = toDayKey(now);
+  for (const conf of db.findAll('congconf_conferences', c => c.groupsShared && c.reviewsDue && c.date >= today)) {
+    const left = Math.round((toLocalDate(conf.reviewsDue) - toLocalDate(today)) / 86400000);
+    if (![3, 1, 0].includes(left)) continue;
+    const when = left === 0 ? 'today' : left === 1 ? 'tomorrow' : 'in 3 days';
+    const groups = db.findAll('congconf_workshops', w => Number(w.year) === Number(conf.year) && w.status !== 'submitted' && db.findOne('congconf_papers', p => Number(p.workshopId) === Number(w.id)));
+    for (const w of groups) {
+      const key = `conference:${conf.year}:${w.id}:${conf.reviewsDue}:${left}`;
+      if (alreadySent(key)) continue;
+      const userIds = [...new Set(db.findAll('congconf_delegates', d => Number(d.year) === Number(conf.year) && Number(d.workshopId) === Number(w.id) && d.userId).map(d => Number(d.userId)))];
+      if (!userIds.length) continue;
+      const r = await deliver(`The ${w.name} workshop group’s report for the Conference is due ${when}.`, 'Workshop report due', { userIds }, '/conference.html');
+      logSent(key, 'conference', `${w.name}, due ${conf.reviewsDue}`, r);
+    }
+    const key = `conference:${conf.year}:clerk:${conf.reviewsDue}`;
+    if (left === 0 && groups.length && !alreadySent(key)) {
+      const r = await deliver(`Workshop reports are due today. Not in yet: ${groups.map(w => w.name).join(', ')}.`, 'Workshop reports due today', { userIds: push.userIdsWithPermission('approvals.manage') }, '/conference.html');
+      logSent(key, 'conference', `${groups.length} groups left`, r);
+    }
+  }
+}
 
 async function runAllReminders() {
   const now = new Date();
@@ -691,6 +719,7 @@ async function runAllReminders() {
   await jobs.checkServiceAttendanceReminders(now);
   await jobs.checkPendingApprovalReminders(now);
   await jobs.checkFinanceWeeklyReminders(now);
+  await jobs.checkConferenceReminders(now);
 }
 
 function scheduleReminderJobs() {
@@ -707,6 +736,7 @@ function scheduleReminderJobs() {
     jobs.checkPendingApprovalReminders().catch(e => console.error('[reminders]', e.message));
     jobs.checkActionPointReminders().catch(e => console.error('[reminders]', e.message));
     jobs.checkFinanceWeeklyReminders().catch(e => console.error('[reminders]', e.message));
+    jobs.checkConferenceReminders().catch(e => console.error('[reminders]', e.message));
   }, 60 * 60 * 1000);
   setTimeout(() => runAllReminders().catch(e => console.error('[reminders]', e.message)), 20 * 1000);
   console.log('[reminders] jobs scheduled (meetings 15m, deadlines hourly)');

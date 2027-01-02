@@ -194,6 +194,8 @@ app.use('/api/home', require('./routes/home'));
 app.use('/api/documents', require('./routes/documents'));
 app.use('/api/unlocks', require('./routes/unlocks'));
 app.use('/api/diary', require('./routes/diary'));
+// The Congregational Conference (Jan 2027).
+app.use('/api/congconf', require('./routes/congConference'));
 // Elections (Oct 2026): officers' side, and the public voting side (no login).
 app.use('/api/elections', require('./routes/elections'));
 app.use('/api/vote', require('./routes/vote'));

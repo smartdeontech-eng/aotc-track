@@ -15,6 +15,12 @@ This file is what is to be done. Read both before starting; update both after ea
       `node scripts/check-version.js`; `git add -A && git commit -m "0.4.56: harvest schedule and analysis"`; `git push`; `deploy/push.sh`.
 - [ ] 8. After release: the Harvest Committee enters the real dates and targets, 2026 and 2027.
 
+## Done, waiting for the user to release: 0.5.9 (2 Jan 2027), after 0.5.8
+- [x] The Congregational Conference: before, on and after the day (HANDOVER §6).
+- [ ] The user releases it, sets up the 2026 Conference (23 January 2027), and shares the workshop groups early in January.
+- [ ] The user gives the Session's decision on each of the 35th's 22 recommendations.
+- [ ] The user sends the 35th's workshop reports and the corrected minutes.
+
 ## Done, waiting for the user to release: 0.5.8 (2 Jan 2027)
 - [x] Church Registers, and the Session Clerk's annual report in two editions (HANDOVER §6).
 - [ ] The user releases it, then enters the year's baptisms, confirmations, marriages and deaths.
