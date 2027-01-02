@@ -179,6 +179,8 @@ app.use('/api/fundraising', fundraisingRoutes);
 app.use('/api/inbox', inboxRoutes);
 app.use('/api/announcements', announcementRoutes);
 app.use('/api/marriage', marriageRoutes);
+app.use('/api/registers', require('./routes/registers'));
+app.use('/api/clerk-report', require('./routes/clerkReport'));
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/checkin', checkinRoutes);
 app.use('/api/messages', require('./routes/messages'));

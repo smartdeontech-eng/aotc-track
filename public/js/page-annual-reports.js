@@ -57,7 +57,7 @@ async function load() {
 }
 
 async function loadHistory() {
-  const list = (await api('/reports/history').catch(() => [])).filter(r => !r.quarter && Number(r.year) === year && (seesAll() || (currentEntity && r.entityType === currentEntity.type && Number(r.entityId) === Number(currentEntity.id))));
+  const list = (await api('/reports/history').catch(() => [])).filter(r => !r.quarter && r.entityType !== 'clerk' && Number(r.year) === year && (seesAll() || (currentEntity && r.entityType === currentEntity.type && Number(r.entityId) === Number(currentEntity.id))));
   document.getElementById('historyRows').innerHTML = list.map(r => `<tr>
     <td>${esc(r.entityName)} ${r.year}${r.submittedAtGeneration === undefined ? '' : r.submittedAtGeneration ? ' <span class="badge badge-done">final</span>' : ' <span class="badge badge-progress">draft</span>'}</td>
     <td class="mono">v${r.version}</td>

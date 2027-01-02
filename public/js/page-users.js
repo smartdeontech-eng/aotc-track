@@ -24,7 +24,7 @@
       ['Attendance & Meetings', ['attendance.manage', 'attendance.main', 'attendance.jy', 'attendance.cs', 'attendance.notify', 'meetings.manage']],
       ['Rosters', ['roster.propose', 'roster.manage', 'members.photos']],
       ['Fundraising & Finance', ['fundraising.manage', 'fundraising.verify', 'fundraising.approve', 'finance.quarterly', 'finance.weekly', 'finance.weekly.confirm', 'finance.weekly.lines']],
-      ['Ministry', ['visitors.manage', 'counselling.manage']],
+      ['Ministry', ['visitors.manage', 'counselling.manage', 'registers.manage']],
       ['Session & Correspondence', ['session.manage', 'correspondence.intake', 'approvals.manage', 'diary.manage']],
       ['Elections', ['elections.manage']],
       ['ShareHub', ['docs.upload']],

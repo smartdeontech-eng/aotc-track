@@ -1210,6 +1210,7 @@ const NAV_ITEMS = [
   { section: 'Reports', href: '/annual-reports.html', label: 'Annual Reports', icon: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 16l2 2 4-4' },
   // The congregation's own report and the District return (routes/reports.js isClerkOrAdmin).
   { section: 'Reports', href: '/district-report.html', label: 'District Report', when: u => isElevated(u) || (u.permissions || []).includes('approvals.manage'), icon: 'M3 21h18M5 21V10l7-6 7 6v11M9 21v-6h6v6M12 8v.01' },
+  { section: 'Reports', href: '/clerk-report.html', label: 'Session Clerk’s Report', when: u => isElevated(u) || (u.permissions || []).includes('approvals.manage'), icon: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z' },
   { section: 'Committees & Groups', href: '/committees.html', label: 'Committees', entityTypes: ['committee'], scopedLabel: 'My Committee', icon: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
   { section: 'Committees & Groups', href: '/groups.html', label: 'Groups', entityTypes: ['group'], scopedLabel: 'My Group', icon: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' },
   // Everyone sees the Church Diary; who may add to it is decided by the server (Nov 2026).
@@ -1228,6 +1229,7 @@ const NAV_ITEMS = [
   { section: 'Ministry', href: '/visitors.html', label: 'Visitors & New Members', perm: 'visitors.manage', icon: 'M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M8.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM20 8v6M23 11h-6' },
   { section: 'Ministry', href: '/counselling.html', label: 'Counselling', perm: 'counselling.manage', icon: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z' },
   { section: 'Ministry', href: '/marriage.html', label: 'Intended Marriages', anyPerm: ['counselling.manage', 'approvals.manage'], icon: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z' },
+  { section: 'Ministry', href: '/registers.html', label: 'Church Registers', when: u => isElevated(u) || ['approvals.manage', 'registers.manage'].some(p => (u.permissions || []).includes(p)), icon: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5M9 7h6M9 11h4' },
   { section: 'Money', href: '/finance-weekly.html', label: 'Weekly Finance', anyPerm: ['finance.weekly', 'finance.weekly.confirm', 'finance.quarterly', 'approvals.manage'], icon: 'M3 3v18h18M7 14l4-4 3 3 5-6' },
   { section: 'Money', href: '/fundraising.html', label: 'Harvest & Fundraising', anyPerm: ['fundraising.manage', 'fundraising.verify', 'fundraising.approve', 'finance.quarterly'], icon: 'M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' },
   { section: 'ShareHub', href: '/documents.html', label: 'ShareHub', icon: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12' },
@@ -1267,7 +1269,7 @@ function visibleNavItems(user) {
     const allow = ['/index.html', '/goals.html', '/planning.html', '/reports.html', '/annual-reports.html',
       '/committees.html', '/groups.html', '/diary.html', '/meetings.html',
       '/session-meetings.html', '/session-composition.html', '/session-matters.html',
-      '/minutes.html', '/fundraising.html', '/documents.html',
+      '/minutes.html', '/registers.html', '/fundraising.html', '/documents.html',
       '/messages.html', '/notifications.html', '/account.html'];
     return NAV_ITEMS.filter(i => allow.includes(i.href));
   }
@@ -3043,6 +3045,8 @@ document.addEventListener('DOMContentLoaded', () => {
     { label: 'Enter quarterly data', href: '/entry.html', perm: 'entry.manage' },
     { label: 'Generate reports', href: '/reports.html', perm: 'reports.generate' },
     { label: 'Write the annual report', href: '/annual-reports.html', perm: 'entry.manage' },
+    { label: 'Write the Session Clerk’s annual report', href: '/clerk-report.html', perm: 'approvals.manage' },
+    { label: 'Enter a baptism, confirmation or marriage', href: '/registers.html', perm: 'registers.manage' },
     { label: 'Make the congregational report and District Excel', href: '/district-report.html', perm: 'approvals.manage' },
   ];
 

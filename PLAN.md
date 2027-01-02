@@ -15,9 +15,14 @@ This file is what is to be done. Read both before starting; update both after ea
       `node scripts/check-version.js`; `git add -A && git commit -m "0.4.56: harvest schedule and analysis"`; `git push`; `deploy/push.sh`.
 - [ ] 8. After release: the Harvest Committee enters the real dates and targets, 2026 and 2027.
 
-## Done, waiting for the user to release: 0.5.7 (1 Jan 2027)
+## Done, waiting for the user to release: 0.5.8 (2 Jan 2027)
+- [x] Church Registers, and the Session Clerk's annual report in two editions (HANDOVER §6).
+- [ ] The user releases it, then enters the year's baptisms, confirmations, marriages and deaths.
+- [ ] The user confirms the 2024 and 2025 attendance figures.
+- [ ] The report goes to the District by Monday 11 January 2027.
+
+## Committed by the user: 0.5.7 (1 Jan 2027, `db22fdd`)
 - [x] Q1 and Q2 2026 count as submitted in the Conference report's reporting deadlines (HANDOVER §6).
-- [ ] The user releases it.
 
 ## Committed by the user: 0.5.6 (1 Jan 2027, `cb8c4f9`)
 - [x] Junior Youth is a fellowship; its Sunday attendance feeds its quarterly and annual reports (HANDOVER §6).

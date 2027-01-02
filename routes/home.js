@@ -137,10 +137,26 @@ function electionPart(req, needs, week) {
   });
 }
 
+// The Session Clerk's annual report: in "Needs you" from the month before it is
+// due until it is marked as sent to the District.
+function clerkReportPart(req, needs) {
+  if (!isAdmin(req) && !perms(req).includes('approvals.manage')) return;
+  const C = require('../utils/clerkReport'), now = new Date().getFullYear();
+  [now - 1, now].forEach(year => {
+    const row = C.rowFor(year), due = C.dueFor(year, row);
+    if (!due || (row && row.sentAt)) return;
+    const n = daysUntil(due);
+    if (n > 31 || n < -60) return;
+    needs.push({ rank: n <= 3 ? 1 : 3, tone: n <= 3 ? 'red' : 'amber', icon: 'doc', title: `Session Clerk’s annual report ${year}, for the District`,
+      meta: n < 0 ? `Was due ${fmtDay(due).replace(',', '')}` : `Due ${fmtDay(due).replace(',', '')}`, due: n < 0 ? 'overdue' : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`, date: due, href: `/clerk-report.html?year=${year}`, cta: 'Open' });
+  });
+}
+
 router.get('/', requireAuth, (req, res) => {
   const needs = [], week = [];
   try { sessionPart(req, needs, week); } catch (e) { console.error('[home] session:', e.message); }
   try { electionPart(req, needs, week); } catch (e) { console.error('[home] elections:', e.message); }
+  try { clerkReportPart(req, needs); } catch (e) { console.error('[home] clerk report:', e.message); }
   needs.sort((a, b) => a.rank - b.rank);
   week.sort((a, b) => String(a.date + (a.time || a.at || '')).localeCompare(String(b.date + (b.time || b.at || ''))));
   res.json({ today: dayKeyPlus(0), needs, week });

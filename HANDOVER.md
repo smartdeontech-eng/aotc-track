@@ -49,7 +49,7 @@ others, so any chat must be able to stop at any moment and another carry on from
 6. **No church records** in `aotc-track-work/`, nor in any copy sent off the Mac: no `data/`, `backups/`, uploads,
    minutes, marriage or document files, or `.env`.
 
-Last updated: **1 Jan 2027** (0.5.7: Q1 and Q2 2026 count as submitted in the Conference report, built, not deployed; 0.5.6: Junior Youth is a fellowship and its Sunday attendance feeds its reports, committed and pushed by the user, `cb8c4f9`; 0.5.5: a tapped notification opens after signing in; Back returns to where you were; committed and pushed by the user, `25b2a8a`). Before that, **30 Dec 2026** (0.5.4: Reports section, annual report handed in, District report, committed by the user as `1fac005`, 0.5.3 with it; 0.5.3: pull down to refresh, built, not deployed; 0.5.2: the phone's bottom menu, committed and pushed by the user; 0.5.1: loading sign, live; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
+Last updated: **2 Jan 2027** (0.5.8: the Session Clerk's annual report and the church registers, built, not deployed). Before that, **1 Jan 2027** (0.5.7: Q1 and Q2 2026 count as submitted in the Conference report, committed and pushed by the user, `db22fdd`; 0.5.6: Junior Youth is a fellowship and its Sunday attendance feeds its reports, committed and pushed by the user, `cb8c4f9`; 0.5.5: a tapped notification opens after signing in; Back returns to where you were; committed and pushed by the user, `25b2a8a`). Before that, **30 Dec 2026** (0.5.4: Reports section, annual report handed in, District report, committed by the user as `1fac005`, 0.5.3 with it; 0.5.3: pull down to refresh, built, not deployed; 0.5.2: the phone's bottom menu, committed and pushed by the user; 0.5.1: loading sign, live; 0.5.0: new look, Face ID first on the sign-in page, committed and pushed by the user the same day). Before that, **29 Dec 2026** (0.4.58: what was new in a second, separate 0.4.57 joined to the released one, built, not deployed; 0.4.57: faults from the whole-app check put right; 0.4.56: harvest schedule, quarter goals and analysis; both live since 29 Dec 2026). What is to be done next is in `PLAN.md`. Before that, **27 Dec 2026** (0.4.55: which day am I entering, built, not deployed; 0.4.54: service days that are not Sundays, deployed). Before that, **25 Dec 2026** (0.4.53: no texts at night, access level at once, packages updated by releases; 0.4.52: a check of the whole app — both built, not deployed). Before that, **9 Dec 2026** (0.4.51: the chair changing hands in the minutes — built, not deployed). Before that, **6 Dec 2026** (0.4.50: special meetings — built, not deployed; 0.4.49: approval before anything goes out — built, not deployed; 0.4.40: Sunday attendance notifications only to whoever still owes; 0.4.41: attendance coordinator; 0.4.42: send to groups; 0.4.43: messages by SMS; 0.4.44: only admin/Clerk/Asst Clerk/Coordinator send SMS; 0.4.45: way back on every page; 0.4.46: Messages & Announcements, Notifications organised; 0.4.47: tabs are steps for Back; 0.4.48: phone tab bar stays at the bottom — built, not deployed). Before that, **21 Nov 2026** (0.4.32: inflow list fits the page — built, not deployed; 0.4.31 deployed, green live). Before that, **19 Nov 2026, evening** (0.4.31: the day is set up first; 0.4.30 deployed). Before that, 18 Nov 2026 (0.4.29: harvest basket sheets — deployed, blue live; fresh git history pushed to GitHub smartdeontech-eng/aotc-track). Before that, 3 Nov 2026, 09:45 UTC (0.4.0: update bar, About with What's new, numbered releases — built, not deployed; before that: Pulse sign-ins reporter, tray deployed; blue live; SQLite + blue-green working). Commits from 10–24 Oct by other sessions are not summarised here; see `git log`.
 
 ---
 
@@ -269,6 +269,31 @@ families, deduplicated through `reminder_log`), `dates`, `scope`, `aiAssist`.
   `.main` does, the tab bar stays at 787–844, the last card and an input clear it; desktop as before.
   Not testable here: real iOS Safari and its keyboard — check a form (Quarterly Entry) on the phone.
 - `push.sh` marker `tab bar stays put` must print **1**.
+
+### Built 2 Jan 2027 — 0.5.8: the Session Clerk's annual report, and the church registers
+- The user, sending the last report to the District (Word) and the 2025 Conference brochure: "take note of how it is
+  structured and then you can work around that"; "people who are baptized, data is entered … marriages same … the
+  software should be able to pull it out"; then "run agents to see if there are any bugs". Due at the District 11 Jan 2027.
+- **Church Registers** (`/registers.html`, `routes/registers.js`, `utils/churchRegister.js`, collection `church_register`):
+  baptisms, confirmations, marriages, naming, new converts, faithful departed. Several people of one ceremony at once, or
+  numbers only. `year` is the year it is REPORTED in (a death on 29 December can go in the next report). Marriages
+  solemnised under Intended Marriages come in by themselves and are not counted twice. Kept by the Clerk, administrators
+  and `registers.manage`; Ministers read. `departedRoll(year)` is for the conference.
+- **Session Clerk's Report** (`/clerk-report.html`, `routes/clerkReport.js`, `utils/clerkReport.js`, `utils/clerkDocument.js`,
+  collections `clerk_reports`, `church_year_stats`). Clerk and administrators only, its files in `generated_reports` too
+  (entityType `clerk`). One draft, two editions: `district` and `conference` (brochure). Every part is text: the app writes
+  it live until the Clerk changes it, then it is the Clerk's, with `basis` (what the app said then) to show when the
+  app's figures have moved. Parts nobody has written print "[To be written: …]"; nothing is filled in by guess. A committee
+  with nothing entered is named under "Reports not received". Groups start left out (they report to the District themselves).
+- One layout (`layout()`) feeds both Word and PDF. Word charts are real charts, put into the zip after packing.
+- `conferencePdf(year)`: the brochure edition as a Buffer, or null while a part is unwritten. For the conference packs.
+- **Attendance of 2024 and 2025**: last year's written report gives the adults as 430 and 470, but in the District Excel 470
+  is ALL services together and adults are 355. The app counts the Excel's way, so 2024 and 2025 use the Excel, and 2022 and
+  2023 have no attendance. The user has been asked to confirm (2 Jan 2027). The Clerk can type any of them over.
+- Two people editing: each part, figure and the due date is checked against what the page showed (`was`, `statsWas`,
+  `dueWas`); what clashes is not saved and is named in `clash`, the rest is. Register entries send `seen` (their updatedAt).
+- Home: in "Needs you" for the Clerk and administrators until it is marked as sent.
+- Tests: `node scripts/test-clerk-report.js` (makes its own data).
 
 ### Built 1 Jan 2027 — 0.5.7: Q1 and Q2 2026 count as submitted in the Conference report
 
@@ -1525,7 +1550,16 @@ must never be disturbed; "I didn't mean to write" is not evidence.
 
 ---
 
+- **`RF.yearFigure` decides "average" from `description`; kpiTable rows carry the name in `kpi`.** Passed as they are, four
+  quarters of an average are ADDED. Pass `{ ...r, description: r.kpi }`. (0.5.8)
+- **`HP.addKpiRow` shortens the harvest's figures ("1.25m").** They are for a narrow column, not for adding up. (0.5.8)
+- **Text from a committee may hold a `|`.** In the Clerk's report two lines with one make a table; `tidy()` takes it out. (0.5.8)
+
 ## 9. Outstanding
+
+- 0.5.8 (2 Jan 2027): in the app folder, tested, not released. For the Clerk to fill in: communicants, staff, midweek and
+  Friday prayer, theme, conclusion. Tick `registers.manage` for whoever keeps the registers. Not opened in Microsoft Word
+  itself (LibreOffice and a schema check only). Next: 0.5.9, the Conference (another chat).
 
 ### 0.5.7 Q1 and Q2 2026 in the Conference report — built, not deployed (1 Jan 2027)
 After the release: About shows 0.5.7; open a committee's annual report PDF and read Meeting Reporting Deadlines.

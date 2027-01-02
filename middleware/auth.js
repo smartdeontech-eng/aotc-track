@@ -25,6 +25,7 @@ const PERMISSIONS = {
   'roster.propose': 'Propose member contact updates and co-opted members (Session Clerk approval required)',
   'visitors.manage': 'Register and follow up visitors and new members (Mission & Evangelism)',
   'counselling.manage': 'Manage counsellors, counselling cases and assignments (CFL — confidential)',
+  'registers.manage': 'Church registers — enter baptisms, confirmations, naming ceremonies, new converts, marriages and members who died',
   'fundraising.manage': 'Fundraising — ENTER: record fundraising days, expenses and targets',
   'fundraising.verify': 'Fundraising — VERIFY: level-1 sign-off (Accounts Clerk)',
   'fundraising.approve': 'Fundraising — APPROVE: level-2 sign-off, locks the day (Treasurer)',
@@ -71,7 +72,7 @@ const ROLE_DEFAULT_PERMISSIONS = {
   // EXCEPT touch the admin tier: cannot create/edit/reset/delete/promote
   // any Admin or Local Admin account. Control flows down, never up.
   localadmin: Object.keys(PERMISSIONS),
-  clerk: ['approvals.manage', 'session.manage', 'setup.years', 'setup.structure', 'setup.venues', 'goals.manage', 'roster.manage', 'members.photos', 'entry.manage', 'planning.manage', 'reports.generate', 'attendance.manage', 'meetings.manage', 'congregation.view'],
+  clerk: ['approvals.manage', 'registers.manage', 'session.manage', 'setup.years', 'setup.structure', 'setup.venues', 'goals.manage', 'roster.manage', 'members.photos', 'entry.manage', 'planning.manage', 'reports.generate', 'attendance.manage', 'meetings.manage', 'congregation.view'],
   coordinator: ['planning.manage', 'entry.manage', 'attendance.manage', 'attendance.notify', 'meetings.manage', 'reports.generate', 'goals.manage', 'users.request', 'congregation.view', 'congregation.manage'],
   secretary: ['planning.manage', 'entry.manage', 'attendance.manage', 'meetings.manage', 'reports.generate', 'roster.propose'],
   // Attendance Officer — congregation-wide, records Sunday-service attendance

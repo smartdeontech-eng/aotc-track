@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1D3F94">
+<link rel="icon" href="/img/favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.json">
+<title>Session Clerk’s Report — AOTC Track</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
+<script src="/js/theme-init.js"></script>
+<style>
+  .cr-group { margin: 22px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .cr-part { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; }
+  .cr-part > summary { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; list-style: none; }
+  .cr-part > summary::-webkit-details-marker { display: none; }
+  .cr-part > summary b { font-weight: 600; flex: none; max-width: 60%; }
+  .cr-part > summary .peek { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .cr-part[open] > summary .peek { visibility: hidden; }
+  .cr-part > summary .badge { flex: none; }
+  .cr-in { padding: 0 16px 16px; }
+  .cr-in textarea { width: 100%; line-height: 1.5; }
+  .cr-acts { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; }
+  .cr-app { white-space: pre-wrap; background: var(--surface-2); border-radius: 10px; padding: 10px 12px; margin: 8px 0 0; font-size: 13.5px; }
+  .cr-fig { display: grid; grid-template-columns: minmax(104px, 1fr) repeat(2, minmax(60px, 120px)) 56px; gap: 8px 10px; align-items: center; max-width: 620px; }
+  .cr-fig input { width: 100%; }
+  #saveBar { position: sticky; bottom: 12px; display: none; align-items: center; gap: 14px; margin-top: 16px; padding: 10px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 24px rgba(13,20,36,.16); z-index: 5; }
+  #saveBar.on { display: flex; }
+  @media (max-width: 820px) { #saveBar { bottom: 4px; } .cr-part > summary b { max-width: none; flex: 1; } .cr-part > summary .peek { display: none; } }
+</style>
+</head>
+<body>
+  <div class="shell">
+    <div class="sidebar" id="sidebar"></div>
+    <div class="main">
+      <div class="page-header">
+        <div>
+          <h1>Session Clerk’s Report</h1>
+          <div class="sub">The congregation's annual report, for the District and for the Conference brochure</div>
+        </div>
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <select id="yearFilter" aria-label="Year"></select>
+          <div class="basis-toggle" id="editions"><button data-e="district">District</button><button data-e="conference">Brochure</button></div>
+        </div>
+      </div>
+      <div id="noAccess" class="card" style="display:none;"><p class="sub">This report is made by the Session Clerk or an administrator.</p></div>
+      <div id="crBody">
+        <div class="card" style="margin-bottom:20px;">
+          <div class="section-title"><h3 id="makeTitle"></h3></div>
+          <p class="sub" id="stateLine"></p>
+          <div id="dueRow" class="sub" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+            <label for="dueDay" style="margin:0;">Due at the District</label><input type="date" id="dueDay" style="width:auto;"><span id="dueText"></span>
+          </div>
+          <div class="quick-actions">
+            <button class="btn btn-primary" id="wordBtn">Word</button>
+            <button class="btn btn-secondary" id="pdfBtn">View PDF</button>
+            <button class="btn btn-secondary" id="sentBtn"></button>
+          </div>
+        </div>
+        <div class="card" id="lateCard" style="margin-bottom:20px;"></div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;" id="show"></div>
+        <div id="parts"></div>
+        <div class="card" style="padding:0; margin-top:20px;">
+          <div class="section-title" style="padding:16px 16px 0;"><h3>Previously made</h3></div>
+          <table><thead><tr><th>Report</th><th>Version</th><th>Made by</th><th>When</th><th>Format</th><th></th></tr></thead><tbody id="historyRows"></tbody></table>
+        </div>
+      </div>
+      <div id="saveBar"><button class="btn btn-primary" id="saveBtn">Save</button><span>Not saved yet</span></div>
+    </div>
+  </div>
+  <div class="tabbar" id="tabbar"></div>
+  <script src="/js/app.js"></script>
+  <script src="/js/report-figures.js"></script>
+  <script src="/js/page-clerk-report.js"></script>
+<script src="/vendor/glass/glass.js" defer></script>
+</body>
+</html>

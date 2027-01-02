@@ -302,6 +302,8 @@ router.get('/conference/pdf', requireAuth, requirePermission('reports.generate')
 // Report history (own entity, or all for admins/clerk/viewers)
 router.get('/history', requireAuth, (req, res) => {
   let list = db.findAll('generated_reports');
+  // The Session Clerk's own annual report is a draft until it is sent (0.5.8).
+  if (!isClerkOrAdmin(req, db)) list = list.filter(r => r.entityType !== 'clerk');
   if (!canViewAll(req)) {
     const ent = userEntity(req);
     if (!ent) return res.json([]);
@@ -313,7 +315,7 @@ router.get('/history', requireAuth, (req, res) => {
 // Re-download an archived copy
 router.get('/download/:id', requireAuth, (req, res) => {
   const rec = db.findById('generated_reports', Number(req.params.id));
-  if (!rec) return res.status(404).json({ error: 'Report not found.' });
+  if (!rec || (rec.entityType === 'clerk' && !isClerkOrAdmin(req, db))) return res.status(404).json({ error: 'Report not found.' });
   if (!canViewAll(req)) {
     const ent = userEntity(req);
     if (!ent || ent.type !== rec.entityType || Number(ent.id) !== Number(rec.entityId)) {

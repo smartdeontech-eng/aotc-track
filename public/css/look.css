@@ -217,7 +217,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .basis-toggle button.active, .ma-tabs button.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 3px rgba(18, 26, 43, .14); }
 html[data-theme="dark"] .basis-toggle { background: var(--surface-2); }
 html[data-theme="dark"] :is(.basis-toggle button.active, .ma-tabs button.on) { background: #33405A; color: #fff; }
-.chip, .nf-chip { background: var(--panel); border-color: var(--line); color: var(--ink-2); border-radius: 999px; font-size: 13px; font-weight: 500; padding: 6px 13px; }
+.chip, .nf-chip { font-family: inherit; background: var(--panel); border-color: var(--line); color: var(--ink-2); border-radius: 999px; font-size: 13px; font-weight: 500; padding: 6px 13px; }
 .chip:hover, .nf-chip:hover { background: var(--surface-2); }
 .chip.active, .nf-chip.on { background: var(--tint); border-color: transparent; color: var(--primary-text); font-weight: 600; }
 .nf-chip.on b { background: var(--primary); color: #fff; }

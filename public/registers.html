@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1D3F94">
+<link rel="icon" href="/img/favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.json">
+<title>Church Registers — AOTC Track</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/vendor/glass/glass.css">
+<link rel="stylesheet" href="/css/look.css">
+<script src="/js/theme-init.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <div class="sidebar" id="sidebar"></div>
+    <div class="main">
+      <div class="page-header">
+        <div>
+          <h1>Church Registers</h1>
+          <div class="sub">Baptisms, confirmations, marriages and the rest. The Session Clerk's annual report counts from here.</div>
+        </div>
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <select id="yearFilter" aria-label="Year"></select>
+          <button class="btn btn-primary" id="addBtn" style="display:none;">+ Add</button>
+        </div>
+      </div>
+      <div id="noAccess" class="card" style="display:none;"><p class="sub">The registers are kept by the Session Clerk and those given the right to.</p></div>
+      <div id="rgBody">
+        <div id="kinds" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px;"></div>
+        <div class="card" style="padding:0;">
+          <div style="padding:16px 16px 4px;"><h3 id="kindTitle" style="margin:0;"></h3><p class="sub" id="kindLine" style="margin:4px 0 8px;"></p></div>
+          <div class="rt-scroll"><table><thead><tr id="heads"></tr></thead><tbody id="rows"></tbody></table></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="modal-overlay" id="regOverlay" data-no-escape style="display:none;">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="formTitle" style="max-width:620px;">
+      <h2 id="formTitle"></h2>
+      <form id="regForm">
+        <div class="field" id="howRow"><div class="basis-toggle" id="how"><button type="button" data-how="names">With names</button><button type="button" data-how="numbers">Only the numbers</button></div></div>
+        <div class="field-row" id="dateRow"></div>
+        <div id="peopleRows"></div>
+        <button type="button" class="btn btn-secondary btn-sm" id="morePeople" style="margin-bottom:14px;">+ Another person</button>
+        <div id="extraRows"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-danger" id="removeBtn" style="margin-right:auto;">Remove</button>
+          <button type="button" class="btn btn-secondary" id="cancelBtn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="saveBtn">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <div class="tabbar" id="tabbar"></div>
+  <script src="/js/app.js"></script>
+  <script src="/js/page-registers.js"></script>
+<script src="/vendor/glass/glass.js" defer></script>
+</body>
+</html>
